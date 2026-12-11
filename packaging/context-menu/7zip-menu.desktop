@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Menu
-Name=7-Zip
-Name[ru]=7-Zip
-Tooltip=7-Zip archive operations
-Tooltip[ru]=Операции с архивами 7-Zip
-Icon=7zip-gui
-ItemsList=7zip-extract-here;7zip-extract-folder;7zip-extract-to;7zip-test;7zip-add-to-archive;7zip-open;
-Enabled=true
