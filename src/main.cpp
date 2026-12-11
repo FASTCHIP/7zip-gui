@@ -1,6 +1,7 @@
 #include "mainwindow.h"
 
 #include <QApplication>
+#include <QTimer>
 
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
@@ -10,5 +11,14 @@ int main(int argc, char *argv[]) {
 
     MainWindow window;
     window.show();
+
+    // CI/test hook: SEZ7_SHOT=<path.png> — grab the window and quit.
+    const QString shotPath = qEnvironmentVariable("SEZ7_SHOT");
+    if (!shotPath.isEmpty()) {
+        QTimer::singleShot(400, [&window, &app, shotPath]() {
+            window.grab().save(shotPath);
+            app.quit();
+        });
+    }
     return app.exec();
 }
