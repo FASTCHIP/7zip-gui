@@ -1,0 +1,11 @@
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.bmp binary
+*.ttf binary
+*.otf binary
+*.rpm binary
+*.gz binary
+*.zip binary
+*.7z binary
+*.qm binary
