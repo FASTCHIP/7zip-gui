@@ -90,10 +90,12 @@ int main(int argc, char *argv[]) {
     // CI/test hooks: SEZ7_SHOT=<png>, SEZ7_DUMP=1, SEZ7_LIST=<archive>.
     const QString shotPath = qEnvironmentVariable("SEZ7_SHOT");
     const QString listPath = qEnvironmentVariable("SEZ7_LIST");
-    const bool autoTest =
-        !shotPath.isEmpty() || qEnvironmentVariableIsSet("SEZ7_DUMP") || !listPath.isEmpty();
+    const QString opPath = qEnvironmentVariable("SEZ7_OP");
+    const bool autoTest = !shotPath.isEmpty() || qEnvironmentVariableIsSet("SEZ7_DUMP") ||
+                          !listPath.isEmpty() || !opPath.isEmpty();
     if (autoTest) {
-        QTimer::singleShot(600, [&window, &app, shotPath, listPath, loadedFonts]() {
+        QTimer::singleShot(
+            600, [&window, &app, shotPath, listPath, opPath, loadedFonts]() {
             if (qEnvironmentVariableIsSet("SEZ7_DUMP")) {
                 fprintf(stdout, "fontDir=%s\nloadedFonts=%d\nappFont=%s\nbundledFamilies=%s\n",
                         qPrintable(findFontDir()), loadedFonts,
@@ -113,6 +115,27 @@ int main(int argc, char *argv[]) {
                     fprintf(stdout, "  %s name=%s path=%s cps=[%s] size=%lld\n",
                             e.isDir ? "[D]" : "[F]", qPrintable(e.name), qPrintable(e.path),
                             qPrintable(cps), static_cast<long long>(e.size));
+                }
+            }
+            if (!opPath.isEmpty() && !listPath.isEmpty()) {
+                if (opPath == QLatin1String("test")) {
+                    QString err;
+                    const bool ok = Sez7::SevenZZ::testArchive(listPath, {}, &err);
+                    fprintf(stdout, "op=test ok=%d err=%s\n", ok ? 1 : 0, qPrintable(err));
+                } else if (opPath == QLatin1String("checksum")) {
+                    QString err;
+                    const QString v = Sez7::SevenZZ::checksum(listPath, "CRC-32", &err);
+                    fprintf(stdout, "op=checksum crc32=%s err=%s\n", qPrintable(v),
+                            qPrintable(err));
+                } else if (opPath == QLatin1String("benchmark")) {
+                    QString err;
+                    const QString v = Sez7::SevenZZ::benchmark(&err);
+                    fprintf(stdout, "op=benchmark chars=%d err=%s\n", v.size(), qPrintable(err));
+                } else if (opPath == QLatin1String("extract")) {
+                    const QString dest = qEnvironmentVariable("SEZ7_OUTDIR");
+                    QString err;
+                    const bool ok = Sez7::SevenZZ::extract(listPath, dest, {}, &err);
+                    fprintf(stdout, "op=extract ok=%d err=%s\n", ok ? 1 : 0, qPrintable(err));
                 }
             }
             if (!shotPath.isEmpty())

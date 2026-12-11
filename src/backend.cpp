@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QRegExp>
 #include <QStandardPaths>
 #include <QTextCodec>
 
@@ -134,15 +135,16 @@ QString SevenZZ::fixName(const QString &raw) {
     return best.normalized(QString::NormalizationForm_C);
 }
 
-int SevenZZ::runSync(const QStringList &args, QByteArray *out, int timeoutMs) {
+int SevenZZ::runCmd(const QString &exe, const QStringList &args, QByteArray *out,
+                    int timeoutMs) {
     QProcess proc;
     // 7zz derives the code page for flagless zip/tar names from the locale
-    // (ru_* -> CP866; en_*/C -> CP437 or unusable). Force a UTF-8 ru locale so
-    // the misdecoding is deterministic and fixName() can repair it.
+    // (ru_* -> CP866). Force a UTF-8 ru locale for deterministic decoding;
+    // harmless for other tools (md5sum etc.).
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert(QStringLiteral("LC_ALL"), QStringLiteral("ru_RU.UTF-8"));
     proc.setProcessEnvironment(env);
-    proc.start(exePath(), args);
+    proc.start(exe, args);
     if (!proc.waitForStarted(5000))
         return -1;
     if (!proc.waitForFinished(timeoutMs)) {
@@ -153,6 +155,10 @@ int SevenZZ::runSync(const QStringList &args, QByteArray *out, int timeoutMs) {
     if (out)
         *out = proc.readAllStandardOutput();
     return proc.exitCode();
+}
+
+int SevenZZ::runSync(const QStringList &args, QByteArray *out, int timeoutMs) {
+    return runCmd(exePath(), args, out, timeoutMs);
 }
 
 bool SevenZZ::runProgress(const QStringList &args, const ProgressFn &progress,
@@ -311,29 +317,50 @@ bool SevenZZ::testArchive(const QString &archive, ProgressFn progress, QString *
 }
 
 QString SevenZZ::checksum(const QString &path, const QString &type, QString *error) {
-    QByteArray out;
-    const int code = runSync({QStringLiteral("h"), QStringLiteral("-sccUTF-8"), path}, &out);
-    if (code != 0) {
+    if (type.compare(QStringLiteral("CRC-32"), Qt::CaseInsensitive) == 0) {
+        QByteArray out;
+        runSync({QStringLiteral("h"), QStringLiteral("-sccUTF-8"), path}, &out);
+        const QString text = QString::fromUtf8(out);
+        // 7zz h prints a line like: "CRC32  for data:              9B42FE75"
+        QRegExp re(QStringLiteral("CRC32\\s+for data:\\s+([0-9A-Fa-f]+)"));
+        if (re.indexIn(text) >= 0)
+            return re.cap(1).toUpper();
         if (error)
-            *error = QObject::tr("Cannot compute checksum (7zz code %1)").arg(code);
+            *error = QObject::tr("CRC-32 not found in 7zz output");
         return QString();
     }
-    const QString text = QString::fromUtf8(out);
-    const QStringList lines = text.split(QLatin1Char('\n'));
-    for (const QString &rawLine : lines) {
-        const QString line = rawLine.trimmed();
-        if (line.contains(type, Qt::CaseInsensitive)) {
-            const int sep = line.indexOf(QLatin1Char(':'));
-            if (sep >= 0)
-                return line.mid(sep + 1).trimmed();
-            const int eq = line.indexOf(QLatin1Char('='));
-            if (eq >= 0)
-                return line.mid(eq + 1).trimmed();
-        }
+
+    QString tool;
+    if (type.contains(QStringLiteral("MD5"), Qt::CaseInsensitive))
+        tool = QStringLiteral("md5sum");
+    else if (type.contains(QStringLiteral("SHA-1"), Qt::CaseInsensitive) ||
+             type.contains(QStringLiteral("SHA1"), Qt::CaseInsensitive))
+        tool = QStringLiteral("sha1sum");
+    else if (type.contains(QStringLiteral("SHA-256"), Qt::CaseInsensitive) ||
+             type.contains(QStringLiteral("SHA256"), Qt::CaseInsensitive))
+        tool = QStringLiteral("sha256sum");
+    else {
+        if (error)
+            *error = QObject::tr("Unsupported checksum type: %1").arg(type);
+        return QString();
     }
-    if (error)
-        *error = QObject::tr("Checksum %1 not found").arg(type);
-    return QString();
+
+    QByteArray out;
+    const int code = runCmd(tool, {path}, &out, 60000);
+    if (code != 0) {
+        if (error)
+            *error = QObject::tr("%1 failed (code %2)").arg(tool).arg(code);
+        return QString();
+    }
+    // Output format: "<hash>  <path>"
+    const QString line = QString::fromUtf8(out).trimmed();
+    const QString hash = line.section(QLatin1Char(' '), 0, 0);
+    if (hash.isEmpty()) {
+        if (error)
+            *error = QObject::tr("Empty %1 output").arg(tool);
+        return QString();
+    }
+    return hash.toUpper();
 }
 
 QString SevenZZ::benchmark(QString *error) {

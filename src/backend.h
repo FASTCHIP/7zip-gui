@@ -49,6 +49,8 @@ public:
     static QString fixName(const QString &raw);
 
 private:
+    static int runCmd(const QString &exe, const QStringList &args, QByteArray *out,
+                      int timeoutMs = 60000);
     static int runSync(const QStringList &args, QByteArray *out, int timeoutMs = 60000);
     static bool runProgress(const QStringList &args, const ProgressFn &progress,
                             QString *error);

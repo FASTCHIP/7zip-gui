@@ -198,7 +198,7 @@ void MainWindow::createMenus() {
               [this] { fileProperties(); });
     addAction(file, tr("Comme&nt..."), QKeySequence(Qt::CTRL + Qt::Key_Z), stub(tr("Comment")));
     QMenu *checksum = file->addMenu(tr("Calculate checksum"));
-    for (const QString &name : {QStringLiteral("CRC-32"), QStringLiteral("CRC-64"),
+    for (const QString &name : {QStringLiteral("CRC-32"), QStringLiteral("MD5"),
                                 QStringLiteral("SHA-1"), QStringLiteral("SHA-256")}) {
         addAction(checksum, name, QKeySequence(), [this, name] { fileChecksum(name); });
     }
