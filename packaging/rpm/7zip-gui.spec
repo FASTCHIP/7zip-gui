@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 
 Name:           7zip-gui
-Version:        0.1.0
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        GUI replica of the 7-Zip File Manager for RED OS 8
 License:        GPL-3.0-or-later
@@ -49,6 +49,11 @@ popd
 %{_datadir}/7zip-gui/chm
 
 %changelog
+* Sat Dec 12 2026 Hermes <hermes@localhost> - 0.2.0-1
+- Russian UI by default; language switch (ru/en) in the Options dialog
+- Embedded translations with proper ru/en plural forms
+- Window geometry and panel paths preserved on language switch
+
 * Fri Dec 11 2026 Hermes <hermes@localhost> - 0.1.0-1
 - Skeleton: QMainWindow + menu bar per 7-zip.chm fm/menu.htm
 - Panels, themes, scaling, 7zz backend; bundled fonts, icon, CHM help

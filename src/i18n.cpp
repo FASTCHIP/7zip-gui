@@ -1,0 +1,368 @@
+#include "i18n.h"
+
+#include "settings.h"
+
+#include <QApplication>
+#include <QHash>
+#include <QLocale>
+#include <QTranslator>
+
+namespace Sez7 {
+namespace I18n {
+namespace {
+
+// Separator for tr(source, disambiguation) collision keys.
+const QChar kDisambigSeparator(0x1F);
+
+QString makeKey(const QString &source, const char *disambiguation) {
+    if (!disambiguation || !*disambiguation)
+        return source;
+    return source + kDisambigSeparator + QString::fromUtf8(disambiguation);
+}
+
+// Russian dictionary: English tr() source -> Russian. Menu and command
+// terminology follows the official 7-Zip 19.00 Russian language file
+// (Lang/ru.txt). Strings missing here fall back to the English source.
+const QHash<QString, QString> &ruSimple() {
+    static const QHash<QString, QString> d = {
+        // --- menu bar ---
+        {QStringLiteral("&File"), QStringLiteral("&Файл")},
+        {QStringLiteral("&Edit"), QStringLiteral("&Правка")},
+        {QStringLiteral("&View"), QStringLiteral("&Вид")},
+        {QStringLiteral("&Favorites"), QStringLiteral("&Избранное")},
+        {QStringLiteral("&Tools"), QStringLiteral("С&ервис")},
+        {QStringLiteral("&Help"), QStringLiteral("&Справка")},
+        // --- File menu ---
+        {QStringLiteral("&System"), QStringLiteral("&Система")},
+        {QStringLiteral("&Open"), QStringLiteral("&Открыть")},
+        {QStringLiteral("Open &Inside"), QStringLiteral("Открыть &внутри")},
+        {QStringLiteral("Open Inside *"), QStringLiteral("Открыть внутри *")},
+        {QStringLiteral("Open Inside #"), QStringLiteral("Открыть внутри #")},
+        {QStringLiteral("Open O&utside"), QStringLiteral("Открыть снару&жи")},
+        {QStringLiteral("&View\x1Fviewer"), QStringLiteral("Просмотр")},
+        {QStringLiteral("&Edit\x1Feditor"), QStringLiteral("&Редактировать")},
+        {QStringLiteral("Rena&me"), QStringLiteral("Переи&меновать")},
+        {QStringLiteral("&Copy To..."), QStringLiteral("&Копировать в...")},
+        {QStringLiteral("&Move To..."), QStringLiteral("&Переместить в...")},
+        {QStringLiteral("&Delete"), QStringLiteral("&Удалить")},
+        {QStringLiteral("&Split file..."), QStringLiteral("Ра&збить файл...")},
+        {QStringLiteral("Com&bine files..."), QStringLiteral("О&бъединить файлы...")},
+        {QStringLiteral("P&roperties"), QStringLiteral("Сво&йства")},
+        {QStringLiteral("Comme&nt..."), QStringLiteral("Комме&нтарий...")},
+        {QStringLiteral("Calculate checksum"), QStringLiteral("Контрольная сумма")},
+        {QStringLiteral("Di&ff"), QStringLiteral("Сравнить")},
+        {QStringLiteral("Create Folder"), QStringLiteral("Создать папку")},
+        {QStringLiteral("Create File"), QStringLiteral("Создать файл")},
+        {QStringLiteral("&Link..."), QStringLiteral("Ссылка...")},
+        {QStringLiteral("&Alternate Streams"), QStringLiteral("&Альтернативные потоки")},
+        {QStringLiteral("E&xit"), QStringLiteral("В&ыход")},
+        // --- Edit menu ---
+        {QStringLiteral("Select &All"), QStringLiteral("Выделить в&се")},
+        {QStringLiteral("Deselect All"), QStringLiteral("Убрать выделение")},
+        {QStringLiteral("&Invert Selection"), QStringLiteral("&Обратить выделение")},
+        {QStringLiteral("Select..."), QStringLiteral("Выделить...")},
+        {QStringLiteral("Deselect..."), QStringLiteral("Убрать выделение...")},
+        {QStringLiteral("Select by Type"), QStringLiteral("Выделить по типу")},
+        {QStringLiteral("Deselect by Type"), QStringLiteral("Убрать выделение по типу")},
+        // --- View menu ---
+        {QStringLiteral("Lar&ge Icons"), QStringLiteral("&Крупные значки")},
+        {QStringLiteral("S&mall Icons"), QStringLiteral("&Мелкие значки")},
+        {QStringLiteral("&List"), QStringLiteral("Спис&ок")},
+        {QStringLiteral("&Details"), QStringLiteral("&Таблица")},
+        {QStringLiteral("&Name"), QStringLiteral("Имя")},
+        {QStringLiteral("&Type"), QStringLiteral("Тип")},
+        {QStringLiteral("&Date"), QStringLiteral("Дата")},
+        {QStringLiteral("&Size"), QStringLiteral("Размер")},
+        {QStringLiteral("U&nsorted"), QStringLiteral("Без сортировки")},
+        {QStringLiteral("Flat View"), QStringLiteral("Плоский режим")},
+        {QStringLiteral("&2 Panels"), QStringLiteral("&2 Панели")},
+        {QStringLiteral("Toolbars"), QStringLiteral("Панели инструментов")},
+        {QStringLiteral("Archive Toolbar"), QStringLiteral("Панель кнопок архиватора")},
+        {QStringLiteral("Standard Toolbar"), QStringLiteral("Стандартная панель кнопок")},
+        {QStringLiteral("Large Buttons"), QStringLiteral("Большие кнопки")},
+        {QStringLiteral("Show Buttons Text"), QStringLiteral("Надписи на кнопках")},
+        {QStringLiteral("Open Root Folder"), QStringLiteral("Открыть корневую папку")},
+        {QStringLiteral("Up One Level"), QStringLiteral("Переход на один уровень вверх")},
+        {QStringLiteral("Folders History..."), QStringLiteral("История папок...")},
+        {QStringLiteral("(empty)"), QStringLiteral("(пусто)")},
+        {QStringLiteral("&Refresh"), QStringLiteral("О&бновить")},
+        {QStringLiteral("Auto Refresh"), QStringLiteral("Автообновление")},
+        // --- Favorites ---
+        {QStringLiteral("&Add folder to Favorites as"),
+         QStringLiteral("Добавить папку в &избранное как")},
+        {QStringLiteral("Add to Favorites"), QStringLiteral("Добавить в избранное")},
+        {QStringLiteral("Bookmark slot (0-9):"), QStringLiteral("Номер закладки (0-9):")},
+        {QStringLiteral("Bookmark %1 saved"), QStringLiteral("Закладка %1 сохранена")},
+        {QStringLiteral("Bookmark %1 is empty"), QStringLiteral("Закладка %1 пуста")},
+        // --- Tools / Help ---
+        {QStringLiteral("&Options..."), QStringLiteral("Настройки...")},
+        {QStringLiteral("&Benchmark"), QStringLiteral("Тестирование производительности")},
+        {QStringLiteral("&Contents"), QStringLiteral("&Оглавление")},
+        {QStringLiteral("&About 7-Zip..."), QStringLiteral("О &программе 7-Zip...")},
+        {QStringLiteral("Help: open start.htm from the 7-zip.chm"),
+         QStringLiteral("Справка: откройте start.htm из 7-zip.chm")},
+        {QStringLiteral("About 7-Zip File Manager"),
+         QStringLiteral("О программе 7-Zip File Manager")},
+        {QStringLiteral("<b>7-Zip File Manager</b> (GUI replica)<br>"
+                        "Version 0.2.0<br><br>"
+                        "Interface resources extracted from 7-Zip 19.00 (c) Igor Pavlov.<br>"
+                        "Built for RED OS 8 with Qt 5.15. Backend: 7zz (7zip package)."),
+         QStringLiteral("<b>7-Zip File Manager</b> (GUI-реплика)<br>"
+                        "Версия 0.2.0<br><br>"
+                        "Ресурсы интерфейса извлечены из 7-Zip 19.00 (c) Igor Pavlov.<br>"
+                        "Собрано для RED OS 8 на Qt 5.15. Бэкенд: 7zz (пакет 7zip).")},
+        // --- toolbar / status ---
+        {QStringLiteral("Main"), QStringLiteral("Главная")},
+        {QStringLiteral("Add"), QStringLiteral("Добавить")},
+        {QStringLiteral("Extract Here"), QStringLiteral("Распаковать здесь")},
+        {QStringLiteral("Delete"), QStringLiteral("Удалить")},
+        {QStringLiteral("Test"), QStringLiteral("Тест")},
+        {QStringLiteral("Ready"), QStringLiteral("Готово")},
+        {QStringLiteral("No xdg-open available"), QStringLiteral("xdg-open недоступен")},
+        {QStringLiteral("Opening %1"), QStringLiteral("Открытие %1")},
+        {QStringLiteral("Refreshed"), QStringLiteral("Обновлено")},
+        {QStringLiteral("%1 — not implemented yet"),
+         QStringLiteral("%1 — ещё не реализовано")},
+        // --- stub menu texts ---
+        {QStringLiteral("System menu"), QStringLiteral("Системное меню")},
+        {QStringLiteral("Copy To"), QStringLiteral("Копирование в")},
+        {QStringLiteral("Move To"), QStringLiteral("Перемещение в")},
+        {QStringLiteral("Split file"), QStringLiteral("Разбиение файла")},
+        {QStringLiteral("Combine files"), QStringLiteral("Объединение файлов")},
+        {QStringLiteral("Comment"), QStringLiteral("Комментарий")},
+        {QStringLiteral("Diff"), QStringLiteral("Сравнение")},
+        {QStringLiteral("Link"), QStringLiteral("Ссылка")},
+        {QStringLiteral("Alternate streams"), QStringLiteral("Альтернативные потоки")},
+        // --- file operations ---
+        {QStringLiteral("Are you sure you want to delete '%1'?"),
+         QStringLiteral("Вы действительно хотите удалить '%1'?")},
+        {QStringLiteral("Confirm File Delete"), QStringLiteral("Подтверждение удаления")},
+        {QStringLiteral("Deleted %1"), QStringLiteral("Удалено: %1")},
+        {QStringLiteral("%1 Properties"), QStringLiteral("Свойства: %1")},
+        {QStringLiteral("Name:"), QStringLiteral("Имя:")},
+        {QStringLiteral("Full path:"), QStringLiteral("Полный путь:")},
+        {QStringLiteral("Size:"), QStringLiteral("Размер:")},
+        {QStringLiteral("<directory>"), QStringLiteral("<каталог>")},
+        {QStringLiteral("Created:"), QStringLiteral("Создан:")},
+        {QStringLiteral("Modified:"), QStringLiteral("Изменён:")},
+        {QStringLiteral("Attributes:"), QStringLiteral("Атрибуты:")},
+        {QStringLiteral("Directory"), QStringLiteral("Каталог")},
+        {QStringLiteral("Folder name:"), QStringLiteral("Имя папки:")},
+        {QStringLiteral("New Folder"), QStringLiteral("Новая папка")},
+        {QStringLiteral("Folder created"), QStringLiteral("Папка создана")},
+        {QStringLiteral("Error Creating Folder"), QStringLiteral("Ошибка создания папки")},
+        {QStringLiteral("Cannot create folder '%1'"),
+         QStringLiteral("Не удалось создать папку '%1'")},
+        {QStringLiteral("File name:"), QStringLiteral("Имя файла:")},
+        {QStringLiteral("New File"), QStringLiteral("Новый файл")},
+        {QStringLiteral("File created"), QStringLiteral("Файл создан")},
+        {QStringLiteral("Error Creating File"), QStringLiteral("Ошибка создания файла")},
+        {QStringLiteral("Cannot create file '%1'"),
+         QStringLiteral("Не удалось создать файл '%1'")},
+        {QStringLiteral("File already exists: %1"),
+         QStringLiteral("Файл уже существует: %1")},
+        {QStringLiteral("Cannot rename: %1"), QStringLiteral("Не удалось переименовать: %1")},
+        // --- options dialog ---
+        {QStringLiteral("Options"), QStringLiteral("Настройки")},
+        {QStringLiteral("Options saved"), QStringLiteral("Настройки сохранены")},
+        {QStringLiteral("General"), QStringLiteral("Общие")},
+        {QStringLiteral("Language:"), QStringLiteral("Язык:")},
+        {QStringLiteral("Appearance"), QStringLiteral("Внешний вид")},
+        {QStringLiteral("Color theme:"), QStringLiteral("Цветовая тема:")},
+        {QStringLiteral("Follow system"), QStringLiteral("Как в системе")},
+        {QStringLiteral("Light"), QStringLiteral("Светлая")},
+        {QStringLiteral("Dark"), QStringLiteral("Тёмная")},
+        {QStringLiteral("UI scale:"), QStringLiteral("Масштаб интерфейса:")},
+        {QStringLiteral("Font size (pt):"), QStringLiteral("Размер шрифта (пт):")},
+        {QStringLiteral("System default"), QStringLiteral("По умолчанию")},
+        {QStringLiteral("Show hidden files"), QStringLiteral("Показывать скрытые файлы")},
+        {QStringLiteral("UI scale applies after restart."),
+         QStringLiteral("Масштаб интерфейса применится после перезапуска.")},
+        // --- benchmark ---
+        {QStringLiteral("Benchmark"), QStringLiteral("Тест производительности")},
+        {QStringLiteral("Running benchmark..."),
+         QStringLiteral("Выполняется тест производительности...")},
+        {QStringLiteral("Failed"), QStringLiteral("Ошибка")},
+        // --- 7zz operations ---
+        {QStringLiteral("Select an archive to test"),
+         QStringLiteral("Выберите архив для тестирования")},
+        {QStringLiteral("Testing archive"), QStringLiteral("Тестирование архива")},
+        {QStringLiteral("Testing %1"), QStringLiteral("Тестирование %1")},
+        {QStringLiteral("OK: %1"), QStringLiteral("ОК: %1")},
+        {QStringLiteral("Test cancelled"), QStringLiteral("Тестирование отменено")},
+        {QStringLiteral("Select an archive to extract"),
+         QStringLiteral("Выберите архив для распаковки")},
+        {QStringLiteral("Extracting"), QStringLiteral("Распаковка")},
+        {QStringLiteral("Extracting %1"), QStringLiteral("Распаковка %1")},
+        {QStringLiteral("Extracted %1"), QStringLiteral("Распаковано: %1")},
+        {QStringLiteral("Extract"), QStringLiteral("Распаковка")},
+        {QStringLiteral("Extract cancelled"), QStringLiteral("Распаковка отменена")},
+        {QStringLiteral("Select files to add"),
+         QStringLiteral("Выберите файлы для добавления")},
+        {QStringLiteral("Add to archive"), QStringLiteral("Добавить к архиву")},
+        {QStringLiteral("Archive name:"), QStringLiteral("Имя архива:")},
+        {QStringLiteral("archive.7z"), QStringLiteral("архив.7z")},
+        {QStringLiteral("Creating archive"), QStringLiteral("Создание архива")},
+        {QStringLiteral("Adding %1 item(s)"), QStringLiteral("Добавление элементов: %1")},
+        {QStringLiteral("Created %1"), QStringLiteral("Создан: %1")},
+        {QStringLiteral("Add cancelled"), QStringLiteral("Добавление отменено")},
+        {QStringLiteral("Select a file"), QStringLiteral("Выберите файл")},
+        {QStringLiteral("Checksum"), QStringLiteral("Контрольная сумма")},
+        {QStringLiteral("%1 checksum"), QStringLiteral("Контрольная сумма %1")},
+        {QStringLiteral("%1:\n%2"), QStringLiteral("%1:\n%2")},
+        {QStringLiteral("%1, %2, %3"), QStringLiteral("%1, %2, %3")},
+        // --- panel ---
+        {QStringLiteral("Up One Level (Backspace)"),
+         QStringLiteral("Переход на один уровень вверх (Backspace)")},
+        {QStringLiteral("Path not found: %1"), QStringLiteral("Путь не найден: %1")},
+        {QStringLiteral("Folders inside archives are not browsable yet"),
+         QStringLiteral("Папки внутри архивов пока недоступны для просмотра")},
+        {QStringLiteral("Use Extract to get items out of the archive"),
+         QStringLiteral("Используйте «Распаковать», чтобы извлечь файлы из архива")},
+        {QStringLiteral("folder"), QStringLiteral("папка")},
+        // --- model headers ---
+        {QStringLiteral("Name"), QStringLiteral("Имя")},
+        {QStringLiteral("Extension"), QStringLiteral("Расширение")},
+        {QStringLiteral("Size"), QStringLiteral("Размер")},
+        {QStringLiteral("Modified"), QStringLiteral("Изменён")},
+        {QStringLiteral("Attributes"), QStringLiteral("Атрибуты")},
+        // --- progress dialog ---
+        {QStringLiteral("Working..."), QStringLiteral("Выполнение...")},
+        {QStringLiteral("Cancel"), QStringLiteral("Отмена")},
+        {QStringLiteral("Cancelling..."), QStringLiteral("Отмена...")},
+        // --- 7zz backend ---
+        {QStringLiteral("Cannot start %1"), QStringLiteral("Не удалось запустить %1")},
+        {QStringLiteral("7zz exited with code %1"),
+         QStringLiteral("7zz завершился с кодом %1")},
+        {QStringLiteral("Cannot list archive"), QStringLiteral("Не удалось прочитать архив")},
+        {QStringLiteral("CRC-32 not found in 7zz output"),
+         QStringLiteral("CRC-32 не найден в выводе 7zz")},
+        {QStringLiteral("Unsupported checksum type: %1"),
+         QStringLiteral("Неподдерживаемый тип контрольной суммы: %1")},
+        {QStringLiteral("%1 failed (code %2)"), QStringLiteral("%1: сбой (код %2)")},
+        {QStringLiteral("Empty %1 output"), QStringLiteral("Пустой вывод %1")},
+        {QStringLiteral("Benchmark failed (7zz code %1)"),
+         QStringLiteral("Тест производительности не удался (код 7zz %1)")},
+    };
+    return d;
+}
+
+// Russian plurals (CLDR order: one, few, many) for %n messages.
+const QHash<QString, QStringList> &ruPlurals() {
+    static const QHash<QString, QStringList> d = {
+        {QStringLiteral("%n folders"),
+         {QStringLiteral("%n папка"), QStringLiteral("%n папки"),
+          QStringLiteral("%n папок")}},
+        {QStringLiteral("%n files"),
+         {QStringLiteral("%n файл"), QStringLiteral("%n файла"),
+          QStringLiteral("%n файлов")}},
+        {QStringLiteral("%n items (%1)"),
+         {QStringLiteral("%n объект (%1)"), QStringLiteral("%n объекта (%1)"),
+          QStringLiteral("%n объектов (%1)")}},
+        {QStringLiteral("%1\n%n bytes\nModified: %2"),
+         {QStringLiteral("%1\n%n байт\nИзменён: %2"),
+          QStringLiteral("%1\n%n байта\nИзменён: %2"),
+          QStringLiteral("%1\n%n байт\nИзменён: %2")}},
+        {QStringLiteral("Are you sure you want to delete %n items?"),
+         {QStringLiteral("Вы действительно хотите удалить %n объект?"),
+          QStringLiteral("Вы действительно хотите удалить %n объекта?"),
+          QStringLiteral("Вы действительно хотите удалить %n объектов?")}},
+    };
+    return d;
+}
+
+// English is the tr() source language; only plural messages need explicit
+// forms so that e.g. "1 folder" (not "1 folders") is displayed.
+const QHash<QString, QStringList> &enPlurals() {
+    static const QHash<QString, QStringList> d = {
+        {QStringLiteral("%n folders"),
+         {QStringLiteral("%n folder"), QStringLiteral("%n folders")}},
+        {QStringLiteral("%n files"),
+         {QStringLiteral("%n file"), QStringLiteral("%n files")}},
+        {QStringLiteral("%n items (%1)"),
+         {QStringLiteral("%n item (%1)"), QStringLiteral("%n items (%1)")}},
+        {QStringLiteral("%1\n%n bytes\nModified: %2"),
+         {QStringLiteral("%1\n%n byte\nModified: %2"),
+          QStringLiteral("%1\n%n bytes\nModified: %2")}},
+        {QStringLiteral("Are you sure you want to delete %n items?"),
+         {QStringLiteral("Are you sure you want to delete %n item?"),
+          QStringLiteral("Are you sure you want to delete %n items?")}},
+    };
+    return d;
+}
+
+// Serves an embedded dictionary instead of a .qm file: simple strings and
+// CLDR plural forms, with English falling back to the tr() sources.
+class DictTranslator : public QTranslator {
+public:
+    DictTranslator(const QHash<QString, QString> *simple,
+                   const QHash<QString, QStringList> *plurals)
+        : m_simple(simple), m_plurals(plurals) {}
+
+    QString translate(const char *context, const char *sourceText,
+                      const char *disambiguation, int n) const override
+    {
+        Q_UNUSED(context);
+        const QString k = makeKey(QString::fromUtf8(sourceText), disambiguation);
+        if (n >= 0) {
+            const QStringList forms = m_plurals->value(k);
+            if (forms.isEmpty())
+                return QString();
+            const int idx = forms.size() >= 3 ? pluralForm(n) : (n == 1 ? 0 : 1);
+            QString out = forms.at(qMin(idx, forms.size() - 1));
+            out.replace(QStringLiteral("%n"), QString::number(n));
+            return out;
+        }
+        return m_simple->value(k);
+    }
+
+private:
+    const QHash<QString, QString> *m_simple;
+    const QHash<QString, QStringList> *m_plurals;
+};
+
+} // namespace
+
+QString language() {
+    QString lang = QString::fromLatin1(qEnvironmentVariable("SEZ7_LANG"));
+    if (lang.isEmpty())
+        lang = Settings::instance().language();
+    return lang == QLatin1String("en") ? QStringLiteral("en") : QStringLiteral("ru");
+}
+
+bool isRussian() {
+    return language() == QLatin1String("ru");
+}
+
+int pluralForm(int n) {
+    const int mod10 = n % 10;
+    const int mod100 = n % 100;
+    if (mod10 == 1 && mod100 != 11)
+        return 0; // one: 1, 21, 31, ...
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14))
+        return 1; // few: 2..4, 22..24, ...
+    return 2;     // many: 0, 5..9, 11..14, ...
+}
+
+void install() {
+    static QTranslator *current = nullptr;
+    if (current) {
+        qApp->removeTranslator(current);
+        delete current;
+        current = nullptr;
+    }
+    const QString lang = language();
+    QLocale::setDefault(lang == QLatin1String("ru")
+                            ? QLocale(QLocale::Russian, QLocale::Russia)
+                            : QLocale(QLocale::English, QLocale::UnitedStates));
+    if (lang == QLatin1String("ru")) {
+        current = new DictTranslator(&ruSimple(), &ruPlurals());
+    } else {
+        static const QHash<QString, QString> empty;
+        current = new DictTranslator(&empty, &enPlurals());
+    }
+    qApp->installTranslator(current);
+}
+
+} // namespace I18n
+} // namespace Sez7

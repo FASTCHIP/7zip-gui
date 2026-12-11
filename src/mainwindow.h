@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMainWindow>
+#include <QSplitter>
 
 class QActionGroup;
 class QFileInfo;
@@ -16,6 +17,12 @@ public:
 
     QString debugState() const;
     Panel *leftPanel() const { return m_left; }
+    Panel *rightPanel() const { return m_right; }
+    QByteArray splitterState() const { return m_splitter->saveState(); }
+    void setSplitterState(const QByteArray &state) { m_splitter->restoreState(state); }
+
+signals:
+    void languageChanged();
 
 private slots:
     void onOpenRequested(const QString &path);

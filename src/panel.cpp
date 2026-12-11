@@ -345,7 +345,7 @@ QString Panel::selectionSummary() const {
         if (!e.isDir)
             total += e.size;
     }
-    return tr("%1 items (%2)").arg(rows.size()).arg(humanSize(total));
+    return tr("%n items (%1)", "", rows.size()).arg(humanSize(total));
 }
 
 void Panel::selectAllItems() {

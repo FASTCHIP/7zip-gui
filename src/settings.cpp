@@ -63,4 +63,16 @@ void Settings::setShowHiddenFiles(bool on) {
     cs().setValue(QStringLiteral("files/showHidden"), on);
 }
 
+QString Settings::language() const {
+    const QString lang =
+        cs().value(QStringLiteral("general/language"), QStringLiteral("ru")).toString();
+    return lang == QLatin1String("en") ? QStringLiteral("en") : QStringLiteral("ru");
+}
+
+void Settings::setLanguage(const QString &lang) {
+    cs().setValue(QStringLiteral("general/language"),
+                  lang == QLatin1String("en") ? QStringLiteral("en")
+                                              : QStringLiteral("ru"));
+}
+
 } // namespace Sez7

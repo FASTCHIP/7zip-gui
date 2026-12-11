@@ -161,7 +161,7 @@ void MainWindow::createMenus() {
 
     auto stub = [this](const QString &what) {
         return [this, what]() {
-            statusBar()->showMessage(QStringLiteral("%1 — not implemented yet").arg(what));
+            statusBar()->showMessage(tr("%1 — not implemented yet").arg(what));
         };
     };
 
@@ -185,8 +185,12 @@ void MainWindow::createMenus() {
     addAction(file, tr("Open O&utside"), QKeySequence(Qt::SHIFT + Qt::Key_Return),
               [this] { fileOpenOutside(); });
     file->addSeparator();
-    addAction(file, tr("&View"), QKeySequence(Qt::Key_F3), [this] { openSelectedWithSystem(); });
-    addAction(file, tr("&Edit"), QKeySequence(Qt::Key_F4), [this] { openSelectedWithSystem(); });
+    // Disambiguated tr() sources: the File-menu items translate differently
+    // from the menu-bar titles (ru: «Просмотр»/«Редактировать» vs «Вид»/«Правка»).
+    addAction(file, tr("&View", "viewer"), QKeySequence(Qt::Key_F3),
+              [this] { openSelectedWithSystem(); });
+    addAction(file, tr("&Edit", "editor"), QKeySequence(Qt::Key_F4),
+              [this] { openSelectedWithSystem(); });
     addAction(file, tr("Rena&me"), QKeySequence(Qt::Key_F2), [this] { fileRename(); });
     addAction(file, tr("&Copy To..."), QKeySequence(Qt::Key_F5), stub(tr("Copy To")));
     addAction(file, tr("&Move To..."), QKeySequence(Qt::Key_F6), stub(tr("Move To")));
@@ -438,7 +442,7 @@ void MainWindow::fileDelete() {
     const QString message =
         paths.size() == 1
             ? tr("Are you sure you want to delete '%1'?").arg(QFileInfo(paths.first()).fileName())
-            : tr("Are you sure you want to delete %1 items?").arg(paths.size());
+            : tr("Are you sure you want to delete %n items?", "", paths.size());
     if (QMessageBox::question(this, tr("Confirm File Delete"), message, QMessageBox::Yes | QMessageBox::No,
                               QMessageBox::No) != QMessageBox::Yes)
         return;
@@ -592,6 +596,18 @@ void MainWindow::toolsOptions() {
     dialog.setMinimumWidth(440);
     auto *outer = new QVBoxLayout(&dialog);
 
+    auto *general = new QGroupBox(tr("General"), &dialog);
+    auto *gform = new QFormLayout(general);
+
+    auto *langCombo = new QComboBox(general);
+    langCombo->addItem(QStringLiteral("Русский"), QStringLiteral("ru"));
+    langCombo->addItem(QStringLiteral("English"), QStringLiteral("en"));
+    langCombo->setCurrentIndex(
+        Settings::instance().language() == QLatin1String("en") ? 1 : 0);
+    gform->addRow(tr("Language:"), langCombo);
+
+    outer->addWidget(general);
+
     auto *appearance = new QGroupBox(tr("Appearance"), &dialog);
     auto *form = new QFormLayout(appearance);
 
@@ -645,6 +661,13 @@ void MainWindow::toolsOptions() {
     for (Panel *p : {m_left, m_right})
         p->model()->refresh();
 
+    const QString newLang = langCombo->currentData().toString();
+    if (newLang != settings.language()) {
+        settings.setLanguage(newLang);
+        emit languageChanged(); // main() rebuilds the window in the new language
+        return;
+    }
+
     if (settings.uiScalePercent() != oldScale)
         QMessageBox::information(this, tr("Options"), tr("UI scale applies after restart."));
     statusBar()->showMessage(tr("Options saved"));
@@ -690,7 +713,7 @@ void MainWindow::helpAbout() {
     QMessageBox::about(
         this, tr("About 7-Zip File Manager"),
         tr("<b>7-Zip File Manager</b> (GUI replica)<br>"
-           "Version 0.1.0<br><br>"
+           "Version 0.2.0<br><br>"
            "Interface resources extracted from 7-Zip 19.00 (c) Igor Pavlov.<br>"
            "Built for RED OS 8 with Qt 5.15. Backend: 7zz (7zip package)."));
 }

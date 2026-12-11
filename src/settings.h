@@ -27,6 +27,9 @@ public:
     bool showHiddenFiles() const;
     void setShowHiddenFiles(bool on);
 
+    QString language() const; // "ru" (default) or "en"
+    void setLanguage(const QString &lang);
+
 private:
     Settings();
 };

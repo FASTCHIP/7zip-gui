@@ -1,6 +1,7 @@
 #include "backend.h"
 #include "filemodel.h"
 #include "fonts.h"
+#include "i18n.h"
 #include "mainwindow.h"
 #include "panel.h"
 
@@ -48,10 +49,40 @@ QString findFontDir() {
     return QString();
 }
 
+MainWindow *gWindow = nullptr;
+
+// Rebuild the whole main window so every tr() string is resolved in the
+// newly selected language; paths, geometry and splitter are preserved.
+void relaunchForLanguage() {
+    MainWindow *old = gWindow;
+    const QString leftPath = old->leftPanel()->currentPath();
+    const QString rightPath = old->rightPanel()->currentPath();
+    const QByteArray geometry = old->saveGeometry();
+    const QByteArray splitter = old->splitterState();
+    old->hide();
+    old->deleteLater();
+    Sez7::I18n::install();
+    gWindow = new MainWindow;
+    gWindow->restoreGeometry(geometry);
+    gWindow->show();
+    gWindow->setSplitterState(splitter);
+    gWindow->leftPanel()->navigateTo(leftPath);
+    gWindow->rightPanel()->navigateTo(rightPath);
+    QObject::connect(gWindow, &MainWindow::languageChanged, qApp, &relaunchForLanguage);
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
     ensureUtf8Locale();
+
+    // Match the system locale to the UI language so dates and plural forms
+    // follow it. ru_RU.UTF-8 is optional (glibc name: ru_RU.utf8); otherwise
+    // the UTF-8 C locale set above is kept.
+    if (Sez7::I18n::language() == QLatin1String("ru") && setlocale(LC_ALL, "ru_RU.UTF-8")) {
+        qputenv("LC_ALL", "ru_RU.UTF-8");
+        qputenv("LANG", "ru_RU.UTF-8");
+    }
 
     // Apply UI scale before QApplication creation (QT_SCALE_FACTOR).
     Sez7::Settings &settings = Sez7::Settings::instance();
@@ -88,8 +119,12 @@ int main(int argc, char *argv[]) {
         dark = false;
     Sez7::Theme::apply(dark);
 
-    MainWindow window;
-    window.show();
+    // Localization: Russian by default; English is the tr() source language.
+    Sez7::I18n::install();
+
+    gWindow = new MainWindow;
+    gWindow->show();
+    QObject::connect(gWindow, &MainWindow::languageChanged, qApp, &relaunchForLanguage);
 
     // CI/test hooks: SEZ7_SHOT=<png>, SEZ7_DUMP=1, SEZ7_LIST=<archive>.
     const QString shotPath = qEnvironmentVariable("SEZ7_SHOT");
@@ -97,16 +132,44 @@ int main(int argc, char *argv[]) {
     const QString opPath = qEnvironmentVariable("SEZ7_OP");
     const QString navPath = qEnvironmentVariable("SEZ7_NAV");
     const bool autoTest = !shotPath.isEmpty() || qEnvironmentVariableIsSet("SEZ7_DUMP") ||
-                          !listPath.isEmpty() || !opPath.isEmpty() || !navPath.isEmpty();
+                          qEnvironmentVariableIsSet("SEZ7_TR") || !listPath.isEmpty() ||
+                          !opPath.isEmpty() || !navPath.isEmpty();
     if (autoTest) {
         QTimer::singleShot(
-            600, [&window, &app, shotPath, listPath, opPath, navPath, loadedFonts]() {
+            600, [&app, shotPath, listPath, opPath, navPath, loadedFonts]() {
             if (qEnvironmentVariableIsSet("SEZ7_DUMP")) {
+                fprintf(stdout, "lang=%s\n", qPrintable(Sez7::I18n::language()));
                 fprintf(stdout, "fontDir=%s\nloadedFonts=%d\nappFont=%s\nbundledFamilies=%s\n",
                         qPrintable(findFontDir()), loadedFonts,
                         qPrintable(app.font().family()),
                         qPrintable(Sez7::Fonts::loadedFamilies().join(QLatin1Char(','))));
-                fputs(qPrintable(window.debugState()), stdout);
+                fputs(qPrintable(gWindow->debugState()), stdout);
+            }
+            if (qEnvironmentVariableIsSet("SEZ7_TR")) {
+                // Verify the embedded translator and plural rules end-to-end.
+                auto probe = [](const char *ctx, const char *src, const char *dis, int n) {
+                    fprintf(stdout, "tr %s|%s|%d => %s\n", ctx, src, n,
+                            qPrintable(QCoreApplication::translate(ctx, src, dis, n)));
+                };
+                probe("MainWindow", "&File", nullptr, -1);
+                probe("MainWindow", "&View", nullptr, -1);
+                probe("MainWindow", "&View", "viewer", -1);
+                probe("MainWindow", "&Edit", nullptr, -1);
+                probe("MainWindow", "&Edit", "editor", -1);
+                probe("MainWindow", "Lar&ge Icons", nullptr, -1);
+                probe("MainWindow", "&Options...", nullptr, -1);
+                probe("MainWindow", "Ready", nullptr, -1);
+                probe("DirModel", "%n folders", nullptr, 1);
+                probe("DirModel", "%n folders", nullptr, 2);
+                probe("DirModel", "%n folders", nullptr, 5);
+                probe("DirModel", "%n folders", nullptr, 11);
+                probe("DirModel", "%n folders", nullptr, 21);
+                probe("DirModel", "%n files", nullptr, 1);
+                probe("DirModel", "%n files", nullptr, 3);
+                probe("Panel", "%n items (%1)", nullptr, 2);
+                probe("Panel", "%n items (%1)", nullptr, 5);
+                probe("ProgressDlg", "Cancel", nullptr, -1);
+                probe("QObject", "Cannot start %1", nullptr, -1);
             }
             if (!listPath.isEmpty()) {
                 QString err;
@@ -144,7 +207,7 @@ int main(int argc, char *argv[]) {
                 }
             }
             if (!navPath.isEmpty()) {
-                Panel *lp = window.leftPanel();
+                Panel *lp = gWindow->leftPanel();
                 lp->navigateTo(navPath);
                 DirModel *m = lp->model();
                 fprintf(stdout, "nav=%s archive=%s entries=%d\n", qPrintable(navPath),
@@ -155,7 +218,7 @@ int main(int argc, char *argv[]) {
                 }
             }
             if (!shotPath.isEmpty())
-                window.grab().save(shotPath);
+                gWindow->grab().save(shotPath);
             app.quit();
         });
     }

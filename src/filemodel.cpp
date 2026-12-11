@@ -11,6 +11,7 @@
 #include <QStyle>
 
 #include <algorithm>
+#include <climits>
 
 QString humanSize(qint64 bytes) {
     static const char *const units[] = {"B", "KB", "MB", "GB", "TB", "PB"};
@@ -111,11 +112,9 @@ void DirModel::load() {
             total += e.size;
         }
     }
-    emit totalInfo(QStringLiteral("%1 %2, %3 %4, %5")
-                       .arg(dirs)
-                       .arg(dirs == 1 ? tr("folder") : tr("folders"))
-                       .arg(files)
-                       .arg(files == 1 ? tr("file") : tr("files"))
+    emit totalInfo(tr("%1, %2, %3")
+                       .arg(tr("%n folders", "", dirs))
+                       .arg(tr("%n files", "", files))
                        .arg(humanSize(total)));
 }
 
@@ -301,11 +300,12 @@ QVariant DirModel::data(const QModelIndex &index, int role) const {
         return {};
     case Qt::UserRole + 1:
         return e.fsPath.isEmpty() ? e.internalPath : e.fsPath;
-    case Qt::ToolTipRole:
-        return QStringLiteral("%1\n%2 bytes\nModified: %3")
+    case Qt::ToolTipRole: {
+        const int bytes = e.isDir ? 0 : int(qMin<qint64>(e.size, INT_MAX));
+        return tr("%1\n%n bytes\nModified: %2", nullptr, bytes)
             .arg(e.name)
-            .arg(e.isDir ? 0 : e.size)
             .arg(e.mtime.toString(Qt::DefaultLocaleShortDate));
+    }
     }
     return {};
 }
