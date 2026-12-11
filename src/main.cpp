@@ -171,6 +171,12 @@ int main(int argc, char *argv[]) {
                 probe("ProgressDlg", "Cancel", nullptr, -1);
                 probe("QObject", "Cannot start %1", nullptr, -1);
             }
+            if (!qEnvironmentVariable("SEZ7_RELAUNCH").isEmpty()) {
+                // Verify the live language switch: rebuild the window in the
+                // requested language, then let the remaining hooks run on it.
+                Sez7::Settings::instance().setLanguage(qEnvironmentVariable("SEZ7_RELAUNCH"));
+                relaunchForLanguage();
+            }
             if (!listPath.isEmpty()) {
                 QString err;
                 const auto entries = Sez7::SevenZZ::list(listPath, &err);
