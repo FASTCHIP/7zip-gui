@@ -17,6 +17,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QFont>
@@ -839,4 +840,131 @@ void MainWindow::fileChecksum(const QString &type) {
     }
     QMessageBox::information(this, tr("%1 checksum").arg(type),
                              tr("%1:\n%2").arg(fi.fileName(), value));
+}
+
+// OS context-menu verbs (caja-actions Exec targets). Every verb runs
+// synchronously with a progress dialog and then quits the app, like the
+// Windows 7zG behaviour; only "open" keeps the window as a file manager.
+void MainWindow::cliRun(const QString &verb, const QStringList &args) {
+    if (verb == QLatin1String("open")) {
+        const QString target = args.value(0);
+        if (!target.isEmpty())
+            m_left->navigateTo(target);
+        return;
+    }
+
+    auto progress = [this](const QString &title, const QString &label) {
+        ProgressDlg *dlg = new ProgressDlg(title, this);
+        dlg->setProgress(-1);
+        dlg->setLabel(label);
+        dlg->show();
+        return dlg;
+    };
+
+    if (verb == QLatin1String("test")) {
+        const QFileInfo fi(args.value(0));
+        if (!fi.isFile() || !SevenZZ::isArchivePath(fi.absoluteFilePath())) {
+            QMessageBox::warning(this, tr("Test"),
+                                 tr("Not an archive: %1").arg(args.value(0)));
+            qApp->quit();
+            return;
+        }
+        ProgressDlg *dlg = progress(tr("Testing archive"),
+                                    tr("Testing %1").arg(fi.fileName()));
+        QString err;
+        const bool ok = SevenZZ::testArchive(
+            fi.absoluteFilePath(),
+            [&](int pct) {
+                dlg->setProgress(pct);
+                return !dlg->isCancelled();
+            },
+            &err);
+        dlg->hide();
+        if (ok)
+            QMessageBox::information(this, tr("Test"), tr("OK: %1").arg(fi.fileName()));
+        else if (!err.isEmpty() && !dlg->isCancelled())
+            QMessageBox::warning(this, tr("Test"), err);
+        qApp->quit();
+        return;
+    }
+
+    if (verb == QLatin1String("extract-here") || verb == QLatin1String("extract-folder") ||
+        verb == QLatin1String("extract-to")) {
+        const QFileInfo fi(args.value(0));
+        if (!fi.isFile() || !SevenZZ::isArchivePath(fi.absoluteFilePath())) {
+            QMessageBox::warning(this, tr("Extract"),
+                                 tr("Not an archive: %1").arg(args.value(0)));
+            qApp->quit();
+            return;
+        }
+        QString dest = fi.absolutePath();
+        if (verb == QLatin1String("extract-folder")) {
+            dest += QLatin1Char('/') + fi.completeBaseName();
+            QDir().mkpath(dest);
+        } else if (verb == QLatin1String("extract-to")) {
+            dest = QFileDialog::getExistingDirectory(this, tr("Extract to"),
+                                                     fi.absolutePath());
+            if (dest.isEmpty()) {
+                qApp->quit();
+                return;
+            }
+        }
+        ProgressDlg *dlg = progress(tr("Extracting"),
+                                    tr("Extracting %1").arg(fi.fileName()));
+        QString err;
+        const bool ok = SevenZZ::extract(
+            fi.absoluteFilePath(), dest,
+            [&](int pct) {
+                dlg->setProgress(pct);
+                return !dlg->isCancelled();
+            },
+            &err);
+        dlg->hide();
+        if (!ok && !err.isEmpty() && !dlg->isCancelled())
+            QMessageBox::warning(this, tr("Extract"), err);
+        qApp->quit();
+        return;
+    }
+
+    if (verb == QLatin1String("add")) {
+        QStringList paths;
+        for (const QString &a : args) {
+            if (!a.isEmpty())
+                paths << a;
+        }
+        if (paths.isEmpty()) {
+            qApp->quit();
+            return;
+        }
+        const QString dir = QFileInfo(paths.first()).absolutePath();
+        bool ok = false;
+        QString name = QInputDialog::getText(this, tr("Add to archive"),
+                                             tr("Archive name:"), QLineEdit::Normal,
+                                             tr("archive.7z"), &ok);
+        name = name.trimmed();
+        if (!ok || name.isEmpty()) {
+            qApp->quit();
+            return;
+        }
+        if (!name.contains(QLatin1Char('.')))
+            name += QStringLiteral(".7z");
+        const QString dest = QDir(dir).filePath(name);
+        ProgressDlg *dlg = progress(tr("Creating archive"),
+                                    tr("Adding %1 item(s)").arg(paths.size()));
+        QString err;
+        const bool success = SevenZZ::createArchive(
+            dest, paths, QString(),
+            [&](int pct) {
+                dlg->setProgress(pct);
+                return !dlg->isCancelled();
+            },
+            &err);
+        dlg->hide();
+        if (!success && !err.isEmpty() && !dlg->isCancelled())
+            QMessageBox::warning(this, tr("Add to archive"), err);
+        qApp->quit();
+        return;
+    }
+
+    qApp->quit();
 }

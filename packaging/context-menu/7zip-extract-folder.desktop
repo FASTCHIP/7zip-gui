@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Action
+Name=Extract to subfolder
+Name[ru]=Распаковать в подпапку
+Tooltip=Extract into a subfolder named after the archive
+Tooltip[ru]=Распаковать в подпапку с именем архива
+Icon=7zip-gui
+Profiles=profile-zero;
+Enabled=true
+
+[X-Action-Profile profile-zero]
+Name=Default profile
+Name[ru]=Профиль по-умолчанию
+Exec=7zip-gui extract-folder %f

@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Action
+Name=Extract here
+Name[ru]=Распаковать здесь
+Tooltip=Extract the archive into the current folder
+Tooltip[ru]=Распаковать архив в текущую папку
+Icon=7zip-gui
+Profiles=profile-zero;
+Enabled=true
+
+[X-Action-Profile profile-zero]
+Name=Default profile
+Name[ru]=Профиль по-умолчанию
+Exec=7zip-gui extract-here %f

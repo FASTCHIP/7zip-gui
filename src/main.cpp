@@ -122,9 +122,21 @@ int main(int argc, char *argv[]) {
     // Localization: Russian by default; English is the tr() source language.
     Sez7::I18n::install();
 
+    // OS context-menu verbs: 7zip-gui <verb> [paths...] (caja-actions Exec).
+    QString cliVerb;
+    QStringList cliArgs;
+    if (argc > 1) {
+        cliVerb = QString::fromLocal8Bit(argv[1]);
+        for (int i = 2; i < argc; ++i)
+            cliArgs << QString::fromLocal8Bit(argv[i]);
+    }
+
     gWindow = new MainWindow;
     gWindow->show();
     QObject::connect(gWindow, &MainWindow::languageChanged, qApp, &relaunchForLanguage);
+    if (!cliVerb.isEmpty()) {
+        QTimer::singleShot(50, [cliVerb, cliArgs]() { gWindow->cliRun(cliVerb, cliArgs); });
+    }
 
     // CI/test hooks: SEZ7_SHOT=<png>, SEZ7_DUMP=1, SEZ7_LIST=<archive>.
     const QString shotPath = qEnvironmentVariable("SEZ7_SHOT");

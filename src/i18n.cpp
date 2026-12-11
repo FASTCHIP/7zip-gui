@@ -211,6 +211,8 @@ const QHash<QString, QString> &ruSimple() {
         {QStringLiteral("%1 checksum"), QStringLiteral("Контрольная сумма %1")},
         {QStringLiteral("%1:\n%2"), QStringLiteral("%1:\n%2")},
         {QStringLiteral("%1, %2, %3"), QStringLiteral("%1, %2, %3")},
+        {QStringLiteral("Not an archive: %1"), QStringLiteral("Не архив: %1")},
+        {QStringLiteral("Extract to"), QStringLiteral("Распаковать в")},
         // --- panel ---
         {QStringLiteral("Up One Level (Backspace)"),
          QStringLiteral("Переход на один уровень вверх (Backspace)")},

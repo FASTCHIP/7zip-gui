@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Action
+Name=Open in 7zip-gui
+Name[ru]=Открыть в 7zip-gui
+Tooltip=Browse the archive in 7zip-gui
+Tooltip[ru]=Просмотреть архив в 7zip-gui
+Icon=7zip-gui
+Profiles=profile-zero;
+Enabled=true
+
+[X-Action-Profile profile-zero]
+Name=Default profile
+Name[ru]=Профиль по-умолчанию
+Exec=7zip-gui open %f
