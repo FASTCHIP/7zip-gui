@@ -675,7 +675,7 @@ void MainWindow::toolsBenchmark() {
 }
 
 void MainWindow::helpContents() {
-    const QString chm = QCoreApplication::applicationDirPath() + QStringLiteral("/../share/7zip-gui/chm/index.htm");
+    const QString chm = QCoreApplication::applicationDirPath() + QStringLiteral("/../share/7zip-gui/chm/start.htm");
     QString opener = QStandardPaths::findExecutable(QStringLiteral("xdg-open"));
     if (opener.isEmpty())
         opener = QStandardPaths::findExecutable(QStringLiteral("firefox"));
@@ -683,7 +683,7 @@ void MainWindow::helpContents() {
         QProcess::startDetached(opener, QStringList() << chm);
         return;
     }
-    statusBar()->showMessage(tr("Help: open index.htm from the 7-zip.chm"));
+    statusBar()->showMessage(tr("Help: open start.htm from the 7-zip.chm"));
 }
 
 void MainWindow::helpAbout() {

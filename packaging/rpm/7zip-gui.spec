@@ -9,6 +9,7 @@ Release:        1%{?dist}
 Summary:        GUI replica of the 7-Zip File Manager for RED OS 8
 License:        GPL-3.0-or-later
 URL:            https://www.7-zip.org/
+Source0:        %{name}-%{version}.tar.gz
 
 # 7zip provides /usr/bin/7zz — the archive backend (dependency from the repo).
 Requires:       7zip
@@ -42,7 +43,12 @@ popd
 %files
 %{_bindir}/7zip-gui
 %{_datadir}/applications/7zip-gui.desktop
+%{_datadir}/icons/hicolor/32x32/apps/7zip-gui.png
+%{_datadir}/icons/hicolor/48x48/apps/7zip-gui.png
+%{_datadir}/fonts/7zip-gui
+%{_datadir}/7zip-gui/chm
 
 %changelog
 * Fri Dec 11 2026 Hermes <hermes@localhost> - 0.1.0-1
 - Skeleton: QMainWindow + menu bar per 7-zip.chm fm/menu.htm
+- Panels, themes, scaling, 7zz backend; bundled fonts, icon, CHM help

@@ -10,6 +10,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QFont>
+#include <QIcon>
 #include <QTimer>
 
 #include <langinfo.h>
@@ -63,6 +64,7 @@ int main(int argc, char *argv[]) {
     app.setApplicationName(QStringLiteral("7zip-gui"));
     app.setApplicationDisplayName(QStringLiteral("7-Zip File Manager"));
     app.setOrganizationDomain(QStringLiteral("7zip-gui.local"));
+    app.setWindowIcon(QIcon::fromTheme(QStringLiteral("7zip-gui")));
 
     // Bundled fonts: the app must not depend on the system font set.
     const QString fontDir = findFontDir();
