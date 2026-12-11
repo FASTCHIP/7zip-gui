@@ -1,0 +1,5 @@
+Dialog 99  (7-Zip 7zFM.exe)
+  style=0x80CF08C0  cdit=3  rect=(0, 0, 456, 336)  font='MS Shell Dlg'
+    id=100    class=SysListView32      rect=(8, 8, 440, 296)     style=0x50814109 text='sListView32'
+    id=0      class=atom:0x0138        rect=(0, 0, 1, 20481)     style=0x00730069 text='ĸ@\x10\x01\uffff\x80OK'
+    id=2      class=BUTTON             rect=(384, 312, 64, 16)   style=0x50010000 text='Cancel'

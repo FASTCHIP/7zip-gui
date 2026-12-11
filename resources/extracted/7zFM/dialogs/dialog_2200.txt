@@ -1,0 +1,6 @@
+Dialog 2200  (7-Zip 7zFM.exe)
+  style=0x48C00040  cdit=4  rect=(0, 0, 256, 268)  font='MS Shell Dlg'
+    id=2201   class=STATIC             rect=(8, 8, 240, 8)       style=0x50020000 text='Associate 7-Zip with:'
+    id=101    class=BUTTON             rect=(80, 20, 40, 16)     style=0x50010000 text='+'
+    id=102    class=BUTTON             rect=(166, 20, 40, 16)    style=0x50010000 text='+'
+    id=100    class=SysListView32      rect=(8, 40, 240, 220)    style=0x50818049 text='sListView32'

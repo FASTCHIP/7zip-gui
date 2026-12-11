@@ -1,0 +1,6 @@
+Dialog 98  (7-Zip 7zG.exe)
+  style=0x80CF08C0  cdit=4  rect=(0, 0, 256, 80)  font='MS Shell Dlg'
+    id=8      class=                  rect=(0, 8, 8, 240)       style=0x00000000 text=''
+    id=101    class=COMBOBOX           rect=(8, 20, 240, 65)     style=0x50210042 text=''
+    id=1      class=BUTTON             rect=(112, 56, 64, 16)    style=0x50010001 text='OK'
+    id=2      class=BUTTON             rect=(184, 56, 64, 16)    style=0x50010000 text='Cancel'

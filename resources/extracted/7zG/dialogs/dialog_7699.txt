@@ -1,0 +1,7 @@
+Dialog 7699  (7-Zip 7zG.exe)
+  style=0x80CF08C0  cdit=5  rect=(0, 0, 376, 276)  font='MS Shell Dlg'
+    id=8      class=                  rect=(0, 8, 8, 58)        style=0x00000000 text='Elapsed time:'
+    id=140    class=STATIC             rect=(66, 8, 38, 8)       style=0x50020002 text=''
+    id=100    class=EDIT               rect=(8, 22, 360, 222)    style=0x50B10844 text=''
+    id=9      class=BUTTON             rect=(232, 252, 64, 16)   style=0x50010000 text='&Help'
+    id=2      class=BUTTON             rect=(304, 252, 64, 16)   style=0x50010000 text='Cancel'

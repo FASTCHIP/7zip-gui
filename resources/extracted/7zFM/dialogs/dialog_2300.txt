@@ -1,0 +1,9 @@
+Dialog 2300  (7-Zip 7zFM.exe)
+  style=0x48C00040  cdit=7  rect=(0, 0, 256, 240)  font='MS Shell Dlg'
+    id=10     class=                  rect=(0, 8, 8, 240)       style=0x00030000 text='Integrate 7-Zip to shell context menu'
+    id=2310   class=BUTTON             rect=(8, 22, 240, 10)     style=0x50010003 text='(32-bit)'
+    id=2302   class=BUTTON             rect=(8, 36, 240, 10)     style=0x50010003 text='Cascaded context menu'
+    id=2304   class=BUTTON             rect=(8, 50, 240, 10)     style=0x50010003 text='Icons in context menu'
+    id=3430   class=BUTTON             rect=(8, 64, 240, 10)     style=0x50010003 text='Eliminate duplication of root folder'
+    id=2303   class=STATIC             rect=(8, 78, 240, 8)      style=0x50020000 text='Context menu items:'
+    id=100    class=SysListView32      rect=(8, 90, 240, 142)    style=0x50814005 text='sListView32'

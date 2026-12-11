@@ -1,0 +1,48 @@
+# 7zip-gui — RPM skeleton (finalize in Phase 7).
+# Sources: build a tarball 7zip-gui-<version>.tar.gz with a single top-level
+# directory 7zip-gui-<version>/ (e.g. `git archive`) into ~/rpmbuild/SOURCES/.
+%global debug_package %{nil}
+
+Name:           7zip-gui
+Version:        0.1.0
+Release:        1%{?dist}
+Summary:        GUI replica of the 7-Zip File Manager for RED OS 8
+License:        GPL-3.0-or-later
+URL:            https://www.7-zip.org/
+
+# 7zip provides /usr/bin/7zz — the archive backend (dependency from the repo).
+Requires:       7zip
+Requires:       qt5-qtbase
+
+BuildRequires:  cmake
+BuildRequires:  gcc-c++
+BuildRequires:  make
+BuildRequires:  qt5-qtbase-devel
+
+%description
+Faithful GUI replica of 7-Zip File Manager (7zFM.exe) for RED OS 8: two file
+panels, menu/toolbar following the official 7-zip.chm, archive operations via
+the system 7zip package (7zz CLI).
+
+%prep
+%autosetup
+
+%build
+mkdir -p %{_target_platform}
+pushd %{_target_platform}
+%{__cmake} .. -DCMAKE_BUILD_TYPE=Release
+%{__make} %{?_smp_mflags}
+popd
+
+%install
+pushd %{_target_platform}
+%{make_install}
+popd
+
+%files
+%{_bindir}/7zip-gui
+%{_datadir}/applications/7zip-gui.desktop
+
+%changelog
+* Fri Dec 11 2026 Hermes <hermes@localhost> - 0.1.0-1
+- Skeleton: QMainWindow + menu bar per 7-zip.chm fm/menu.htm

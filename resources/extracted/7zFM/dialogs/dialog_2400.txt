@@ -1,0 +1,9 @@
+Dialog 2400  (7-Zip 7zFM.exe)
+  style=0x48C00040  cdit=7  rect=(0, 0, 256, 116)  font='MS Shell Dlg'
+    id=8      class=                  rect=(0, 8, 8, 240)       style=0x00000000 text='&Working folder'
+    id=2402   class=BUTTON             rect=(8, 20, 240, 10)     style=0x50020009 text='&System temp folder'
+    id=2403   class=BUTTON             rect=(8, 34, 240, 10)     style=0x50000009 text='&Current'
+    id=2404   class=BUTTON             rect=(8, 48, 240, 10)     style=0x50000009 text='Specified:'
+    id=100    class=EDIT               rect=(16, 62, 204, 14)    style=0x50810080 text=''
+    id=101    class=BUTTON             rect=(228, 61, 20, 16)    style=0x50010000 text='...'
+    id=2405   class=BUTTON             rect=(8, 86, 240, 10)     style=0x50010003 text='Use for removable drives only'

@@ -1,0 +1,176 @@
+409	&Close
+412	&Continue
+446	&Foreground
+448	Paused
+449	Are you sure you want to cancel?
+1004	Path
+1005	Name
+1006	Extension
+1007	Folder
+1008	Size
+1009	Packed Size
+1010	Attributes
+1011	Created
+1012	Accessed
+1013	Modified
+1014	Solid
+1015	Commented
+1016	Encrypted
+1017	Split Before
+1018	Split After
+1019	Dictionary
+1020	CRC
+1021	Type
+1022	Anti
+1023	Method
+1024	Host OS
+1025	File System
+1026	User
+1027	Group
+1028	Block
+1029	Comment
+1030	Position
+1031	Path Prefix
+1032	Folders
+1033	Files
+1034	Version
+1035	Volume
+1036	Multivolume
+1037	Offset
+1038	Links
+1039	Blocks
+1040	Volumes
+1042	64-bit
+1043	Big-endian
+1044	CPU
+1045	Physical Size
+1046	Headers Size
+1047	Checksum
+1048	Characteristics
+1049	Virtual Address
+1050	ID
+1051	Short Name
+1052	Creator Application
+1053	Sector Size
+1054	Mode
+1055	Symbolic Link
+1056	Error
+1057	Total Size
+1058	Free Space
+1059	Cluster Size
+1060	Label
+1061	Local Name
+1062	Provider
+1063	NT Security
+1064	Alternate Stream
+1065	Aux
+1066	Deleted
+1067	Is Tree
+1068	SHA-1
+1069	SHA-256
+1070	Error Type
+1071	Errors
+1072	Errors
+1073	Warnings
+1074	Warning
+1075	Streams
+1076	Alternate Streams
+1077	Alternate Streams Size
+1078	Virtual Size
+1079	Unpack Size
+1080	Total Physical Size
+1081	Volume Index
+1082	SubType
+1083	Short Comment
+1084	Code Page
+1085	Is not archive type
+1086	Physical Size can't be detected
+1087	Zeros Tail Is Allowed
+1088	Tail Size
+1089	Embedded Stub Size
+1090	Link
+1091	Hard Link
+1092	iNode
+1093	Stream ID
+1094	Read-only
+1095	Out Name
+1096	Copy Link
+3001	The system cannot allocate the required amount of memory
+3002	There are no errors
+3004	Cannot create folder '{0}'
+3005	Update operations are not supported for this archive.
+3006	Can not open file '{0}' as archive
+3007	Can not open encrypted archive '{0}'. Wrong password?
+3008	Unsupported archive type
+3018	Can not open the file as {0} archive
+3019	The file is open as {0} archive
+3020	The archive is open with offset
+3301	Extracting
+3302	Compressing
+3303	Testing
+3304	Opening...
+3305	Scanning...
+3306	Removing
+3321	Adding
+3322	Updating
+3323	Analyzing
+3324	Replicating
+3325	Repacking
+3326	Skipping
+3327	Deleting
+3328	Header creating
+3403	Specify a location for extracted files.
+3412	Full pathnames
+3413	No pathnames
+3414	Absolute pathnames
+3415	Relative pathnames
+3422	Ask before overwrite
+3423	Overwrite without prompt
+3424	Skip existing files
+3425	Auto rename
+3426	Auto rename existing files
+3505	{0} bytes
+3701	Unsupported compression method for '{0}'.
+3702	Data error in '{0}'. File is broken
+3703	CRC failed in '{0}'. File is broken.
+3704	Data error in encrypted file '{0}'. Wrong password?
+3705	CRC failed in encrypted file '{0}'. Wrong password?
+3711	Wrong password?
+3722	Unsupported compression method
+3723	Data error
+3724	CRC failed
+3725	Unavailable data
+3726	Unexpected end of data
+3727	There are some data after the end of the payload data
+3728	Is not archive
+3729	Headers Error
+3730	Wrong password
+3764	Unavailable start of archive
+3765	Unconfirmed start of archive
+3769	Unsupported feature
+3805	Passwords do not match
+3806	Use only English letters, numbers and special characters (!, #, $, ...) for password.
+3807	Password is too long
+3908	Archives:
+4051	Store
+4052	Fastest
+4053	Fast
+4054	Normal
+4055	Maximum
+4056	Ultra
+4061	Add and replace files
+4062	Update and add files
+4063	Freshen existing files
+4064	Synchronize files
+4071	Browse
+4072	All Files
+4073	Non-solid
+4074	Solid
+7308	Incorrect volume size
+7309	Specified volume size: {0} bytes.
+Are you sure you want to split archive into such volumes?
+7501	Checksum calculating...
+7502	Checksum information
+7503	CRC checksum for data:
+7504	CRC checksum for data and names:
+7505	CRC checksum for streams and names:

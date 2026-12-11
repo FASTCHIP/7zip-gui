@@ -1,0 +1,94 @@
+# 7zFM.exe RT_MENU resource id=71 (2318 bytes) - decoded menu entries
+# Format observed: [WORD cmd][UTF-16 text]; separators=cmd 0; popup markers present.
+# NOTE: fm/menu.htm from 7-zip.chm is the authoritative menu/shortcut reference.
+
+  ---- (separator) ----
+  id=16     &File
+  id=540    &Open  [TAB]  Enter
+  id=541    Open &Inside  [TAB]  Ctrl+PgDn
+  id=590    Open Inside *
+  id=591    Open Inside #
+  id=542    Open O&utside  [TAB]  Shift+Enter
+  id=543    &View  [TAB]  F3
+  id=544    &Edit  [TAB]  F4
+  ---- (separator) ----
+  ---- (separator) ----
+  id=545    Rena&me  [TAB]  F2
+  id=546    &Copy To...  [TAB]  F5
+  id=547    &Move To...  [TAB]  F6
+  id=548    &Delete  [TAB]  Del
+  ---- (separator) ----
+  ---- (separator) ----
+  id=549    &Split file...
+  id=550    Com&bine files...
+  ---- (separator) ----
+  ---- (separator) ----
+  id=551    P&roperties  [TAB]  Alt+Enter
+  id=552    Comme&nt...  [TAB]  Ctrl+Z
+  id=16     CRC
+  id=102    CRC-32
+  id=103    CRC-64
+  id=104    SHA-1
+  id=105    SHA-256
+  id=128    e*
+  id=554    Di&ff
+  ---- (separator) ----
+  ---- (separator) ----
+  id=555    Create Folder  [TAB]  F7
+  id=556    Create File  [TAB]  Ctrl+N
+  ---- (separator) ----
+  ---- (separator) ----
+  id=558    &Link...
+  id=559    &Alternate streams
+  ---- (separator) ----
+  id=0      E&xit  [TAB]  Alt+F4
+  id=16     &Edit
+  id=600    Select &All  [TAB]  Shift+[Grey +]
+  id=601    Deselect All  [TAB]  Shift+[Grey -]
+  id=602    &Invert Selection  [TAB]  Grey *
+  id=603    Select...  [TAB]  Grey +
+  id=604    Deselect...  [TAB]  Grey -
+  id=605    Select by Type  [TAB]  Alt+[Grey+]
+  id=128    ɞDeselect by Type  [TAB]  Alt+[Grey -]
+  id=16     &View
+  id=700    Lar&ge Icons  [TAB]  Ctrl+1
+  id=701    S&mall Icons  [TAB]  Ctrl+2
+  id=702    &List  [TAB]  Ctrl+3
+  id=8      ʿ&Details  [TAB]  Ctrl+4
+  ---- (separator) ----
+  ---- (separator) ----
+  id=710    Name  [TAB]  Ctrl+F3
+  id=711    Type  [TAB]  Ctrl+F4
+  id=712    Date  [TAB]  Ctrl+F5
+  id=713    Size  [TAB]  Ctrl+F6
+  id=730    Unsorted  [TAB]  Ctrl+F7
+  ---- (separator) ----
+  ---- (separator) ----
+  id=731    Flat View
+  id=732    &2 Panels  [TAB]  F9
+  id=16     2017
+  id=128    ˹Time
+  id=16     Toolbars
+  id=750    Archive Toolbar
+  id=751    Standard Toolbar
+  ---- (separator) ----
+  ---- (separator) ----
+  id=752    Large Buttons
+  id=128    ˱Show Buttons Text
+  id=734    Open Root Folder  [TAB]  \
+  id=735    Up One Level  [TAB]  Backspace
+  id=736    Folders History...  [TAB]  Alt+F12
+  id=737    &Refresh  [TAB]  Ctrl+R
+  id=128    ˢAuto Refresh
+  id=16     F&avorites
+  id=16     &Add folder to Favorites as
+  id=128    
+  id=0      
+  id=16     &Tools
+  id=900    &Options...
+  ---- (separator) ----
+  id=0      ΅&Benchmark
+  id=144    &Help
+  id=960    &Contents...  [TAB]  F1
+  ---- (separator) ----
+  id=0      ρ&About 7-Zip...

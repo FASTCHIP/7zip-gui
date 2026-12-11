@@ -1,0 +1,10 @@
+Dialog 2500  (7-Zip 7zFM.exe)
+  style=0x48C00040  cdit=8  rect=(0, 0, 256, 136)  font='MS Shell Dlg'
+    id=2501   class=BUTTON             rect=(8, 8, 240, 10)      style=0x50010003 text='Show ".." item'
+    id=2502   class=BUTTON             rect=(8, 22, 240, 10)     style=0x50010003 text='Show real file &icons'
+    id=2504   class=BUTTON             rect=(8, 36, 240, 10)     style=0x50010003 text='&Full row select'
+    id=2505   class=BUTTON             rect=(8, 50, 240, 10)     style=0x50010003 text='Show &grid lines'
+    id=2506   class=BUTTON             rect=(8, 64, 240, 10)     style=0x50010003 text='&Single-click to open an item'
+    id=2507   class=BUTTON             rect=(8, 78, 240, 10)     style=0x50010003 text='&Alternative selection mode'
+    id=2503   class=BUTTON             rect=(8, 100, 240, 10)    style=0x50010003 text='Show system &menu'
+    id=2508   class=BUTTON             rect=(8, 122, 240, 10)    style=0x50010003 text='Use &large memory pages'

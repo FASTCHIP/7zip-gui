@@ -1,0 +1,4 @@
+Dialog 94  (7-Zip 7zFM.exe)
+  style=0x80CF08C0  cdit=2  rect=(0, 0, 336, 256)  font='MS Shell Dlg'
+    id=8      class=BUTTON             rect=(264, 232, 64, 16)   style=0x50010001 text='&Close'
+    id=100    class=EDIT               rect=(8, 8, 320, 216)     style=0x50B11804 text=''

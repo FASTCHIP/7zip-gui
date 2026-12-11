@@ -1,0 +1,11 @@
+Dialog 2103  (7-Zip 7zFM.exe)
+  style=0x48C00040  cdit=9  rect=(0, 0, 256, 96)  font='MS Shell Dlg'
+    id=543    class=STATIC             rect=(8, 8, 240, 8)       style=0x50020000 text='&View:'
+    id=100    class=EDIT               rect=(8, 20, 212, 14)     style=0x50810080 text=''
+    id=101    class=BUTTON             rect=(228, 19, 20, 16)    style=0x50010000 text='...'
+    id=2104   class=STATIC             rect=(8, 40, 240, 8)      style=0x50020000 text='&Editor:'
+    id=102    class=EDIT               rect=(8, 52, 212, 14)     style=0x50810080 text=''
+    id=103    class=BUTTON             rect=(228, 51, 20, 16)    style=0x50010000 text='...'
+    id=2105   class=STATIC             rect=(8, 72, 240, 8)      style=0x50020000 text='&Diff:'
+    id=104    class=EDIT               rect=(8, 84, 212, 14)     style=0x50810080 text=''
+    id=105    class=BUTTON             rect=(228, 83, 20, 16)    style=0x50010000 text='...'

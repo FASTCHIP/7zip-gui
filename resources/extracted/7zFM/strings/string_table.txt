@@ -1,0 +1,240 @@
+2	English
+3	English
+409	&Close
+412	&Continue
+446	&Foreground
+448	Paused
+449	Are you sure you want to cancel?
+802	Bookmark
+1004	Path
+1005	Name
+1006	Extension
+1007	Folder
+1008	Size
+1009	Packed Size
+1010	Attributes
+1011	Created
+1012	Accessed
+1013	Modified
+1014	Solid
+1015	Commented
+1016	Encrypted
+1017	Split Before
+1018	Split After
+1019	Dictionary
+1020	CRC
+1021	Type
+1022	Anti
+1023	Method
+1024	Host OS
+1025	File System
+1026	User
+1027	Group
+1028	Block
+1029	Comment
+1030	Position
+1031	Path Prefix
+1032	Folders
+1033	Files
+1034	Version
+1035	Volume
+1036	Multivolume
+1037	Offset
+1038	Links
+1039	Blocks
+1040	Volumes
+1042	64-bit
+1043	Big-endian
+1044	CPU
+1045	Physical Size
+1046	Headers Size
+1047	Checksum
+1048	Characteristics
+1049	Virtual Address
+1050	ID
+1051	Short Name
+1052	Creator Application
+1053	Sector Size
+1054	Mode
+1055	Symbolic Link
+1056	Error
+1057	Total Size
+1058	Free Space
+1059	Cluster Size
+1060	Label
+1061	Local Name
+1062	Provider
+1063	NT Security
+1064	Alternate Stream
+1065	Aux
+1066	Deleted
+1067	Is Tree
+1068	SHA-1
+1069	SHA-256
+1070	Error Type
+1071	Errors
+1072	Errors
+1073	Warnings
+1074	Warning
+1075	Streams
+1076	Alternate Streams
+1077	Alternate Streams Size
+1078	Virtual Size
+1079	Unpack Size
+1080	Total Physical Size
+1081	Volume Index
+1082	SubType
+1083	Short Comment
+1084	Code Page
+1085	Is not archive type
+1086	Physical Size can't be detected
+1087	Zeros Tail Is Allowed
+1088	Tail Size
+1089	Embedded Stub Size
+1090	Link
+1091	Hard Link
+1092	iNode
+1093	Stream ID
+1094	Read-only
+1095	Out Name
+1096	Copy Link
+2101	Options
+2203	All users
+2321	<Folder>
+2322	<Archive>
+2323	Open archive
+2324	Extract files...
+2325	Add to archive...
+2326	Test archive
+2327	Extract Here
+2328	Extract to {0}
+2329	Add to {0}
+2330	Compress and email...
+2331	Compress to {0} and email
+2407	Specify a location for temporary archive files.
+3001	The system cannot allocate the required amount of memory
+3002	There are no errors
+3003	{0} object(s) selected
+3004	Cannot create folder '{0}'
+3005	Update operations are not supported for this archive.
+3006	Can not open file '{0}' as archive
+3007	Can not open encrypted archive '{0}'. Wrong password?
+3008	Unsupported archive type
+3009	File {0} is already exist
+3010	File '{0}' was modified.
+Do you want to update it in the archive?
+3011	Can not update file
+'{0}'
+3012	Cannot start editor.
+3013	The file looks like a virus (the file name contains long spaces in name).
+3014	The operation cannot be called from a folder that has a long path.
+3015	You must select one file
+3016	You must select one or more files
+3017	Too many items
+3018	Can not open the file as {0} archive
+3019	The file is open as {0} archive
+3020	The archive is open with offset
+3301	Extracting
+3303	Testing
+3304	Opening...
+3305	Scanning...
+3306	Removing
+3321	Adding
+3322	Updating
+3323	Analyzing
+3324	Replicating
+3325	Repacking
+3326	Skipping
+3327	Deleting
+3328	Header creating
+3403	Specify a location for extracted files.
+3412	Full pathnames
+3413	No pathnames
+3414	Absolute pathnames
+3415	Relative pathnames
+3422	Ask before overwrite
+3423	Overwrite without prompt
+3424	Skip existing files
+3425	Auto rename
+3426	Auto rename existing files
+3505	{0} bytes
+3701	Unsupported compression method for '{0}'.
+3702	Data error in '{0}'. File is broken
+3703	CRC failed in '{0}'. File is broken.
+3704	Data error in encrypted file '{0}'. Wrong password?
+3705	CRC failed in encrypted file '{0}'. Wrong password?
+3711	Wrong password?
+3722	Unsupported compression method
+3723	Data error
+3724	CRC failed
+3725	Unavailable data
+3726	Unexpected end of data
+3727	There are some data after the end of the payload data
+3728	Is not archive
+3729	Headers Error
+3730	Wrong password
+3764	Unavailable start of archive
+3765	Unconfirmed start of archive
+3769	Unsupported feature
+6001	Copy
+6002	Move
+6003	Copy to:
+6004	Move to:
+6005	Copying...
+6006	Moving...
+6007	Renaming...
+6009	Operation is not supported.
+6010	Error Renaming File or Folder
+6011	Confirm File Copy
+6012	Are you sure you want to copy files to archive
+6101	Confirm File Delete
+6102	Confirm Folder Delete
+6103	Confirm Multiple File Delete
+6104	Are you sure you want to delete '{0}'?
+6105	Are you sure you want to delete the folder '{0}' and all its contents?
+6106	Are you sure you want to delete these {0} items?
+6107	Deleting...
+6108	Error Deleting File or Folder
+6109	The system cannot move a file with long path to the Recycle Bin
+6301	Create Folder
+6302	Create File
+6303	Folder name:
+6304	File Name:
+6305	New Folder
+6306	New File
+6307	Error Creating Folder
+6308	Error Creating File
+6401	Comment
+6402	&Comment:
+6403	Select
+6404	Deselect
+6405	Mask:
+6601	Properties
+6602	Folders History
+7101	Computer
+7102	Network
+7103	Documents
+7104	System
+7201	Add
+7202	Extract
+7203	Test
+7204	Copy
+7205	Move
+7206	Delete
+7207	Info
+7304	Splitting...
+7305	Confirm Splitting
+7306	Are you sure you want to split file into {0} volumes?
+7307	Volume size must be smaller than size of original file
+7308	Incorrect volume size
+7401	Combine Files
+7402	&Combine to:
+7403	Combining...
+7404	Select only first part of split file
+7405	Can not detect file as split file
+7406	Can not find more than one part of split file
+7501	Checksum calculating...
+7502	Checksum information
+7503	CRC checksum for data:
+7504	CRC checksum for data and names:
+7505	CRC checksum for streams and names:

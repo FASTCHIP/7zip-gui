@@ -1,0 +1,23 @@
+# 7zFM.exe RT_VERSION resource id=1 (704 bytes)
+
+  VS_VERSION_INFO
+  StringFileInfo
+  040904b0
+  CompanyName
+  Igor Pavlov
+  FileDescription
+  7-Zip File Manager
+  FileVersion
+  19.00
+  InternalName
+  7zFM
+  LegalCopyright
+  Copyright (c) 1999-2018 Igor Pavlov
+  OriginalFilename
+  7zFM.exe
+  ProductName
+  7-Zip
+  ProductVersion
+  19.00
+  VarFileInfo
+  Translation

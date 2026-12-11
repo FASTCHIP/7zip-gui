@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=7-Zip File Manager
+GenericName=File Manager
+Comment=Manage 7-Zip archives (GUI replica of 7zFM)
+Exec=7zip-gui
+Icon=7zip-gui
+Terminal=false
+Categories=System;FileTools;Archiving;
+StartupNotify=true

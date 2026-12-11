@@ -1,0 +1,10 @@
+Dialog 95  (7-Zip 7zG.exe)
+  style=0x80CF08C0  cdit=8  rect=(0, 0, 272, 336)  font='MS Shell Dlg'
+    id=14     class=                  rect=(0, 8, 268, 256)     style=0x00800000 text=''
+    id=103    class=COMBOBOX           rect=(8, 290, 256, 30)    style=0x50210003 text=''
+    id=1      class=BUTTON             rect=(128, 312, 64, 16)   style=0x50010000 text='OK'
+    id=2      class=BUTTON             rect=(200, 312, 64, 16)   style=0x50010000 text='Cancel'
+    id=110    class=BUTTON             rect=(8, 8, 24, 16)       style=0x50010000 text='<--'
+    id=112    class=BUTTON             rect=(40, 8, 24, 16)      style=0x50010000 text='+'
+    id=101    class=STATIC             rect=(72, 11, 236, 8)     style=0x50020000 text=''
+    id=100    class=SysListView32      rect=(8, 32, 256, 228)    style=0x5081004D text='sListView32'

@@ -1,0 +1,4 @@
+Dialog 2101  (7-Zip 7zFM.exe)
+  style=0x48C00040  cdit=2  rect=(0, 0, 176, 116)  font='MS Shell Dlg'
+    id=2102   class=STATIC             rect=(8, 8, 160, 8)       style=0x50020000 text='Language:'
+    id=100    class=COMBOBOX           rect=(8, 20, 160, 80)     style=0x50210103 text=''

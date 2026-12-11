@@ -1,0 +1,4 @@
+Dialog 6602  (7-Zip 7zFM.exe)
+  style=0x80CF08C0  cdit=2  rect=(0, 0, 456, 176)  font='MS Shell Dlg'
+    id=1      class=BUTTON             rect=(384, 152, 64, 16)   style=0x50010001 text='&Close'
+    id=100    class=SysListView32      rect=(8, 8, 440, 136)     style=0x50818009 text='sListView32'

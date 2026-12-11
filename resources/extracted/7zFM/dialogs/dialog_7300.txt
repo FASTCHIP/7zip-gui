@@ -1,0 +1,9 @@
+Dialog 7300  (7-Zip 7zFM.exe)
+  style=0x80CF08C0  cdit=7  rect=(0, 0, 304, 112)  font='MS Shell Dlg'
+    id=7301   class=STATIC             rect=(8, 8, 288, 8)       style=0x50020000 text='&Split to:'
+    id=100    class=COMBOBOX           rect=(8, 20, 260, 64)     style=0x50210042 text=''
+    id=101    class=BUTTON             rect=(276, 18, 20, 16)    style=0x50030000 text='...'
+    id=7302   class=STATIC             rect=(8, 44, 288, 8)      style=0x50020000 text='Split to &volumes,  bytes:'
+    id=102    class=COMBOBOX           rect=(8, 56, 96, 52)      style=0x50210042 text=''
+    id=1      class=BUTTON             rect=(160, 88, 64, 16)    style=0x50010001 text='OK'
+    id=2      class=BUTTON             rect=(232, 88, 64, 16)    style=0x50010000 text='Cancel'
