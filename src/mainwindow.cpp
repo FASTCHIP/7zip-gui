@@ -1,7 +1,9 @@
 #include "mainwindow.h"
 
+#include "backend.h"
 #include "filemodel.h"
 #include "panel.h"
+#include "progressdlg.h"
 #include "settings.h"
 #include "theme.h"
 
@@ -26,6 +28,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QProcess>
 #include <QSpinBox>
 #include <QSplitter>
@@ -38,6 +41,7 @@
 #include <functional>
 
 using Sez7::Settings;
+using Sez7::SevenZZ;
 using Sez7::Theme;
 using Sez7::ThemeMode;
 
@@ -196,7 +200,7 @@ void MainWindow::createMenus() {
     QMenu *checksum = file->addMenu(tr("Calculate checksum"));
     for (const QString &name : {QStringLiteral("CRC-32"), QStringLiteral("CRC-64"),
                                 QStringLiteral("SHA-1"), QStringLiteral("SHA-256")}) {
-        addAction(checksum, name, QKeySequence(), stub(QStringLiteral("Checksum %1").arg(name)));
+        addAction(checksum, name, QKeySequence(), [this, name] { fileChecksum(name); });
     }
     addAction(file, tr("Di&ff"), QKeySequence(), stub(tr("Diff")));
     file->addSeparator();
@@ -388,13 +392,13 @@ void MainWindow::createToolBar() {
     };
 
     addTool(QStringLiteral("list-add"), QStyle::SP_FileIcon, tr("Add"),
-            [this] { statusBar()->showMessage(tr("Add to archive — Phase 6")); });
+            [this] { toolAdd(); });
     addTool(QStringLiteral("document-save"), QStyle::SP_DirOpenIcon, tr("Extract Here"),
-            [this] { statusBar()->showMessage(tr("Extract Here — Phase 6")); });
+            [this] { toolExtractHere(); });
     addTool(QStringLiteral("edit-delete"), QStyle::SP_TrashIcon, tr("Delete"),
             [this] { fileDelete(); });
     addTool(QStringLiteral("media-playback-start"), QStyle::SP_MediaPlay, tr("Test"),
-            [this] { statusBar()->showMessage(tr("Test archive — Phase 6")); });
+            [this] { toolTest(); });
 }
 
 // ---------------------------------------------------------------------------
@@ -647,7 +651,27 @@ void MainWindow::toolsOptions() {
 }
 
 void MainWindow::toolsBenchmark() {
-    statusBar()->showMessage(tr("Benchmark — Phase 6"));
+    ProgressDlg dlg(tr("Benchmark"), this);
+    dlg.setProgress(-1);
+    dlg.setLabel(tr("Running benchmark..."));
+    dlg.show();
+    QApplication::processEvents();
+    QString err;
+    const QString result = SevenZZ::benchmark(&err);
+    dlg.hide();
+    if (result.isEmpty()) {
+        QMessageBox::warning(this, tr("Benchmark"), err.isEmpty() ? tr("Failed") : err);
+        return;
+    }
+    QDialog out(this);
+    out.setWindowTitle(tr("Benchmark"));
+    out.resize(600, 380);
+    auto *lay = new QVBoxLayout(&out);
+    auto *edit = new QPlainTextEdit(&out);
+    edit->setReadOnly(true);
+    edit->setPlainText(result);
+    lay->addWidget(edit);
+    out.exec();
 }
 
 void MainWindow::helpContents() {
@@ -669,4 +693,127 @@ void MainWindow::helpAbout() {
            "Version 0.1.0<br><br>"
            "Interface resources extracted from 7-Zip 19.00 (c) Igor Pavlov.<br>"
            "Built for RED OS 8 with Qt 5.15. Backend: 7zz (7zip package)."));
+}
+
+// ---------------------------------------------------------------------------
+// 7zz backend operations
+// ---------------------------------------------------------------------------
+
+QFileInfo MainWindow::firstSelectedInfo() {
+    Panel *p = activePanel();
+    const QModelIndexList rows = p->selectedRows();
+    if (rows.isEmpty())
+        return QFileInfo();
+    return p->model()->infoAt(rows.first().row());
+}
+
+void MainWindow::toolTest() {
+    const QFileInfo fi = firstSelectedInfo();
+    if (!fi.isFile() || !SevenZZ::isArchivePath(fi.absoluteFilePath())) {
+        statusBar()->showMessage(tr("Select an archive to test"));
+        return;
+    }
+    ProgressDlg dlg(tr("Testing archive"), this);
+    dlg.setProgress(-1);
+    dlg.setLabel(tr("Testing %1").arg(fi.fileName()));
+    dlg.show();
+    QString err;
+    const bool ok = SevenZZ::testArchive(
+        fi.absoluteFilePath(),
+        [&](int pct) {
+            dlg.setProgress(pct);
+            return !dlg.isCancelled();
+        },
+        &err);
+    dlg.hide();
+    if (ok)
+        QMessageBox::information(this, tr("Test"), tr("OK: %1").arg(fi.fileName()));
+    else if (!err.isEmpty() && !dlg.isCancelled())
+        QMessageBox::warning(this, tr("Test"), err);
+    else
+        statusBar()->showMessage(tr("Test cancelled"));
+}
+
+void MainWindow::toolExtractHere() {
+    Panel *p = activePanel();
+    const QFileInfo fi = firstSelectedInfo();
+    if (!fi.isFile() || !SevenZZ::isArchivePath(fi.absoluteFilePath())) {
+        statusBar()->showMessage(tr("Select an archive to extract"));
+        return;
+    }
+    ProgressDlg dlg(tr("Extracting"), this);
+    dlg.setProgress(-1);
+    dlg.setLabel(tr("Extracting %1").arg(fi.fileName()));
+    dlg.show();
+    QString err;
+    const bool ok = SevenZZ::extract(
+        fi.absoluteFilePath(), p->currentPath(),
+        [&](int pct) {
+            dlg.setProgress(pct);
+            return !dlg.isCancelled();
+        },
+        &err);
+    dlg.hide();
+    p->model()->refresh();
+    if (ok)
+        statusBar()->showMessage(tr("Extracted %1").arg(fi.fileName()));
+    else if (!err.isEmpty() && !dlg.isCancelled())
+        QMessageBox::warning(this, tr("Extract"), err);
+    else
+        statusBar()->showMessage(tr("Extract cancelled"));
+}
+
+void MainWindow::toolAdd() {
+    Panel *p = activePanel();
+    const QStringList paths = p->selectedPaths();
+    if (paths.isEmpty()) {
+        statusBar()->showMessage(tr("Select files to add"));
+        return;
+    }
+    bool ok = false;
+    QString name = QInputDialog::getText(this, tr("Add to archive"), tr("Archive name:"),
+                                         QLineEdit::Normal, tr("archive.7z"), &ok);
+    name = name.trimmed();
+    if (!ok || name.isEmpty())
+        return;
+    QString archive = name;
+    if (!archive.contains(QLatin1Char('.')))
+        archive += QStringLiteral(".7z");
+    const QString dest = QDir(p->currentPath()).filePath(archive);
+    ProgressDlg dlg(tr("Creating archive"), this);
+    dlg.setProgress(-1);
+    dlg.setLabel(tr("Adding %1 item(s)").arg(paths.size()));
+    dlg.show();
+    QString err;
+    const bool success = SevenZZ::createArchive(
+        dest, paths, QString(),
+        [&](int pct) {
+            dlg.setProgress(pct);
+            return !dlg.isCancelled();
+        },
+        &err);
+    dlg.hide();
+    p->model()->refresh();
+    if (success)
+        statusBar()->showMessage(tr("Created %1").arg(archive));
+    else if (!err.isEmpty() && !dlg.isCancelled())
+        QMessageBox::warning(this, tr("Add to archive"), err);
+    else
+        statusBar()->showMessage(tr("Add cancelled"));
+}
+
+void MainWindow::fileChecksum(const QString &type) {
+    const QFileInfo fi = firstSelectedInfo();
+    if (!fi.exists()) {
+        statusBar()->showMessage(tr("Select a file"));
+        return;
+    }
+    QString err;
+    const QString value = SevenZZ::checksum(fi.absoluteFilePath(), type, &err);
+    if (value.isEmpty()) {
+        QMessageBox::warning(this, tr("Checksum"), err.isEmpty() ? tr("Failed") : err);
+        return;
+    }
+    QMessageBox::information(this, tr("%1 checksum").arg(type),
+                             tr("%1:\n%2").arg(fi.fileName(), value));
 }

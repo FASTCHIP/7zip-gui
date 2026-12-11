@@ -15,8 +15,12 @@ add_executable(7zip-gui
     src/panel.h
     src/filemodel.cpp
     src/filemodel.h
+    src/backend.cpp
+    src/backend.h
     src/fonts.cpp
     src/fonts.h
+    src/progressdlg.cpp
+    src/progressdlg.h
     src/settings.cpp
     src/settings.h
     src/theme.cpp

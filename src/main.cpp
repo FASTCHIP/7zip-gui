@@ -1,3 +1,4 @@
+#include "backend.h"
 #include "fonts.h"
 #include "mainwindow.h"
 
@@ -86,17 +87,33 @@ int main(int argc, char *argv[]) {
     MainWindow window;
     window.show();
 
-    // CI/test hooks: SEZ7_SHOT=<path.png> grabs the window; SEZ7_DUMP=1 prints state.
+    // CI/test hooks: SEZ7_SHOT=<png>, SEZ7_DUMP=1, SEZ7_LIST=<archive>.
     const QString shotPath = qEnvironmentVariable("SEZ7_SHOT");
-    const bool autoTest = !shotPath.isEmpty() || qEnvironmentVariableIsSet("SEZ7_DUMP");
+    const QString listPath = qEnvironmentVariable("SEZ7_LIST");
+    const bool autoTest =
+        !shotPath.isEmpty() || qEnvironmentVariableIsSet("SEZ7_DUMP") || !listPath.isEmpty();
     if (autoTest) {
-        QTimer::singleShot(600, [&window, &app, shotPath, loadedFonts]() {
+        QTimer::singleShot(600, [&window, &app, shotPath, listPath, loadedFonts]() {
             if (qEnvironmentVariableIsSet("SEZ7_DUMP")) {
                 fprintf(stdout, "fontDir=%s\nloadedFonts=%d\nappFont=%s\nbundledFamilies=%s\n",
                         qPrintable(findFontDir()), loadedFonts,
                         qPrintable(app.font().family()),
                         qPrintable(Sez7::Fonts::loadedFamilies().join(QLatin1Char(','))));
                 fputs(qPrintable(window.debugState()), stdout);
+            }
+            if (!listPath.isEmpty()) {
+                QString err;
+                const auto entries = Sez7::SevenZZ::list(listPath, &err);
+                fprintf(stdout, "list=%s entries=%d err=%s\n", qPrintable(listPath),
+                        static_cast<int>(entries.size()), qPrintable(err));
+                for (const auto &e : entries) {
+                    QString cps;
+                    for (const QChar &ch : e.path)
+                        cps += QString::number(ch.unicode(), 16) + QLatin1Char(' ');
+                    fprintf(stdout, "  %s name=%s path=%s cps=[%s] size=%lld\n",
+                            e.isDir ? "[D]" : "[F]", qPrintable(e.name), qPrintable(e.path),
+                            qPrintable(cps), static_cast<long long>(e.size));
+                }
             }
             if (!shotPath.isEmpty())
                 window.grab().save(shotPath);

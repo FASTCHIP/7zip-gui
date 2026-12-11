@@ -3,6 +3,7 @@
 #include <QMainWindow>
 
 class QActionGroup;
+class QFileInfo;
 class QMenu;
 class Panel;
 class QSplitter;
@@ -38,6 +39,12 @@ private:
     void fileProperties();
     void fileCreateFolder();
     void fileCreateFile();
+    // 7zz backend operations
+    QFileInfo firstSelectedInfo();
+    void toolAdd();
+    void toolExtractHere();
+    void toolTest();
+    void fileChecksum(const QString &type);
     // Edit
     void editSelectAll();
     void editDeselectAll();
