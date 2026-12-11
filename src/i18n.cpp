@@ -324,7 +324,7 @@ private:
 } // namespace
 
 QString language() {
-    QString lang = QString::fromLatin1(qEnvironmentVariable("SEZ7_LANG"));
+    QString lang = qEnvironmentVariable("SEZ7_LANG");
     if (lang.isEmpty())
         lang = Settings::instance().language();
     return lang == QLatin1String("en") ? QStringLiteral("en") : QStringLiteral("ru");
