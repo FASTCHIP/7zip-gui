@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 
 Name:           7zip-gui
-Version:        0.2.1
+Version:        0.2.2
 Release:        1%{?dist}
 Summary:        GUI replica of the 7-Zip File Manager for RED OS 8
 License:        GPL-3.0-or-later
@@ -14,8 +14,9 @@ Source0:        %{name}-%{version}.tar.gz
 # 7zip provides /usr/bin/7zz — the archive backend (dependency from the repo).
 Requires:       7zip
 Requires:       qt5-qtbase
-# Context-menu integration (Caja submenu "7-Zip") in RED OS 8 / MATE.
-Requires:       caja-actions
+# Context-menu integration (Caja submenu "7-Zip") in RED OS 8 / MATE:
+# python-caja extension loaded by caja (libcaja-python).
+Requires:       python3-caja
 
 BuildRequires:  cmake
 BuildRequires:  gcc-c++
@@ -41,11 +42,10 @@ popd
 pushd %{_target_platform}
 %{make_install}
 popd
-# Caja context-menu actions. The caja-actions na-desktop provider scans
-# XDG_DATA_DIRS/file-manager/actions (system-wide: /usr/share/file-manager/actions).
-install -d %{buildroot}%{_datadir}/file-manager/actions
-install -m 644 %{_builddir}/%{name}-%{version}/packaging/context-menu/*.desktop \
-    %{buildroot}%{_datadir}/file-manager/actions/
+# Caja context-menu python extension ("7-Zip" submenu).
+install -d %{buildroot}%{_datadir}/caja-python/extensions
+install -m 644 %{_builddir}/%{name}-%{version}/packaging/context-menu/7zip-gui.py \
+    %{buildroot}%{_datadir}/caja-python/extensions/init_7zip.py
 
 %files
 %{_bindir}/7zip-gui
@@ -54,9 +54,16 @@ install -m 644 %{_builddir}/%{name}-%{version}/packaging/context-menu/*.desktop 
 %{_datadir}/icons/hicolor/48x48/apps/7zip-gui.png
 %{_datadir}/fonts/7zip-gui
 %{_datadir}/7zip-gui/chm
-%{_datadir}/file-manager/actions
+%{_datadir}/caja-python/extensions/init_7zip.py
 
 %changelog
+* Sat Dec 12 2026 Hermes <hermes@localhost> - 0.2.2-1
+- Context menu: proper "7-Zip" submenu via python-caja extension
+  (/usr/share/caja-python/extensions/init_7zip.py) instead of the generic
+  "Caja-Actions actions" wrapper; requires python3-caja from the repo
+- CLI verbs for the context menu: open / test / extract-here / extract-folder /
+  extract-to / add
+
 * Sat Dec 12 2026 Hermes <hermes@localhost> - 0.2.1-1
 - OS context-menu integration: "7-Zip" submenu in the Caja (MATE/RED OS 8)
   file manager via caja-actions, mirroring the Windows 7-Zip shell extension
