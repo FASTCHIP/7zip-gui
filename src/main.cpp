@@ -1,6 +1,8 @@
 #include "backend.h"
+#include "filemodel.h"
 #include "fonts.h"
 #include "mainwindow.h"
+#include "panel.h"
 
 #include "settings.h"
 #include "theme.h"
@@ -91,11 +93,12 @@ int main(int argc, char *argv[]) {
     const QString shotPath = qEnvironmentVariable("SEZ7_SHOT");
     const QString listPath = qEnvironmentVariable("SEZ7_LIST");
     const QString opPath = qEnvironmentVariable("SEZ7_OP");
+    const QString navPath = qEnvironmentVariable("SEZ7_NAV");
     const bool autoTest = !shotPath.isEmpty() || qEnvironmentVariableIsSet("SEZ7_DUMP") ||
-                          !listPath.isEmpty() || !opPath.isEmpty();
+                          !listPath.isEmpty() || !opPath.isEmpty() || !navPath.isEmpty();
     if (autoTest) {
         QTimer::singleShot(
-            600, [&window, &app, shotPath, listPath, opPath, loadedFonts]() {
+            600, [&window, &app, shotPath, listPath, opPath, navPath, loadedFonts]() {
             if (qEnvironmentVariableIsSet("SEZ7_DUMP")) {
                 fprintf(stdout, "fontDir=%s\nloadedFonts=%d\nappFont=%s\nbundledFamilies=%s\n",
                         qPrintable(findFontDir()), loadedFonts,
@@ -136,6 +139,17 @@ int main(int argc, char *argv[]) {
                     QString err;
                     const bool ok = Sez7::SevenZZ::extract(listPath, dest, {}, &err);
                     fprintf(stdout, "op=extract ok=%d err=%s\n", ok ? 1 : 0, qPrintable(err));
+                }
+            }
+            if (!navPath.isEmpty()) {
+                Panel *lp = window.leftPanel();
+                lp->navigateTo(navPath);
+                DirModel *m = lp->model();
+                fprintf(stdout, "nav=%s archive=%s entries=%d\n", qPrintable(navPath),
+                        qPrintable(m->archivePath()), m->entryCount());
+                for (int i = 0; i < m->entryCount(); ++i) {
+                    const Entry e = m->entryAt(i);
+                    fprintf(stdout, "  %s %s\n", e.isDir ? "[D]" : "[F]", qPrintable(e.path));
                 }
             }
             if (!shotPath.isEmpty())

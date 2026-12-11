@@ -1,5 +1,6 @@
 #include "panel.h"
 
+#include "backend.h"
 #include "filemodel.h"
 
 #include <QApplication>
@@ -67,7 +68,9 @@ void Panel::setupUi() {
     m_tree->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_tree->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    m_tree->header()->setStretchLastSection(true);
+    m_tree->header()->setStretchLastSection(false);
+    m_tree->header()->setSectionResizeMode(DirModel::ColName, QHeaderView::Interactive);
+    m_tree->header()->resizeSection(DirModel::ColName, 300);
     m_tree->header()->setSortIndicator(DirModel::ColName, Qt::AscendingOrder);
 
     // --- List / Icons view ---
@@ -135,13 +138,28 @@ void Panel::pushHistory(const QString &path) {
 }
 
 void Panel::navigateTo(const QString &path) {
+    // An archive file opens in archive mode.
+    const QFileInfo fi(path);
+    if (fi.isFile() && Sez7::SevenZZ::isArchivePath(path)) {
+        const QString canonical = fi.absoluteFilePath();
+        if (canonical == m_model->archivePath()) {
+            m_model->refresh();
+            return;
+        }
+        pushHistory(canonical);
+        m_path = QFileInfo(canonical).absolutePath();
+        m_pathEdit->lineEdit()->setText(canonical);
+        m_model->setArchivePath(canonical);
+        return;
+    }
+
     QDir dir(path);
     if (!dir.exists()) {
         emit statusMessage(tr("Path not found: %1").arg(path));
         return;
     }
     const QString canonical = dir.canonicalPath();
-    if (canonical == m_path) {
+    if (canonical == m_path && m_model->archivePath().isEmpty()) {
         m_model->refresh();
         return;
     }
@@ -159,6 +177,12 @@ void Panel::navigateTo(const QString &path) {
 }
 
 void Panel::goUp() {
+    // Inside an archive: go up to the archive's containing directory.
+    const QString arch = m_model->archivePath();
+    if (!arch.isEmpty()) {
+        navigateTo(QFileInfo(arch).absolutePath());
+        return;
+    }
     const QString canonical = QDir(m_path).canonicalPath();
     if (canonical.isEmpty() || canonical == QLatin1String("/"))
         return;
@@ -187,12 +211,24 @@ void Panel::onPathSubmitted() {
 void Panel::onActivated(const QModelIndex &index) {
     if (!index.isValid())
         return;
-    const QFileInfo fi = m_model->infoAt(index.row());
-    if (fi.isDir()) {
-        navigateTo(fi.absoluteFilePath());
-    } else {
-        emit openRequested(fi.absoluteFilePath());
+    const Entry e = m_model->entryAt(index.row());
+    if (e.isDir) {
+        if (!e.archivePath.isEmpty()) {
+            emit statusMessage(tr("Folders inside archives are not browsable yet"));
+            return;
+        }
+        navigateTo(e.fsPath);
+        return;
     }
+    if (!e.fsPath.isEmpty()) {
+        if (Sez7::SevenZZ::isArchivePath(e.fsPath))
+            navigateTo(e.fsPath); // enter the archive
+        else
+            emit openRequested(e.fsPath);
+        return;
+    }
+    // Archive-internal item: extraction is the way out.
+    emit statusMessage(tr("Use Extract to get items out of the archive"));
 }
 
 void Panel::onDirChanged(const QString &) {
@@ -287,8 +323,10 @@ QModelIndexList Panel::selectedRows() const {
 
 QStringList Panel::selectedPaths() const {
     QStringList out;
-    for (const QModelIndex &i : selectedRows())
-        out.append(m_model->infoAt(i.row()).absoluteFilePath());
+    for (const QModelIndex &i : selectedRows()) {
+        const Entry e = m_model->entryAt(i.row());
+        out.append(e.fsPath.isEmpty() ? e.internalPath : e.fsPath);
+    }
     return out;
 }
 
@@ -297,15 +335,15 @@ QString Panel::selectionSummary() const {
     if (rows.isEmpty())
         return QString();
     if (rows.size() == 1) {
-        const QFileInfo fi = m_model->infoAt(rows.first().row());
+        const Entry e = m_model->entryAt(rows.first().row());
         return QStringLiteral("%1 (%2)")
-            .arg(fi.fileName(), fi.isDir() ? tr("folder") : humanSize(fi.size()));
+            .arg(e.name, e.isDir ? tr("folder") : humanSize(e.size));
     }
     qint64 total = 0;
     for (const QModelIndex &i : rows) {
-        const QFileInfo fi = m_model->infoAt(i.row());
-        if (!fi.isDir())
-            total += fi.size();
+        const Entry e = m_model->entryAt(i.row());
+        if (!e.isDir)
+            total += e.size;
     }
     return tr("%1 items (%2)").arg(rows.size()).arg(humanSize(total));
 }

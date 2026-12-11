@@ -15,6 +15,7 @@ public:
     explicit MainWindow(QWidget *parent = nullptr);
 
     QString debugState() const;
+    Panel *leftPanel() const { return m_left; }
 
 private slots:
     void onOpenRequested(const QString &path);

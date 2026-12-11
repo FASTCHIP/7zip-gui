@@ -1,12 +1,30 @@
 #pragma once
 
 #include <QAbstractTableModel>
+#include <QDateTime>
 #include <QFileInfo>
-#include <QString>
 #include <QList>
+#include <QString>
 
-// Flat model of a single directory (like the 7-Zip FM panels).
-// Optionally recursive ("Flat View").
+// One panel row: either a filesystem entry or an entry listed from inside an
+// archive (7zz). Archives have no QFileInfo, so panels use this uniform row.
+struct Entry {
+    QString name;         // display name (file/folder name, no path)
+    QString path;         // display/sort path (recursive view: full rel path)
+    QString fsPath;       // filesystem absolute path ("" for archive-internal)
+    QString archivePath;  // archive file containing this entry ("" for fs rows)
+    QString internalPath; // path inside the archive ("" for fs rows)
+    bool isDir = false;
+    qint64 size = 0;
+    QDateTime mtime;
+    QString ext;
+    bool readable = true;
+    bool writable = true;
+    bool hidden = false;
+};
+
+// Flat model of a single directory OR a single archive (7-Zip FM panels).
+// Optionally recursive ("Flat View") for directories.
 class DirModel : public QAbstractTableModel {
     Q_OBJECT
 public:
@@ -14,14 +32,18 @@ public:
 
     explicit DirModel(QObject *parent = nullptr);
 
-    QString path() const { return m_path; }
-    void setPath(const QString &path);
+    QString path() const { return m_path; }          // base directory
+    QString archivePath() const { return m_archive; } // "" => directory mode
+
+    void setPath(const QString &path);           // directory mode
+    void setArchivePath(const QString &archive); // archive mode ("" -> dir mode)
     void refresh();
 
     void setRecursive(bool on);
     bool recursive() const { return m_recursive; }
 
-    QFileInfo infoAt(int row) const;
+    Entry entryAt(int row) const;
+    QFileInfo infoAt(int row) const; // compat: filesystem row as QFileInfo
     int entryCount() const { return m_entries.size(); }
 
     // QAbstractTableModel
@@ -44,10 +66,13 @@ signals:
 
 private:
     void load();
+    void loadDirectory();
+    void loadArchive();
     void sortBy(int column, Qt::SortOrder order);
 
-    QString m_path;
-    QList<QFileInfo> m_entries;
+    QString m_path;                 // base directory
+    QString m_archive;              // archive being viewed ("" = directory)
+    QList<Entry> m_entries;
     bool m_recursive = false;
     int m_sortColumn = ColName;
     Qt::SortOrder m_sortOrder = Qt::AscendingOrder;
