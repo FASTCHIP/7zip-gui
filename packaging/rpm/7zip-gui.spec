@@ -31,7 +31,7 @@ the system 7zip package (7zz CLI).
 %build
 mkdir -p %{_target_platform}
 pushd %{_target_platform}
-%{__cmake} .. -DCMAKE_BUILD_TYPE=Release
+%{__cmake} .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=%{_prefix}
 %{__make} %{?_smp_mflags}
 popd
 
