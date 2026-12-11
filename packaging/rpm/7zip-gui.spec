@@ -41,10 +41,11 @@ popd
 pushd %{_target_platform}
 %{make_install}
 popd
-# Caja context-menu actions (na-desktop provider scan directory).
-install -d %{buildroot}%{_datadir}/caja-actions/na-desktop
+# Caja context-menu actions. The caja-actions na-desktop provider scans
+# XDG_DATA_DIRS/file-manager/actions (system-wide: /usr/share/file-manager/actions).
+install -d %{buildroot}%{_datadir}/file-manager/actions
 install -m 644 %{_builddir}/%{name}-%{version}/packaging/context-menu/*.desktop \
-    %{buildroot}%{_datadir}/caja-actions/na-desktop/
+    %{buildroot}%{_datadir}/file-manager/actions/
 
 %files
 %{_bindir}/7zip-gui
@@ -53,7 +54,7 @@ install -m 644 %{_builddir}/%{name}-%{version}/packaging/context-menu/*.desktop 
 %{_datadir}/icons/hicolor/48x48/apps/7zip-gui.png
 %{_datadir}/fonts/7zip-gui
 %{_datadir}/7zip-gui/chm
-%{_datadir}/caja-actions/na-desktop
+%{_datadir}/file-manager/actions
 
 %changelog
 * Sat Dec 12 2026 Hermes <hermes@localhost> - 0.2.1-1
