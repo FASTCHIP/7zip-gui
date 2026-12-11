@@ -15,6 +15,8 @@ add_executable(7zip-gui
     src/panel.h
     src/filemodel.cpp
     src/filemodel.h
+    src/fonts.cpp
+    src/fonts.h
     src/settings.cpp
     src/settings.h
     src/theme.cpp
@@ -25,3 +27,4 @@ target_link_libraries(7zip-gui PRIVATE Qt5::Widgets)
 
 install(TARGETS 7zip-gui RUNTIME DESTINATION bin)
 install(FILES deploy/7zip-gui.desktop DESTINATION share/applications)
+install(DIRECTORY fonts/ DESTINATION share/fonts/7zip-gui)

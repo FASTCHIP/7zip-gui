@@ -59,9 +59,11 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     createToolBar();
     createStatusBar();
 
-    const QString home = QDir::homePath();
-    m_left->navigateTo(home);
-    m_right->navigateTo(home);
+    QString startPath = qEnvironmentVariable("SEZ7_PATH");
+    if (startPath.isEmpty() || !QDir(startPath).exists())
+        startPath = QDir::homePath();
+    m_left->navigateTo(startPath);
+    m_right->navigateTo(startPath);
     m_active = m_left;
     m_left->focusView();
 }
