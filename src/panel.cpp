@@ -1,0 +1,348 @@
+#include "panel.h"
+
+#include "filemodel.h"
+
+#include <QApplication>
+#include <QComboBox>
+#include <QDir>
+#include <QFileInfo>
+#include <QFileSystemWatcher>
+#include <QFocusEvent>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QIcon>
+#include <QItemSelectionModel>
+#include <QLineEdit>
+#include <QListView>
+#include <QPersistentModelIndex>
+#include <QSet>
+#include <QStackedWidget>
+#include <QStyle>
+#include <QToolButton>
+#include <QTreeView>
+#include <QVBoxLayout>
+
+#include <algorithm>
+
+Panel::Panel(QWidget *parent) : QWidget(parent) {
+    setupUi();
+}
+
+void Panel::setupUi() {
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(4, 4, 4, 4);
+    layout->setSpacing(4);
+
+    // --- navigation row ---
+    auto *navRow = new QHBoxLayout();
+    navRow->setSpacing(4);
+
+    m_upBtn = new QToolButton(this);
+    QIcon upIcon = QIcon::fromTheme(QStringLiteral("go-up"));
+    if (upIcon.isNull())
+        upIcon = style()->standardIcon(QStyle::SP_ArrowUp);
+    m_upBtn->setIcon(upIcon);
+    m_upBtn->setToolTip(tr("Up One Level (Backspace)"));
+    m_upBtn->setAutoRaise(true);
+    navRow->addWidget(m_upBtn);
+
+    m_pathEdit = new QComboBox(this);
+    m_pathEdit->setEditable(true);
+    m_pathEdit->setInsertPolicy(QComboBox::NoInsert);
+    m_pathEdit->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    navRow->addWidget(m_pathEdit, 1);
+
+    layout->addLayout(navRow);
+
+    // --- model ---
+    m_model = new DirModel(this);
+
+    // --- Details view (tree with columns) ---
+    m_tree = new QTreeView;
+    m_tree->setModel(m_model);
+    m_tree->setRootIsDecorated(false);
+    m_tree->setIndentation(0);
+    m_tree->setAllColumnsShowFocus(true);
+    m_tree->setSortingEnabled(true);
+    m_tree->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_tree->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_tree->header()->setStretchLastSection(true);
+    m_tree->header()->setSortIndicator(DirModel::ColName, Qt::AscendingOrder);
+
+    // --- List / Icons view ---
+    m_list = new QListView;
+    m_list->setModel(m_model);
+    m_list->setViewMode(QListView::ListMode);
+    m_list->setIconSize(QSize(16, 16));
+    m_list->setResizeMode(QListView::Adjust);
+    m_list->setUniformItemSizes(true);
+    m_list->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    m_list->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_list->setWrapping(true);
+
+    m_stack = new QStackedWidget(this);
+    m_stack->addWidget(m_tree); // index 0 = Details
+    m_stack->addWidget(m_list); // index 1 = List / Icons
+    m_stack->setCurrentWidget(m_tree);
+    layout->addWidget(m_stack, 1);
+
+    m_watcher = new QFileSystemWatcher(this);
+
+    // --- connections ---
+    connect(m_tree, &QTreeView::activated, this, &Panel::onActivated);
+    connect(m_list, &QListView::activated, this, &Panel::onActivated);
+    connect(m_tree->selectionModel(), &QItemSelectionModel::currentChanged, this,
+            &Panel::onCurrentRowChanged);
+    connect(m_list->selectionModel(), &QItemSelectionModel::currentChanged, this,
+            &Panel::onCurrentRowChanged);
+    connect(m_upBtn, &QToolButton::clicked, this, &Panel::onUpClicked);
+    connect(m_pathEdit->lineEdit(), &QLineEdit::returnPressed, this, &Panel::onPathSubmitted);
+    connect(m_watcher, &QFileSystemWatcher::directoryChanged, this, &Panel::onDirChanged);
+    connect(m_model, &DirModel::totalInfo, this, [this](const QString &text) {
+        m_totalInfo = text;
+        emit selectionChanged(m_totalInfo);
+    });
+    connect(m_model, &DirModel::loadError, this,
+            [this](const QString &message) { emit statusMessage(message); });
+}
+
+QAbstractItemView *Panel::activeView() const {
+    return (m_viewMode == Details) ? static_cast<QAbstractItemView *>(m_tree)
+                                   : static_cast<QAbstractItemView *>(m_list);
+}
+
+void Panel::focusInEvent(QFocusEvent *event) {
+    emit activeChanged(this);
+    QWidget::focusInEvent(event);
+}
+
+void Panel::focusPathBar() {
+    m_pathEdit->lineEdit()->setFocus();
+    m_pathEdit->lineEdit()->selectAll();
+}
+
+void Panel::focusView() {
+    activeView()->setFocus();
+}
+
+void Panel::pushHistory(const QString &path) {
+    if (!m_history.isEmpty() && m_history.last() == path)
+        return;
+    m_history.append(path);
+    if (m_history.size() > 50)
+        m_history.removeFirst();
+}
+
+void Panel::navigateTo(const QString &path) {
+    QDir dir(path);
+    if (!dir.exists()) {
+        emit statusMessage(tr("Path not found: %1").arg(path));
+        return;
+    }
+    const QString canonical = dir.canonicalPath();
+    if (canonical == m_path) {
+        m_model->refresh();
+        return;
+    }
+    pushHistory(canonical);
+    m_path = canonical;
+
+    m_pathEdit->lineEdit()->setText(canonical);
+
+    const QStringList old = m_watcher->directories();
+    if (!old.isEmpty())
+        m_watcher->removePaths(old);
+    m_watcher->addPath(canonical);
+
+    m_model->setPath(canonical);
+}
+
+void Panel::goUp() {
+    const QString canonical = QDir(m_path).canonicalPath();
+    if (canonical.isEmpty() || canonical == QLatin1String("/"))
+        return;
+    navigateTo(QFileInfo(canonical).absolutePath());
+}
+
+void Panel::goBack() {
+    if (m_history.size() < 2)
+        return;
+    m_history.removeLast();
+    const QString prev = m_history.last();
+    m_history.removeLast();
+    navigateTo(prev);
+}
+
+void Panel::onUpClicked() {
+    goUp();
+}
+
+void Panel::onPathSubmitted() {
+    const QString text = m_pathEdit->currentText().trimmed();
+    if (!text.isEmpty())
+        navigateTo(text);
+}
+
+void Panel::onActivated(const QModelIndex &index) {
+    if (!index.isValid())
+        return;
+    const QFileInfo fi = m_model->infoAt(index.row());
+    if (fi.isDir()) {
+        navigateTo(fi.absoluteFilePath());
+    } else {
+        emit openRequested(fi.absoluteFilePath());
+    }
+}
+
+void Panel::onDirChanged(const QString &) {
+    if (m_autoRefresh)
+        m_model->refresh();
+}
+
+void Panel::onCurrentRowChanged(const QModelIndex &, const QModelIndex &) {
+    const QString sel = selectionSummary();
+    emit selectionChanged(sel.isEmpty() ? m_totalInfo : sel);
+}
+
+void Panel::setViewMode(ViewMode mode) {
+    if (mode == m_viewMode)
+        return;
+
+    // Carry the selection over to the other view.
+    QModelIndexList selected;
+    QItemSelectionModel *oldSm = activeView()->selectionModel();
+    if (oldSm) {
+        const QModelIndexList indexes = oldSm->selectedIndexes();
+        for (const QModelIndex &i : indexes) {
+            if (i.column() == 0)
+                selected.append(i);
+        }
+    }
+
+    m_viewMode = mode;
+    switch (mode) {
+    case Details:
+        m_tree->header()->setVisible(true);
+        m_stack->setCurrentWidget(m_tree);
+        break;
+    case List:
+        m_list->setViewMode(QListView::ListMode);
+        m_list->setIconSize(QSize(16, 16));
+        m_stack->setCurrentWidget(m_list);
+        break;
+    case SmallIcons:
+        m_list->setViewMode(QListView::IconMode);
+        m_list->setIconSize(QSize(24, 24));
+        m_stack->setCurrentWidget(m_list);
+        break;
+    case LargeIcons:
+        m_list->setViewMode(QListView::IconMode);
+        m_list->setIconSize(QSize(48, 48));
+        m_stack->setCurrentWidget(m_list);
+        break;
+    }
+
+    QItemSelectionModel *newSm = activeView()->selectionModel();
+    if (newSm && !selected.isEmpty()) {
+        QItemSelection s;
+        for (const QModelIndex &i : selected)
+            s.select(i, i);
+        newSm->select(s, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    }
+}
+
+void Panel::setSort(int column, Qt::SortOrder order) {
+    m_model->sort(column, order);
+    if (column >= 0)
+        m_tree->header()->setSortIndicator(column, order);
+}
+
+void Panel::setUnsorted() {
+    m_model->setUnsorted();
+    m_tree->header()->setSortIndicator(-1, Qt::AscendingOrder);
+}
+
+void Panel::setAutoRefresh(bool on) {
+    m_autoRefresh = on;
+}
+
+QModelIndexList Panel::selectedRows() const {
+    QModelIndexList out;
+    QItemSelectionModel *sm = activeView()->selectionModel();
+    if (!sm)
+        return out;
+    QSet<int> rows;
+    const QModelIndexList indexes = sm->selectedIndexes();
+    for (const QModelIndex &i : indexes)
+        rows.insert(i.row());
+    QList<int> sorted;
+    for (int r : rows)
+        sorted.append(r);
+    std::sort(sorted.begin(), sorted.end());
+    for (int r : sorted)
+        out.append(m_model->index(r, 0));
+    return out;
+}
+
+QStringList Panel::selectedPaths() const {
+    QStringList out;
+    for (const QModelIndex &i : selectedRows())
+        out.append(m_model->infoAt(i.row()).absoluteFilePath());
+    return out;
+}
+
+QString Panel::selectionSummary() const {
+    const QModelIndexList rows = selectedRows();
+    if (rows.isEmpty())
+        return QString();
+    if (rows.size() == 1) {
+        const QFileInfo fi = m_model->infoAt(rows.first().row());
+        return QStringLiteral("%1 (%2)")
+            .arg(fi.fileName(), fi.isDir() ? tr("folder") : humanSize(fi.size()));
+    }
+    qint64 total = 0;
+    for (const QModelIndex &i : rows) {
+        const QFileInfo fi = m_model->infoAt(i.row());
+        if (!fi.isDir())
+            total += fi.size();
+    }
+    return tr("%1 items (%2)").arg(rows.size()).arg(humanSize(total));
+}
+
+void Panel::selectAllItems() {
+    activeView()->selectAll();
+}
+
+void Panel::deselectAllItems() {
+    activeView()->clearSelection();
+}
+
+void Panel::invertSelection() {
+    QItemSelectionModel *sm = activeView()->selectionModel();
+    if (!sm)
+        return;
+    QItemSelection inv;
+    const int n = m_model->rowCount();
+    for (int r = 0; r < n; ++r) {
+        const QModelIndex i = m_model->index(r, 0);
+        if (!sm->isSelected(i))
+            inv.select(i, i);
+    }
+    sm->select(inv, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+}
+
+void Panel::renameSelected() {
+    QAbstractItemView *view = activeView();
+    QItemSelectionModel *sm = view->selectionModel();
+    const QModelIndexList rows = selectedRows();
+    if (sm && !rows.isEmpty())
+        view->edit(rows.first());
+}
+
+void Panel::openSelected() {
+    const QModelIndexList rows = selectedRows();
+    if (rows.isEmpty())
+        return;
+    onActivated(rows.first());
+}

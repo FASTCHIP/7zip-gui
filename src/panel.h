@@ -1,0 +1,85 @@
+#pragma once
+
+#include <QAbstractItemView>
+#include <QWidget>
+
+class QComboBox;
+class QFileSystemWatcher;
+class QListView;
+class QStackedWidget;
+class QToolButton;
+class QTreeView;
+class DirModel;
+
+// One 7-Zip FM panel: address bar + file view (tree / list / icons).
+class Panel : public QWidget {
+    Q_OBJECT
+public:
+    enum ViewMode { LargeIcons = 0, SmallIcons, List, Details };
+
+    explicit Panel(QWidget *parent = nullptr);
+
+    DirModel *model() const { return m_model; }
+
+    QString currentPath() const { return m_path; }
+    void navigateTo(const QString &path);
+    void goUp();
+    void goBack();
+    QStringList history() const { return m_history; }
+
+    void setViewMode(ViewMode mode);
+    ViewMode viewMode() const { return m_viewMode; }
+
+    void setSort(int column, Qt::SortOrder order);
+    void setUnsorted();
+    void setAutoRefresh(bool on);
+
+    QModelIndexList selectedRows() const;
+    QStringList selectedPaths() const;
+    QString selectionSummary() const;
+
+    void selectAllItems();
+    void deselectAllItems();
+    void invertSelection();
+
+    void renameSelected();
+    void openSelected();
+
+    void focusPathBar();
+    void focusView();
+
+signals:
+    void activeChanged(Panel *panel);
+    void statusMessage(const QString &text);
+    void openRequested(const QString &path);
+    void selectionChanged(const QString &summary);
+
+protected:
+    void focusInEvent(QFocusEvent *event) override;
+
+private slots:
+    void onActivated(const QModelIndex &index);
+    void onPathSubmitted();
+    void onUpClicked();
+    void onDirChanged(const QString &watchedPath);
+    void onCurrentRowChanged(const QModelIndex &current, const QModelIndex &previous);
+
+private:
+    void setupUi();
+    QAbstractItemView *activeView() const;
+    void pushHistory(const QString &path);
+
+    DirModel *m_model = nullptr;
+    QTreeView *m_tree = nullptr;
+    QListView *m_list = nullptr;
+    QStackedWidget *m_stack = nullptr;
+    QComboBox *m_pathEdit = nullptr;
+    QToolButton *m_upBtn = nullptr;
+    QFileSystemWatcher *m_watcher = nullptr;
+
+    QString m_path;
+    QString m_totalInfo;
+    ViewMode m_viewMode = Details;
+    QStringList m_history;
+    bool m_autoRefresh = true;
+};

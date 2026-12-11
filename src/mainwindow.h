@@ -2,13 +2,68 @@
 
 #include <QMainWindow>
 
+class QActionGroup;
+class QMenu;
+class Panel;
+class QSplitter;
+class QToolBar;
+
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
     explicit MainWindow(QWidget *parent = nullptr);
 
+    QString debugState() const;
+
+private slots:
+    void onOpenRequested(const QString &path);
+    void onStatusMessage(const QString &text);
+    void onSelectionSummary(const QString &text);
+
 private:
+    void buildCentral();
     void createMenus();
     void createToolBar();
     void createStatusBar();
+
+    Panel *activePanel() const;
+    void openWithSystem(const QString &path);
+    void openSelectedWithSystem();
+
+    // File
+    void fileOpenInside();
+    void fileOpenOutside();
+    void fileRename();
+    void fileDelete();
+    void fileProperties();
+    void fileCreateFolder();
+    void fileCreateFile();
+    // Edit
+    void editSelectAll();
+    void editDeselectAll();
+    void editInvert();
+    // View
+    void viewSetMode(int mode);
+    void viewSort(int column);
+    void viewUnsorted();
+    void viewOpenRoot();
+    void viewUpOneLevel();
+    void viewRefresh();
+    // Favorites
+    void favAddBookmark();
+    void gotoBookmark(int slot);
+    // Tools / Help
+    void toolsOptions();
+    void toolsBenchmark();
+    void helpContents();
+    void helpAbout();
+
+    QSplitter *m_splitter = nullptr;
+    QToolBar *m_toolBar = nullptr;
+    Panel *m_left = nullptr;
+    Panel *m_right = nullptr;
+    Panel *m_active = nullptr;
+    QMenu *m_historyMenu = nullptr;
+    QActionGroup *m_viewModeGroup = nullptr;
+    bool m_autoRefresh = true;
 };

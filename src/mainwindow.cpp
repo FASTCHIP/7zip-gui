@@ -1,150 +1,670 @@
 #include "mainwindow.h"
 
+#include "filemodel.h"
+#include "panel.h"
+#include "settings.h"
+#include "theme.h"
+
 #include <QAction>
 #include <QActionGroup>
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QFormLayout>
+#include <QFont>
+#include <QGroupBox>
+#include <QIcon>
+#include <QInputDialog>
 #include <QKeySequence>
+#include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMessageBox>
+#include <QProcess>
+#include <QSpinBox>
+#include <QSplitter>
+#include <QStandardPaths>
 #include <QStatusBar>
+#include <QStyle>
 #include <QToolBar>
-#include <QWidget>
+#include <QVBoxLayout>
+
+#include <functional>
+
+using Sez7::Settings;
+using Sez7::Theme;
+using Sez7::ThemeMode;
 
 namespace {
-// Adds a menu item with an optional shortcut. Shortcuts follow the official
-// 7-zip.chm fm/menu.htm (authoritative for 7-Zip 19.00 File Manager).
-QAction *addItem(QMenu *menu, const QString &text,
-                 const QKeySequence &shortcut = QKeySequence()) {
-    QAction *action = menu->addAction(text);
-    if (!shortcut.isEmpty())
-        action->setShortcut(shortcut);
-    return action;
+QIcon themedIcon(const QString &name, QStyle::StandardPixmap fallback) {
+    QIcon icon = QIcon::fromTheme(name);
+    if (icon.isNull())
+        icon = qApp->style()->standardIcon(fallback);
+    return icon;
 }
 } // namespace
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     setWindowTitle(QStringLiteral("7-Zip File Manager"));
-    resize(980, 600);
+    resize(1024, 640);
 
-    // Central widget: placeholder for the two file panels (Phase 3).
-    auto *central = new QWidget(this);
-    central->setObjectName(QStringLiteral("central"));
-    setCentralWidget(central);
-
+    buildCentral();
     createMenus();
     createToolBar();
     createStatusBar();
+
+    const QString home = QDir::homePath();
+    m_left->navigateTo(home);
+    m_right->navigateTo(home);
+    m_active = m_left;
+    m_left->focusView();
 }
 
-void MainWindow::createMenus() {
-    QMenuBar *mb = menuBar();
+Panel *MainWindow::activePanel() const {
+    return m_active ? m_active : m_left;
+}
 
-    // ---- File ----
-    QMenu *file = mb->addMenu(tr("&File"));
-    addItem(file, tr("&System"));
-    addItem(file, tr("&Open"), QKeySequence(QStringLiteral("Enter")));
-    addItem(file, tr("Open &Inside"), QKeySequence(QStringLiteral("Ctrl+PgDn")));
-    addItem(file, tr("Open Inside *"));
-    addItem(file, tr("Open Inside #"));
-    addItem(file, tr("Open O&utside"), QKeySequence(QStringLiteral("Shift+Enter")));
-    file->addSeparator();
-    addItem(file, tr("&View"), QKeySequence(QStringLiteral("F3")));
-    addItem(file, tr("&Edit"), QKeySequence(QStringLiteral("F4")));
-    addItem(file, tr("Rena&me"), QKeySequence(QStringLiteral("F2")));
-    addItem(file, tr("&Copy To..."), QKeySequence(QStringLiteral("F5")));
-    addItem(file, tr("&Move To..."), QKeySequence(QStringLiteral("F6")));
-    addItem(file, tr("&Delete"), QKeySequence(QStringLiteral("Del")));
-    file->addSeparator();
-    addItem(file, tr("&Split file..."));
-    addItem(file, tr("Com&bine files..."));
-    addItem(file, tr("P&roperties"), QKeySequence(QStringLiteral("Alt+Enter")));
-    addItem(file, tr("Comme&nt..."), QKeySequence(QStringLiteral("Ctrl+Z")));
-    QMenu *crc = file->addMenu(tr("Calculate checksum"));
-    addItem(crc, tr("CRC-32"));
-    addItem(crc, tr("CRC-64"));
-    addItem(crc, tr("SHA-1"));
-    addItem(crc, tr("SHA-256"));
-    addItem(file, tr("Di&ff"));
-    file->addSeparator();
-    addItem(file, tr("Create Folder"), QKeySequence(QStringLiteral("F7")));
-    addItem(file, tr("Create File"), QKeySequence(QStringLiteral("Shift+F4")));
-    addItem(file, tr("&Link..."));
-    addItem(file, tr("&Alternate streams"));
-    file->addSeparator();
-    addItem(file, tr("E&xit"), QKeySequence(QStringLiteral("Alt+F4")));
-
-    // ---- Edit ----
-    QMenu *edit = mb->addMenu(tr("&Edit"));
-    addItem(edit, tr("Select &All"));
-    addItem(edit, tr("Deselect All"));
-    addItem(edit, tr("&Invert Selection"));
-    addItem(edit, tr("Select..."));
-    addItem(edit, tr("Deselect..."));
-    addItem(edit, tr("Select by Type"));
-    addItem(edit, tr("Deselect by Type"));
-
-    // ---- View ----
-    QMenu *view = mb->addMenu(tr("&View"));
-    auto *viewGroup = new QActionGroup(this);
-    QAction *largeIcons = addItem(view, tr("Lar&ge Icons"), QKeySequence(QStringLiteral("Ctrl+1")));
-    QAction *smallIcons = addItem(view, tr("S&mall Icons"), QKeySequence(QStringLiteral("Ctrl+2")));
-    QAction *listView   = addItem(view, tr("&List"),        QKeySequence(QStringLiteral("Ctrl+3")));
-    QAction *detailsView = addItem(view, tr("&Details"),    QKeySequence(QStringLiteral("Ctrl+4")));
-    for (QAction *a : {largeIcons, smallIcons, listView, detailsView}) {
-        a->setCheckable(true);
-        viewGroup->addAction(a);
+QString MainWindow::debugState() const {
+    QString s;
+    for (Panel *p : {m_left, m_right}) {
+        s += QStringLiteral("panel path=%1 entries=%2 viewMode=%3\n")
+                 .arg(p->currentPath())
+                 .arg(p->model()->entryCount())
+                 .arg(static_cast<int>(p->viewMode()));
+        const int n = qMin(6, p->model()->entryCount());
+        for (int r = 0; r < n; ++r) {
+            const QFileInfo fi = p->model()->infoAt(r);
+            s += QStringLiteral("  %1%2\n").arg(fi.isDir() ? QLatin1String("[D] ")
+                                                            : QLatin1String("[F] "),
+                                                 fi.fileName());
+        }
     }
-    detailsView->setChecked(true);
-    view->addSeparator();
-    addItem(view, tr("&Name"), QKeySequence(QStringLiteral("Ctrl+F3")));
-    addItem(view, tr("&Type"), QKeySequence(QStringLiteral("Ctrl+F4")));
-    addItem(view, tr("&Date"), QKeySequence(QStringLiteral("Ctrl+F5")));
-    addItem(view, tr("&Size"), QKeySequence(QStringLiteral("Ctrl+F6")));
-    addItem(view, tr("U&nsorted"), QKeySequence(QStringLiteral("Ctrl+F7")));
-    view->addSeparator();
-    QAction *flatView = addItem(view, tr("Flat View"));
-    flatView->setCheckable(true);
-    addItem(view, tr("&2 Panels"), QKeySequence(QStringLiteral("F9")));
-    QMenu *toolbars = view->addMenu(tr("Toolbars"));
-    addItem(toolbars, tr("Archive Toolbar"));
-    addItem(toolbars, tr("Standard Toolbar"));
-    addItem(toolbars, tr("Large Buttons"));
-    addItem(toolbars, tr("Show Buttons Text"));
-    view->addSeparator();
-    addItem(view, tr("Open Root Folder"), QKeySequence(Qt::Key_Backslash));
-    addItem(view, tr("Up One Level"), QKeySequence(QStringLiteral("Backspace")));
-    addItem(view, tr("Folders History..."), QKeySequence(QStringLiteral("Alt+F12")));
-    addItem(view, tr("&Refresh"), QKeySequence(QStringLiteral("Ctrl+R")));
-    QAction *autoRefresh = addItem(view, tr("Auto Refresh"));
-    autoRefresh->setCheckable(true);
-    autoRefresh->setChecked(true);
-
-    // ---- Favorites ----
-    QMenu *favorites = mb->addMenu(tr("&Favorites"));
-    addItem(favorites, tr("&Add folder to Favorites as"));
-
-    // ---- Tools ----
-    QMenu *tools = mb->addMenu(tr("&Tools"));
-    addItem(tools, tr("&Options..."));
-    addItem(tools, tr("&Benchmark"));
-
-    // ---- Help ----
-    QMenu *help = mb->addMenu(tr("&Help"));
-    addItem(help, tr("&Contents..."), QKeySequence(QStringLiteral("F1")));
-    addItem(help, tr("&About 7-Zip..."));
+    return s;
 }
 
-void MainWindow::createToolBar() {
-    auto *tb = addToolBar(tr("Main"));
-    tb->setObjectName(QStringLiteral("mainToolBar"));
-    tb->setMovable(false);
-    // Icons and exact button set arrive in Phase 2 from the extracted
-    // RT_BITMAP resources (48x36 / 24x24) via a Qt resource (.qrc).
-    tb->addAction(tr("Add"));
-    tb->addAction(tr("Extract Here"));
-    tb->addAction(tr("Delete"));
-    tb->addAction(tr("Test"));
+void MainWindow::buildCentral() {
+    m_splitter = new QSplitter(Qt::Horizontal, this);
+    m_splitter->setChildrenCollapsible(false);
+    m_left = new Panel(m_splitter);
+    m_right = new Panel(m_splitter);
+    m_splitter->addWidget(m_left);
+    m_splitter->addWidget(m_right);
+    m_splitter->setSizes(QList<int>() << 512 << 512);
+    setCentralWidget(m_splitter);
+
+    for (Panel *panel : {m_left, m_right}) {
+        connect(panel, &Panel::activeChanged, this, [this](Panel *p) { m_active = p; });
+        connect(panel, &Panel::openRequested, this, &MainWindow::onOpenRequested);
+        connect(panel, &Panel::statusMessage, this, &MainWindow::onStatusMessage);
+        connect(panel, &Panel::selectionChanged, this, &MainWindow::onSelectionSummary);
+    }
 }
 
 void MainWindow::createStatusBar() {
     statusBar()->showMessage(tr("Ready"));
+}
+
+void MainWindow::onOpenRequested(const QString &path) {
+    openWithSystem(path);
+}
+
+void MainWindow::onStatusMessage(const QString &text) {
+    statusBar()->showMessage(text);
+}
+
+void MainWindow::onSelectionSummary(const QString &text) {
+    if (!text.isEmpty())
+        statusBar()->showMessage(text);
+}
+
+void MainWindow::openWithSystem(const QString &path) {
+    const QString opener = QStandardPaths::findExecutable(QStringLiteral("xdg-open"));
+    if (opener.isEmpty()) {
+        statusBar()->showMessage(tr("No xdg-open available"));
+        return;
+    }
+    QProcess::startDetached(opener, QStringList() << path);
+    statusBar()->showMessage(tr("Opening %1").arg(QFileInfo(path).fileName()));
+}
+
+void MainWindow::openSelectedWithSystem() {
+    Panel *p = activePanel();
+    const QModelIndexList rows = p->selectedRows();
+    if (rows.isEmpty())
+        return;
+    const QFileInfo fi = p->model()->infoAt(rows.first().row());
+    if (fi.isDir()) {
+        p->navigateTo(fi.absoluteFilePath());
+        return;
+    }
+    openWithSystem(fi.absoluteFilePath());
+}
+
+// ---------------------------------------------------------------------------
+// Menus
+// ---------------------------------------------------------------------------
+
+void MainWindow::createMenus() {
+    QMenuBar *mb = menuBar();
+
+    auto stub = [this](const QString &what) {
+        return [this, what]() {
+            statusBar()->showMessage(QStringLiteral("%1 — not implemented yet").arg(what));
+        };
+    };
+
+    auto addAction = [](QMenu *menu, const QString &text, const QKeySequence &shortcut,
+                        const std::function<void()> &slot) -> QAction * {
+        QAction *a = menu->addAction(text);
+        if (!shortcut.isEmpty())
+            a->setShortcut(shortcut);
+        QObject::connect(a, &QAction::triggered, slot);
+        return a;
+    };
+
+    // --- File ---
+    QMenu *file = mb->addMenu(tr("&File"));
+    addAction(file, tr("&System"), QKeySequence(), stub(tr("System menu")));
+    addAction(file, tr("&Open"), QKeySequence(Qt::Key_Return), [this] { openSelectedWithSystem(); });
+    addAction(file, tr("Open &Inside"), QKeySequence(Qt::CTRL + Qt::Key_PageDown),
+              [this] { fileOpenInside(); });
+    addAction(file, tr("Open Inside *"), QKeySequence(), stub(tr("Open Inside *")));
+    addAction(file, tr("Open Inside #"), QKeySequence(), stub(tr("Open Inside #")));
+    addAction(file, tr("Open O&utside"), QKeySequence(Qt::SHIFT + Qt::Key_Return),
+              [this] { fileOpenOutside(); });
+    file->addSeparator();
+    addAction(file, tr("&View"), QKeySequence(Qt::Key_F3), [this] { openSelectedWithSystem(); });
+    addAction(file, tr("&Edit"), QKeySequence(Qt::Key_F4), [this] { openSelectedWithSystem(); });
+    addAction(file, tr("Rena&me"), QKeySequence(Qt::Key_F2), [this] { fileRename(); });
+    addAction(file, tr("&Copy To..."), QKeySequence(Qt::Key_F5), stub(tr("Copy To")));
+    addAction(file, tr("&Move To..."), QKeySequence(Qt::Key_F6), stub(tr("Move To")));
+    addAction(file, tr("&Delete"), QKeySequence(Qt::Key_Delete), [this] { fileDelete(); });
+    file->addSeparator();
+    addAction(file, tr("&Split file..."), QKeySequence(), stub(tr("Split file")));
+    addAction(file, tr("Com&bine files..."), QKeySequence(), stub(tr("Combine files")));
+    addAction(file, tr("P&roperties"), QKeySequence(Qt::ALT + Qt::Key_Return),
+              [this] { fileProperties(); });
+    addAction(file, tr("Comme&nt..."), QKeySequence(Qt::CTRL + Qt::Key_Z), stub(tr("Comment")));
+    QMenu *checksum = file->addMenu(tr("Calculate checksum"));
+    for (const QString &name : {QStringLiteral("CRC-32"), QStringLiteral("CRC-64"),
+                                QStringLiteral("SHA-1"), QStringLiteral("SHA-256")}) {
+        addAction(checksum, name, QKeySequence(), stub(QStringLiteral("Checksum %1").arg(name)));
+    }
+    addAction(file, tr("Di&ff"), QKeySequence(), stub(tr("Diff")));
+    file->addSeparator();
+    addAction(file, tr("Create Folder"), QKeySequence(Qt::Key_F7), [this] { fileCreateFolder(); });
+    addAction(file, tr("Create File"), QKeySequence(Qt::SHIFT + Qt::Key_F4),
+              [this] { fileCreateFile(); });
+    addAction(file, tr("&Link..."), QKeySequence(), stub(tr("Link")));
+    addAction(file, tr("&Alternate Streams"), QKeySequence(), stub(tr("Alternate streams")));
+    file->addSeparator();
+    addAction(file, tr("E&xit"), QKeySequence(Qt::ALT + Qt::Key_F4), [this] { close(); });
+
+    // --- Edit ---
+    QMenu *edit = mb->addMenu(tr("&Edit"));
+    addAction(edit, tr("Select &All"), QKeySequence(), [this] { editSelectAll(); });
+    addAction(edit, tr("Deselect All"), QKeySequence(), [this] { editDeselectAll(); });
+    addAction(edit, tr("&Invert Selection"), QKeySequence(), [this] { editInvert(); });
+    addAction(edit, tr("Select..."), QKeySequence(), stub(tr("Select...")));
+    addAction(edit, tr("Deselect..."), QKeySequence(), stub(tr("Deselect...")));
+    addAction(edit, tr("Select by Type"), QKeySequence(), stub(tr("Select by Type")));
+    addAction(edit, tr("Deselect by Type"), QKeySequence(), stub(tr("Deselect by Type")));
+
+    // --- View ---
+    QMenu *view = mb->addMenu(tr("&View"));
+    m_viewModeGroup = new QActionGroup(this);
+    auto addViewMode = [&](const QString &text, const QKeySequence &shortcut, int mode) {
+        QAction *a = view->addAction(text);
+        a->setCheckable(true);
+        if (!shortcut.isEmpty())
+            a->setShortcut(shortcut);
+        m_viewModeGroup->addAction(a);
+        connect(a, &QAction::triggered, this, [this, mode] { viewSetMode(mode); });
+        return a;
+    };
+    addViewMode(tr("Lar&ge Icons"), QKeySequence(Qt::CTRL + Qt::Key_1), Panel::LargeIcons);
+    addViewMode(tr("S&mall Icons"), QKeySequence(Qt::CTRL + Qt::Key_2), Panel::SmallIcons);
+    addViewMode(tr("&List"), QKeySequence(Qt::CTRL + Qt::Key_3), Panel::List);
+    addViewMode(tr("&Details"), QKeySequence(Qt::CTRL + Qt::Key_4), Panel::Details)
+        ->setChecked(true);
+    view->addSeparator();
+
+    auto addSort = [&](const QString &text, const QKeySequence &shortcut, int column,
+                       bool unsorted) {
+        QAction *a = view->addAction(text);
+        if (!shortcut.isEmpty())
+            a->setShortcut(shortcut);
+        connect(a, &QAction::triggered, this, [this, column, unsorted] {
+            if (unsorted)
+                activePanel()->setUnsorted();
+            else
+                activePanel()->setSort(column, Qt::AscendingOrder);
+        });
+        return a;
+    };
+    addSort(tr("&Name"), QKeySequence(Qt::CTRL + Qt::Key_F3), DirModel::ColName, false);
+    addSort(tr("&Type"), QKeySequence(Qt::CTRL + Qt::Key_F4), DirModel::ColExt, false);
+    addSort(tr("&Date"), QKeySequence(Qt::CTRL + Qt::Key_F5), DirModel::ColModified, false);
+    addSort(tr("&Size"), QKeySequence(Qt::CTRL + Qt::Key_F6), DirModel::ColSize, false);
+    addSort(tr("U&nsorted"), QKeySequence(Qt::CTRL + Qt::Key_F7), -1, true);
+    view->addSeparator();
+
+    QAction *flatView = view->addAction(tr("Flat View"));
+    flatView->setCheckable(true);
+    connect(flatView, &QAction::toggled, this, [this](bool on) {
+        for (Panel *p : {m_left, m_right})
+            p->model()->setRecursive(on);
+    });
+
+    QAction *twoPanels = view->addAction(tr("&2 Panels"));
+    twoPanels->setCheckable(true);
+    twoPanels->setChecked(true);
+    twoPanels->setShortcut(QKeySequence(Qt::Key_F9));
+    connect(twoPanels, &QAction::toggled, this, [this](bool on) {
+        m_right->setVisible(on);
+        if (on)
+            m_splitter->setSizes(QList<int>() << 512 << 512);
+    });
+
+    QMenu *toolbars = view->addMenu(tr("Toolbars"));
+    auto addToolbarToggle = [&](const QString &text, bool active) {
+        QAction *a = toolbars->addAction(text);
+        a->setCheckable(true);
+        a->setChecked(active);
+        if (text == tr("Standard Toolbar"))
+            connect(a, &QAction::toggled, this, [this](bool on) {
+                if (m_toolBar)
+                    m_toolBar->setVisible(on);
+            });
+        return a;
+    };
+    addToolbarToggle(tr("Archive Toolbar"), false);
+    addToolbarToggle(tr("Standard Toolbar"), true);
+    addToolbarToggle(tr("Large Buttons"), false);
+    addToolbarToggle(tr("Show Buttons Text"), false);
+    view->addSeparator();
+
+    addAction(view, tr("Open Root Folder"), QKeySequence(Qt::Key_Backslash),
+              [this] { viewOpenRoot(); });
+    addAction(view, tr("Up One Level"), QKeySequence(Qt::Key_Backspace),
+              [this] { viewUpOneLevel(); });
+
+    m_historyMenu = view->addMenu(tr("Folders History..."));
+    connect(m_historyMenu, &QMenu::aboutToShow, this, [this] {
+        m_historyMenu->clear();
+        const QStringList history = activePanel()->history();
+        if (history.isEmpty()) {
+            QAction *a = m_historyMenu->addAction(tr("(empty)"));
+            a->setEnabled(false);
+            return;
+        }
+        for (const QString &path : history) {
+            QAction *a = m_historyMenu->addAction(path);
+            connect(a, &QAction::triggered, this,
+                    [this, path] { activePanel()->navigateTo(path); });
+        }
+    });
+
+    addAction(view, tr("&Refresh"), QKeySequence(Qt::CTRL + Qt::Key_R), [this] { viewRefresh(); });
+
+    QAction *autoRefresh = view->addAction(tr("Auto Refresh"));
+    autoRefresh->setCheckable(true);
+    autoRefresh->setChecked(true);
+    connect(autoRefresh, &QAction::toggled, this, [this](bool on) {
+        m_autoRefresh = on;
+        for (Panel *p : {m_left, m_right})
+            p->setAutoRefresh(on);
+    });
+
+    // --- Favorites ---
+    QMenu *favorites = mb->addMenu(tr("&Favorites"));
+    for (int slot = 0; slot <= 9; ++slot) {
+        addAction(favorites, QString::number(slot), QKeySequence(Qt::ALT + (Qt::Key_0 + slot)),
+                  [this, slot] { gotoBookmark(slot); });
+    }
+    favorites->addSeparator();
+    addAction(favorites, tr("&Add folder to Favorites as"), QKeySequence(),
+              [this] { favAddBookmark(); });
+
+    // --- Tools ---
+    QMenu *tools = mb->addMenu(tr("&Tools"));
+    addAction(tools, tr("&Options..."), QKeySequence(), [this] { toolsOptions(); });
+    addAction(tools, tr("&Benchmark"), QKeySequence(), [this] { toolsBenchmark(); });
+
+    // --- Help ---
+    QMenu *help = mb->addMenu(tr("&Help"));
+    addAction(help, tr("&Contents"), QKeySequence(Qt::Key_F1), [this] { helpContents(); });
+    addAction(help, tr("&About 7-Zip..."), QKeySequence(), [this] { helpAbout(); });
+
+    // --- panel switching / address bar shortcuts (not shown in menus) ---
+    auto *switchPanels = new QAction(this);
+    switchPanels->setShortcut(QKeySequence(Qt::Key_Tab));
+    connect(switchPanels, &QAction::triggered, this, [this] {
+        Panel *next = (m_active == m_left) ? m_right : m_left;
+        m_active = next;
+        next->focusView();
+    });
+    QMainWindow::addAction(switchPanels);
+
+    auto *focusLeftPath = new QAction(this);
+    focusLeftPath->setShortcut(QKeySequence(Qt::ALT + Qt::Key_F1));
+    connect(focusLeftPath, &QAction::triggered, this, [this] {
+        m_active = m_left;
+        m_left->focusPathBar();
+    });
+    QMainWindow::addAction(focusLeftPath);
+
+    auto *focusRightPath = new QAction(this);
+    focusRightPath->setShortcut(QKeySequence(Qt::ALT + Qt::Key_F2));
+    connect(focusRightPath, &QAction::triggered, this, [this] {
+        m_active = m_right;
+        m_right->focusPathBar();
+    });
+    QMainWindow::addAction(focusRightPath);
+}
+
+// ---------------------------------------------------------------------------
+// Toolbar
+// ---------------------------------------------------------------------------
+
+void MainWindow::createToolBar() {
+    m_toolBar = addToolBar(tr("Main"));
+    m_toolBar->setObjectName(QStringLiteral("mainToolBar"));
+    m_toolBar->setMovable(false);
+
+    auto addTool = [&](const QString &iconName, QStyle::StandardPixmap fallback,
+                       const QString &text, const std::function<void()> &slot) {
+        QAction *a = m_toolBar->addAction(themedIcon(iconName, fallback), text);
+        connect(a, &QAction::triggered, slot);
+        return a;
+    };
+
+    addTool(QStringLiteral("list-add"), QStyle::SP_FileIcon, tr("Add"),
+            [this] { statusBar()->showMessage(tr("Add to archive — Phase 6")); });
+    addTool(QStringLiteral("document-save"), QStyle::SP_DirOpenIcon, tr("Extract Here"),
+            [this] { statusBar()->showMessage(tr("Extract Here — Phase 6")); });
+    addTool(QStringLiteral("edit-delete"), QStyle::SP_TrashIcon, tr("Delete"),
+            [this] { fileDelete(); });
+    addTool(QStringLiteral("media-playback-start"), QStyle::SP_MediaPlay, tr("Test"),
+            [this] { statusBar()->showMessage(tr("Test archive — Phase 6")); });
+}
+
+// ---------------------------------------------------------------------------
+// File menu slots
+// ---------------------------------------------------------------------------
+
+void MainWindow::fileOpenInside() {
+    Panel *src = activePanel();
+    const QModelIndexList rows = src->selectedRows();
+    if (rows.isEmpty())
+        return;
+    const QFileInfo fi = src->model()->infoAt(rows.first().row());
+    if (fi.isDir())
+        src->navigateTo(fi.absoluteFilePath());
+}
+
+void MainWindow::fileOpenOutside() {
+    Panel *src = activePanel();
+    Panel *dst = (src == m_left) ? m_right : m_left;
+    const QModelIndexList rows = src->selectedRows();
+    if (rows.isEmpty())
+        return;
+    const QFileInfo fi = src->model()->infoAt(rows.first().row());
+    if (fi.isDir())
+        dst->navigateTo(fi.absoluteFilePath());
+}
+
+void MainWindow::fileRename() {
+    activePanel()->renameSelected();
+}
+
+void MainWindow::fileDelete() {
+    Panel *p = activePanel();
+    const QStringList paths = p->selectedPaths();
+    if (paths.isEmpty())
+        return;
+    const QString message =
+        paths.size() == 1
+            ? tr("Are you sure you want to delete '%1'?").arg(QFileInfo(paths.first()).fileName())
+            : tr("Are you sure you want to delete %1 items?").arg(paths.size());
+    if (QMessageBox::question(this, tr("Confirm File Delete"), message, QMessageBox::Yes | QMessageBox::No,
+                              QMessageBox::No) != QMessageBox::Yes)
+        return;
+
+    int removed = 0;
+    for (const QString &path : paths) {
+        QFileInfo fi(path);
+        if (fi.isDir()) {
+            if (QDir(path).removeRecursively())
+                ++removed;
+        } else if (QFile::remove(path)) {
+            ++removed;
+        }
+    }
+    p->model()->refresh();
+    statusBar()->showMessage(tr("Deleted %1").arg(removed));
+}
+
+void MainWindow::fileProperties() {
+    Panel *p = activePanel();
+    const QModelIndexList rows = p->selectedRows();
+    if (rows.isEmpty())
+        return;
+    const QFileInfo fi = p->model()->infoAt(rows.first().row());
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("%1 Properties").arg(fi.fileName()));
+    dialog.setMinimumWidth(420);
+    auto *layout = new QFormLayout(&dialog);
+    layout->addRow(tr("Name:"), new QLabel(fi.fileName(), &dialog));
+    layout->addRow(tr("Full path:"), new QLabel(fi.absoluteFilePath(), &dialog));
+    layout->addRow(tr("Size:"),
+                   new QLabel(fi.isDir() ? tr("<directory>") : humanSize(fi.size()), &dialog));
+    layout->addRow(tr("Created:"),
+                   new QLabel(fi.birthTime().toString(Qt::DefaultLocaleShortDate), &dialog));
+    layout->addRow(tr("Modified:"),
+                   new QLabel(fi.lastModified().toString(Qt::DefaultLocaleShortDate), &dialog));
+    layout->addRow(tr("Attributes:"),
+                   new QLabel(fi.isDir() ? tr("Directory") : QString(), &dialog));
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok, &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    layout->addRow(buttons);
+    dialog.exec();
+}
+
+void MainWindow::fileCreateFolder() {
+    Panel *p = activePanel();
+    bool ok = false;
+    QString name = QInputDialog::getText(this, tr("Create Folder"), tr("Folder name:"),
+                                         QLineEdit::Normal, tr("New Folder"), &ok);
+    name = name.trimmed();
+    if (!ok || name.isEmpty())
+        return;
+    const QString path = QDir(p->currentPath()).filePath(name);
+    if (QDir().mkdir(path)) {
+        p->model()->refresh();
+        statusBar()->showMessage(tr("Folder created"));
+    } else {
+        QMessageBox::warning(this, tr("Error Creating Folder"),
+                             tr("Cannot create folder '%1'").arg(name));
+    }
+}
+
+void MainWindow::fileCreateFile() {
+    Panel *p = activePanel();
+    bool ok = false;
+    QString name = QInputDialog::getText(this, tr("Create File"), tr("File name:"),
+                                         QLineEdit::Normal, tr("New File"), &ok);
+    name = name.trimmed();
+    if (!ok || name.isEmpty())
+        return;
+    const QString path = QDir(p->currentPath()).filePath(name);
+    QFile file(path);
+    if (file.open(QIODevice::WriteOnly)) {
+        file.close();
+        p->model()->refresh();
+        statusBar()->showMessage(tr("File created"));
+    } else {
+        QMessageBox::warning(this, tr("Error Creating File"),
+                             tr("Cannot create file '%1'").arg(name));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Edit menu slots
+// ---------------------------------------------------------------------------
+
+void MainWindow::editSelectAll() { activePanel()->selectAllItems(); }
+void MainWindow::editDeselectAll() { activePanel()->deselectAllItems(); }
+void MainWindow::editInvert() { activePanel()->invertSelection(); }
+
+// ---------------------------------------------------------------------------
+// View menu slots
+// ---------------------------------------------------------------------------
+
+void MainWindow::viewSetMode(int mode) {
+    activePanel()->setViewMode(static_cast<Panel::ViewMode>(mode));
+}
+
+void MainWindow::viewSort(int column) {
+    activePanel()->setSort(column, Qt::AscendingOrder);
+}
+
+void MainWindow::viewUnsorted() {
+    activePanel()->setUnsorted();
+}
+
+void MainWindow::viewOpenRoot() {
+    activePanel()->navigateTo(QStringLiteral("/"));
+}
+
+void MainWindow::viewUpOneLevel() {
+    activePanel()->goUp();
+}
+
+void MainWindow::viewRefresh() {
+    for (Panel *p : {m_left, m_right})
+        p->model()->refresh();
+    statusBar()->showMessage(tr("Refreshed"));
+}
+
+// ---------------------------------------------------------------------------
+// Favorites
+// ---------------------------------------------------------------------------
+
+void MainWindow::favAddBookmark() {
+    bool ok = false;
+    const int slot = QInputDialog::getInt(this, tr("Add to Favorites"),
+                                          tr("Bookmark slot (0-9):"), 0, 0, 9, 1, &ok);
+    if (ok) {
+        Settings::instance().setBookmark(slot, activePanel()->currentPath());
+        statusBar()->showMessage(tr("Bookmark %1 saved").arg(slot));
+    }
+}
+
+void MainWindow::gotoBookmark(int slot) {
+    const QString path = Settings::instance().bookmark(slot);
+    if (!path.isEmpty())
+        activePanel()->navigateTo(path);
+    else
+        statusBar()->showMessage(tr("Bookmark %1 is empty").arg(slot));
+}
+
+// ---------------------------------------------------------------------------
+// Tools / Help
+// ---------------------------------------------------------------------------
+
+void MainWindow::toolsOptions() {
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Options"));
+    dialog.setMinimumWidth(440);
+    auto *outer = new QVBoxLayout(&dialog);
+
+    auto *appearance = new QGroupBox(tr("Appearance"), &dialog);
+    auto *form = new QFormLayout(appearance);
+
+    auto *themeCombo = new QComboBox(appearance);
+    themeCombo->addItems({tr("Follow system"), tr("Light"), tr("Dark")});
+    themeCombo->setCurrentIndex(static_cast<int>(Settings::instance().themeMode()));
+    form->addRow(tr("Color theme:"), themeCombo);
+
+    auto *scaleCombo = new QComboBox(appearance);
+    const QList<int> scales = {80, 90, 100, 110, 125, 150, 175, 200};
+    for (int s : scales)
+        scaleCombo->addItem(QStringLiteral("%1%").arg(s), s);
+    const int currentScaleIndex = scales.indexOf(Settings::instance().uiScalePercent());
+    scaleCombo->setCurrentIndex(currentScaleIndex >= 0 ? currentScaleIndex : 2);
+    form->addRow(tr("UI scale:"), scaleCombo);
+
+    auto *fontSpin = new QSpinBox(appearance);
+    fontSpin->setRange(0, 32);
+    fontSpin->setValue(Settings::instance().fontSizePt());
+    fontSpin->setSpecialValueText(tr("System default"));
+    form->addRow(tr("Font size (pt):"), fontSpin);
+
+    auto *hiddenCheck = new QCheckBox(tr("Show hidden files"), appearance);
+    hiddenCheck->setChecked(Settings::instance().showHiddenFiles());
+    form->addRow(QString(), hiddenCheck);
+
+    outer->addWidget(appearance);
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    outer->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    Settings &settings = Settings::instance();
+    const int oldScale = settings.uiScalePercent();
+    settings.setThemeMode(static_cast<ThemeMode>(themeCombo->currentIndex()));
+    settings.setUiScalePercent(scaleCombo->currentData().toInt());
+    settings.setFontSizePt(fontSpin->value());
+    settings.setShowHiddenFiles(hiddenCheck->isChecked());
+
+    // Apply live.
+    Theme::apply(Theme::resolveDark(settings.themeMode()));
+    if (settings.fontSizePt() > 0) {
+        QFont font(qApp->font());
+        font.setPointSizeF(double(settings.fontSizePt()));
+        qApp->setFont(font);
+    }
+    for (Panel *p : {m_left, m_right})
+        p->model()->refresh();
+
+    if (settings.uiScalePercent() != oldScale)
+        QMessageBox::information(this, tr("Options"), tr("UI scale applies after restart."));
+    statusBar()->showMessage(tr("Options saved"));
+}
+
+void MainWindow::toolsBenchmark() {
+    statusBar()->showMessage(tr("Benchmark — Phase 6"));
+}
+
+void MainWindow::helpContents() {
+    const QString chm = QCoreApplication::applicationDirPath() + QStringLiteral("/../share/7zip-gui/chm/index.htm");
+    QString opener = QStandardPaths::findExecutable(QStringLiteral("xdg-open"));
+    if (opener.isEmpty())
+        opener = QStandardPaths::findExecutable(QStringLiteral("firefox"));
+    if (!opener.isEmpty() && QFile::exists(chm)) {
+        QProcess::startDetached(opener, QStringList() << chm);
+        return;
+    }
+    statusBar()->showMessage(tr("Help: open index.htm from the 7-zip.chm"));
+}
+
+void MainWindow::helpAbout() {
+    QMessageBox::about(
+        this, tr("About 7-Zip File Manager"),
+        tr("<b>7-Zip File Manager</b> (GUI replica)<br>"
+           "Version 0.1.0<br><br>"
+           "Interface resources extracted from 7-Zip 19.00 (c) Igor Pavlov.<br>"
+           "Built for RED OS 8 with Qt 5.15. Backend: 7zz (7zip package)."));
 }
