@@ -172,6 +172,30 @@ struct Entry {
     bool folder = false, link = false, encrypted = false;
     qint64 size = -1, mtime = 0;
 };
+// Single pass through the same bounded decoder as Test. No data is written
+// to disk and neither the query nor the text leaves the worker in results.
+struct ArchiveFinder {
+    Str query;
+    Qt::CaseSensitivity comparison=Qt::CaseInsensitive;
+    Arr matches;
+    QByteArray bytes;
+    int skipped=0;
+    bool truncated=false;
+    static constexpr qint64 fileLimit=1LL<<20;
+    static constexpr qint64 scanLimit=64LL<<20;
+    void match(const Entry &e){
+        if(matches.size()>=1000){truncated=true;return;}
+        matches.append(Obj{{"path",e.path},{"folder",e.folder},{"size",qMax(0LL,e.size)}});
+    }
+    void examine(const Entry &e){
+        if(bytes.contains('\0')){++skipped;return;}
+        const auto text=Str::fromUtf8(bytes.constData(),bytes.size());
+        const int bom=bytes.startsWith("\xef\xbb\xbf")?3:0;
+        if(text.toUtf8()!=bytes.mid(bom)){++skipped;return;}
+        if(text.contains(query,comparison))match(e);
+    }
+    Obj result() const {return {{"matches",matches},{"skipped",skipped},{"truncated",truncated}};}
+};
 class Output final : public ISequentialOutStream, public CMyUnknownImp {
   public:
     Z7_IFACES_IMP_UNK_1(ISequentialOutStream)
@@ -216,6 +240,7 @@ class Extract final : public IArchiveExtractCallback,
     bool bad = false, overflow = false;
     QByteArray *preview = nullptr;
     QMap<Str,QByteArray> *hashes = nullptr;
+    ArchiveFinder *finder = nullptr;
     QCryptographicHash digest{QCryptographicHash::Sha256};
     int currentIndex = -1;
     int wanted = -1;
@@ -250,11 +275,14 @@ Z7_COM7F_IMF(Extract::GetStream(UInt32 i, ISequentialOutStream **out, Int32 mode
     Str path = base + "/" + e.path;
     if (!base.isEmpty() && !QDir().mkpath(e.folder ? path : QFileInfo(path).absolutePath()))
         return E_FAIL;
-    if (e.folder)
-        return S_OK;
+    if (e.folder)return S_OK;
+    if(finder){
+        if(e.link||e.size<0||e.size>ArchiveFinder::fileLimit)return E_ABORT;
+        currentIndex=int(i);finder->bytes.clear();
+    }
     auto *p = new Output;
     current = p;
-    p->preview = preview;
+    p->preview = finder ? &finder->bytes : preview;
     if (hashes) { currentIndex=int(i); digest.reset(); p->hash=&digest; }
     p->budget = &budget;
     p->remaining = e.size < 0 ? budget : e.size;
@@ -276,6 +304,10 @@ Z7_COM7F_IMF(Extract::SetOperationResult(Int32 res)) {
         if (hashes) {
             if(p->remaining!=0 || currentIndex<0)bad=true;
             else hashes->insert(entries.at(currentIndex).path,digest.result());
+        }
+        if(finder && !bad){
+            if(p->remaining!=0 || currentIndex<0)bad=true;
+            else finder->examine(entries.at(currentIndex));
         }
         if (!p->discard && !p->f.flush())
             bad = true;
@@ -403,6 +435,43 @@ struct Archive {
             entries.append(e);
         }
     }
+    Obj search(const Obj &r,const Str &pw,qint64 cap){
+        ArchiveFinder f;
+        f.query=r["query"].toString();
+        check(!f.query.trimmed().isEmpty() && f.query.size()<=256 && !f.query.contains(QChar(0)) &&
+              (!r.contains("content")||r["content"].isBool()) &&
+              (!r.contains("caseSensitive")||r["caseSensitive"].isBool()),"query");
+        if(r["caseSensitive"].toBool())f.comparison=Qt::CaseSensitive;
+        const bool content=r["content"].toBool();
+        QVector<UInt32> indices;
+        const auto budget=qMin(cap,ArchiveFinder::scanLimit);
+        qint64 left=budget;
+        for(int i=0;i<entries.size();++i){
+            check(true);
+            const auto &e=entries.at(i);
+            if(!content){
+                if(e.path.contains(f.query,f.comparison))f.match(e);
+                if(f.truncated)break;
+                continue;
+            }
+            if(e.folder)continue;
+            // Include solid-block neighbours in the ceiling even when a file
+            // is skipped. Do not decode unknown-length streams for search.
+            check(e.size>=0 && e.size<=left,"limit");left-=e.size;
+            if(e.link||e.size>ArchiveFinder::fileLimit){++f.skipped;continue;}
+            check(!e.encrypted||!pw.isEmpty(),"password");
+            indices.append(UInt32(i));
+        }
+        if(!indices.isEmpty()){
+            auto *out=new Extract;
+            CMyComPtr<IArchiveExtractCallback> callback=out;
+            out->entries=entries;out->pw=pw;out->budget=budget;out->finder=&f;
+            const auto rc=a->Extract(indices.constData(),indices.size(),0,callback);
+            check(!out->overflow,"limit");
+            check(rc==S_OK&&!out->bad,passwordRequested?"password":"backend");
+        }
+        return f.result();
+    }
     void unpack(Str pw, Str base, List members, qint64 cap, int count, QByteArray *preview = nullptr, QMap<Str,QByteArray> *hashes = nullptr) {
         QVector<UInt32> indices;
         // Entries are already unique. Count only implicit ancestor directories
@@ -475,14 +544,20 @@ struct Archive {
 };
 
 Str engine() { return QCoreApplication::applicationDirPath() + "/7zz"; }
-QByteArray run(List args, Str pw = {}, Str cwd = {}, qint64 total = -1) {
+QByteArray run(List args, Str pw = {}, Str cwd = {}, qint64 total = -1, bool reopenProtected = false) {
     QProcess p;
     if (!cwd.isEmpty()) p.setWorkingDirectory(cwd);
     p.setStandardErrorFile(QProcess::nullDevice());
     p.start(engine(), args);
     check(p.waitForStarted(), "backend");
-    if (!pw.isEmpty())
-        p.write(pw.toUtf8() + "\n");
+    if(!pw.isEmpty()){
+        // An encrypted 7z update asks separately for the existing archive
+        // and the output. Both prompts use the same private pipe, not argv.
+        auto answer=pw.toUtf8()+"\n";
+        p.write(answer);
+        if(reopenProtected)p.write(answer);
+        answer.fill(0);
+    }
     p.closeWriteChannel();
     QByteArray data;
     int last=-1;
@@ -913,7 +988,9 @@ Obj job(Obj r) {
         pub.sources.insert(f.canonicalFilePath());
     }
     if(op=="update") {
-        check(paths.size()==1 && !r["outer"].toBool() && r["chain"].toArray().isEmpty() && pw.isEmpty(),"readonly");
+        check(paths.size()==1&&!r["outer"].toBool()&&r["chain"].toArray().isEmpty(),"readonly");
+        check(!r.contains("internal")&&!r.contains("child")&&!r.contains("replacement")&&
+              r["action"].toString()!="replace-child","readonly");
         return changeArchive(first,r);
     }
     // Parser mode is a read-only report. Its text never becomes a filesystem path.
@@ -932,18 +1009,20 @@ Obj job(Obj r) {
         check(List{"CRC32", "MD5", "SHA1", "SHA256"}.contains(type));
         return {{"text", Str::fromUtf8(run({"h", "-scrc" + type, "-spd", "--", first}))}};
     }
+    const bool searching=op=="search";
+    if(searching)check(paths.size()==1,"single");
     const bool testing = op == "test";
     const bool viewing = op == "preview";
     const bool raster=viewing&&r["raster"].toBool();
     const qint64 previewCap = raster ? (8LL<<20) : r["external"].toBool() ? (4LL<<20) : (1LL<<20);
     if (viewing) check(paths.size()==1 && r["members"].toArray().size()==1, "single");
-    if (viewing || testing || op == "extract" || op == "list")
+    if (searching || viewing || testing || op == "extract" || op == "list")
         check(remember(first), "path");
     if (r.contains("revision")) check(revision(first)==r["revision"].toString(),"changed");
     QTemporaryDir temp;
     check(temp.isValid());
     Str stage, dest;
-    if (op != "list" && !testing && !viewing) {
+    if (op != "list" && !testing && !viewing && !searching) {
         QFileInfo d(r["dest"].toString());
         check(d.isAbsolute() && d.isDir() && !d.isSymLink(), "path");
         dest = d.canonicalFilePath();
@@ -967,7 +1046,7 @@ Obj job(Obj r) {
         for (auto f : files)
             pub.put(stage + "/" + f, dest + "/" + f);
     } else {
-        check((viewing || testing || op == "list" || op == "extract") && QFileInfo(first).isFile(), "path");
+        check((searching || viewing || testing || op == "list" || op == "extract") && QFileInfo(first).isFile(), "path");
         // The extraction envelope is opt-in. Per-request limits (preview, drag)
         // may only reduce it; editing and volume addressing keep independent caps.
         const auto setting=[&](const char *key,int fallback,int low,int high){
@@ -1032,6 +1111,7 @@ Obj job(Obj r) {
                     filter(codec(first),first,next,-1,available());
                     layerBudget-=QFileInfo(next).size();first=next;continue;
                 }
+                check(!searching,"format");
                 if (testing || op == "list") {
                     filter(codec(first), first, {}, -1, cap);
                     verifyInputs();
@@ -1083,6 +1163,9 @@ Obj job(Obj r) {
         check(QFileInfo(first).isFile()&&!QFileInfo(first).isSymLink(),"path");
         layerBudget-=QFileInfo(first).size();
         verifyInputs();
+        }
+        if(searching){
+            auto result=inner->search(r,pw,cap);verifyInputs();return result;
         }
         if (viewing) {
             QByteArray bytes;

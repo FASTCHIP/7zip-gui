@@ -60,13 +60,19 @@ void reserveNode(Manifest &items, const Str &name, const QByteArray &digest, boo
     items[name] = digest;
     check(items.size() <= 50000, "limit");
 }
-Manifest inventory(Archive &a) {
+Manifest inventory(Archive &a,const Str &password={}) {
     Manifest hashes, items;
+    bool protectedData=false;
     for (const auto &e : a.entries) {
-        check(!e.link && !e.encrypted && e.size >= 0, "readonly");
+        check(!e.link && e.size >= 0,"readonly");
+        if(password.isEmpty())check(!e.encrypted,"readonly");
+        else if(!e.folder && e.size>0){
+            check(e.encrypted,"encryption");protectedData=true;
+        }
         legalMember(e.path);
     }
-    a.unpack({}, {}, {}, maxBytes, 50000, nullptr, &hashes);
+    if(!password.isEmpty())check(protectedData,"encryption");
+    a.unpack(password, {}, {}, maxBytes, 50000, nullptr, &hashes);
     for (const auto &e : a.entries) {
         check(e.folder || hashes.contains(e.path), "size");
         reserveNode(items, e.path, e.folder ? directoryMark : hashes[e.path], true);
@@ -77,10 +83,24 @@ void ensureSpace(const Str &path, qint64 n) {
     check(n >= 0 && n <= QStorageInfo(path).bytesAvailable() - (64LL << 20), "limit");
 }
 
-Obj changeArchive(const Str &file, const Obj &r) {
+// Internal modes are C++ call-site capabilities, never JSON options. The
+// coordinator may only bypass the publication handshake for a private copy.
+Obj changeArchive(const Str &file,const Obj &r,bool internal=false,bool child=false) {
     const QFileInfo original(file);
     const Str type = original.suffix().toLower();
-    check((type == "7z" || type == "zip") && original.canonicalFilePath() == file && remember(file),
+    const Str pw=r["password"].toString();
+    const Str action=r["action"].toString();
+    const bool rekey=action=="rekey";
+    const Str nextPw=rekey?r["newPassword"].toString():pw;
+    check((action=="replace-child")==child,"readonly");
+    check(!r.contains("internal") && !r.contains("child"),"readonly");
+    check(!r.contains("replacement")||child,"readonly");
+    check(!r.contains("newPassword")||rekey,"readonly");
+    if(rekey)check(!pw.isEmpty()&&!nextPw.isEmpty()&&nextPw!=pw&&!nextPw.contains('\r')&&
+                   !nextPw.contains('\n')&&!nextPw.contains(QChar(0))&&nextPw.toUtf8().size()<=1024,"password");
+    check((pw.isEmpty()&&!r["protected"].toBool())||
+          (!pw.isEmpty()&&r["protected"].toBool()&&!internal&&!child),"readonly");
+    check((type == "7z" || type == "zip" || (internal&&type=="tar")) && original.canonicalFilePath() == file && remember(file),
           "readonly");
     check(!r["revision"].toString().isEmpty() && revision(file) == r["revision"].toString(), "changed");
     const auto st = inputs.value(file).value;
@@ -98,8 +118,8 @@ Obj changeArchive(const Str &file, const Obj &r) {
         check(key.isEmpty() || key == "security.selinux",
               "readonly"); // never silently drop ACLs or user metadata
     auto magic = lock.peek(8);
-    check(type == "7z" ? magic.startsWith(QByteArray::fromHex("377abcaf271c"))
-                       : (magic.startsWith("PK\003\004") || magic.startsWith("PK\005\006")),
+    check(type=="tar" || (type == "7z" ? magic.startsWith(QByteArray::fromHex("377abcaf271c"))
+                       : (magic.startsWith("PK\003\004") || magic.startsWith("PK\005\006"))),
           "readonly");
     Str parentPath=original.absolutePath();
     if(r.contains("workspace")){
@@ -127,11 +147,28 @@ Obj changeArchive(const Str &file, const Obj &r) {
     QSet<Str> explicitDirs;
     {
         Archive before;
-        before.open(copy, {}, 50000);
+        before.open(copy,pw,50000,type=="tar");
+        check(before.format.compare(type,Qt::CaseInsensitive)==0,"format");
         for (const auto &entry : before.entries)
             if (entry.folder)
                 explicitDirs.insert(entry.path);
-        expected = inventory(before);
+        expected=inventory(before,pw);
+        if(rekey){
+            // Re-encrypt from scratch in the private workspace. An in-place
+            // password option on 7zz would leave unchanged members under the old key.
+            qint64 total=0;
+            for(const auto &e:before.entries){
+                check(e.size<=maxBytes-total,"limit");total+=e.size;
+                check(!e.path.contains(QChar(0)),"path");
+            }
+            ensureSpace(base,total*2+st.st_size);
+            before.unpack(pw,base,{},maxBytes,50000);
+            for(const auto &e:before.entries){
+                if(e.folder||!e.mtime)continue;
+                QFile item(base+"/"+e.path);
+                check(item.open(QIODevice::ReadWrite) && item.setFileTime(QDateTime::fromSecsSinceEpoch(e.mtime),QFileDevice::FileModificationTime));
+            }
+        }
     }
     Str op = r["action"].toString(), name = r["name"].toString(), prefix = r["prefix"].toString();
     List members = strings(r["members"]), args;
@@ -147,7 +184,32 @@ Obj changeArchive(const Str &file, const Obj &r) {
         return key == parent || key.startsWith(parent + "/");
     };
     List files;
-    if (op == "rename" || op == "delete") {
+    if(rekey){
+        check(QFile::remove(copy));
+        args=List{"a","-snl"};files=children(base);
+        check(!files.isEmpty(),"encryption");
+    }else if(child){
+        check(members.size()==1&&expected.value(members.first())!=directoryMark,"single");
+        const auto member=members.first();
+        const Str src=r["replacement"].toString();
+        check(!src.isEmpty() && !src.contains(QChar(0)) && QFileInfo(src).canonicalFilePath()==src && src!=file,"path");
+        struct stat item{};
+        check(!lstat(src.toUtf8(),&item)&&S_ISREG(item.st_mode)&&item.st_uid==geteuid()&&item.st_nlink==1&&
+              item.st_size>0 && item.st_size<=maxBytes && remember(src),"special");
+        ensureSpace(base,item.st_size);
+        QFile input,output(base+"/"+member);
+        check(QDir().mkpath(QFileInfo(output.fileName()).absolutePath()));
+        int fd=::open(src.toUtf8(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);
+        check(fd>=0&&input.open(fd,QIODevice::ReadOnly,QFileDevice::AutoCloseHandle),"path");
+        check(output.open(QIODevice::NewOnly|QIODevice::WriteOnly));
+        qint64 left=item.st_size;QCryptographicHash digest(QCryptographicHash::Sha256);
+        while(left){
+            auto chunk=input.read(qMin(left,262144LL));
+            check(!chunk.isEmpty()&&output.write(chunk)==chunk.size());digest.addData(chunk);left-=chunk.size();
+        }
+        check(output.flush());output.close();expected[member]=digest.result();
+        files=children(base);args=List{"a","-snl","-up1q1r2x2y2z2w2"};
+    }else if (op == "rename" || op == "delete") {
         check(!members.isEmpty(), "single");
         QSet<Str> selected(members.begin(), members.end());
         Str old = members.first(), target = old.left(old.lastIndexOf('/') + 1) + name;
@@ -256,19 +318,35 @@ Obj changeArchive(const Str &file, const Obj &r) {
         check(false, "format");
     verifyInputs();
     ensureSpace(base, st.st_size);
-    run(args + List{"-ssc", "-spd", "-bso0", "-bsp0", "-t" + type, "--", copy} + files, {}, base);
+    if(!nextPw.isEmpty()){
+        args<<"-p";
+        if(type=="7z")args<<"-mhe=on";
+        else if(args.first()=="a")args<<"-mem=AES256";
+    }
+    run(args + List{"-ssc", "-spd", "-bso0", "-bsp0", "-t" + type, "--", copy} + files,nextPw,base,-1,!rekey&&type=="7z");
     Archive after;
-    after.open(copy, {}, 50000);
-    check(inventory(after) == expected, "verify");
+    after.open(copy,nextPw,50000,type=="tar");
+    check(after.format.compare(type,Qt::CaseInsensitive)==0,"format");
+    check(inventory(after,nextPw)==expected,"verify");
+    if(!nextPw.isEmpty()&&type=="7z"){
+        bool locked=false;
+        passwordRequested=false;
+        try{Archive plain;plain.open(copy,{},50000);}
+        catch(const char *why){if(qstrcmp(why,"password"))throw;locked=passwordRequested;}
+        passwordRequested=false;check(locked,"encryption");
+    }
     auto items = archiveItems(after);
     QFile result(copy);
     check(result.open(QIODevice::ReadWrite) && !fchown(result.handle(), st.st_uid, st.st_gid) &&
           !fchmod(result.handle(), st.st_mode & 0777) && !fsync(result.handle()));
-    send({{"ready", true}});
-    check(receive()["commit"].toBool(), "cancel");
+    if(!internal){
+        send({{"ready",true}});
+        check(receive()["commit"].toBool(),"cancel");
+    }
     verifyInputs();
     check(inputs.value(file).matches(file), "changed");
     check(!::rename(copy.toUtf8(), file.toUtf8()), "io");
+    if(internal)inputs.remove(file);
     const int parent = ::open(original.absolutePath().toUtf8(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (parent >= 0) {
         fsync(parent);

@@ -148,9 +148,7 @@ void MainWindow::buildCentral() {
                 const auto entry=panel->model()->entryAt(rows.first().row());
                 auto rev=panel->property("revision");
                 auto chain=panel->property("chain").toJsonArray();
-                const auto ext=QFileInfo(archive).suffix().toLower();
-                bool writable=chain.isEmpty()&&!panel->property("encrypted").toBool()&&
-                              !panel->property("outer").toBool()&&(ext=="7z"||ext=="zip");
+                const bool writable=canModifyArchive(panel);
                 QMenu menu(this);
                 auto item=[&](QString label,QString verb){menu.addAction(label)->setData(verb);};
                 if(rows.size()==1){
@@ -159,7 +157,7 @@ void MainWindow::buildCentral() {
                         item(tr("&View","viewer")+"\tF3","preview");
                         if(writable){
                             item(tr("&Edit","editor")+"\tF4","edit");
-                            item(tr("Edit externally…")+"\tCtrl+Shift+E","external");
+                            if(!panel->property("encrypted").toBool())item(tr("Edit externally…")+"\tCtrl+Shift+E","external");
                         }
                     }
                 }
@@ -171,6 +169,7 @@ void MainWindow::buildCentral() {
                     item(tr("Create File")+"\tShift+F4","create");
                     if(rows.size()==1)item(tr("Rena&me")+"\tF2","rename");
                     item(tr("&Delete")+"\tDel","delete");
+                    if(panel->property("encrypted").toBool())item(tr("Change archive password…"),"rekey");
                 }
                 const auto *selected=menu.exec(pos);
                 if(!selected||panel->model()->archivePath()!=archive||rev!=panel->property("revision")||
@@ -496,6 +495,9 @@ void MainWindow::createMenus() {
 
     // --- Tools ---
     QMenu *tools = mb->addMenu(tr("&Tools"));
+    addAction(tools,tr("Change archive password…"),QKeySequence(),[this]{
+        archiveAction(activePanel(),"rekey");
+    })->setObjectName("changeArchivePassword");
     addAction(tools,tr("Operations"),QKeySequence(Qt::CTRL+Qt::Key_J),[this]{m_manager->display(true);})->setObjectName("operationsAction");
     tools->addSeparator();
     addAction(tools,tr("Desktop integration…"),QKeySequence(Qt::CTRL+Qt::ALT+Qt::Key_I),

@@ -363,6 +363,41 @@ int main(int argc, char **argv) {
     config.setRememberArchives(false);ini.sync();CHECK(!ini.contains("history/paths"));
     config.clearArchives();CHECK(config.recentArchives().isEmpty());
     CHECK(!read(ini.fileName()).contains("never-persist")&&!read(ini.fileName()).contains("secret-file"));
+    {
+        const auto secured=tmp.filePath("secured.zip");
+        auto engine=[&](QStringList args,const QByteArray &password){
+            QProcess proc;
+            proc.start(QCoreApplication::applicationDirPath()+"/7zz",args);
+            if(!proc.waitForStarted(2000))return false;
+            proc.write(password+"\n");proc.closeWriteChannel();
+            return proc.waitForFinished(6000)&&proc.exitCode()==0;
+        };
+        CHECK(engine({"a","-p","-mem=AES256","-spd","--",secured,file},"previous-rc9"));
+        auto *rekey=window.findChild<QAction*>("changeArchivePassword");CHECK(rekey);
+        window.activateWindow();app.processEvents();left->navigateTo(secured);left->focusView();
+        wait.restart();while(left->model()->archivePath()!=secured&&wait.elapsed()<5000)app.processEvents(QEventLoop::AllEvents,20);
+        CHECK(left->property("encrypted").toBool());
+        auto original=read(secured);
+        bool verifiedPassword=false;
+        auto enterNew=[&]{
+            auto *d=qobject_cast<QDialog*>(app.activeModalWidget());if(!d)return;
+            auto *old=d->findChild<QLineEdit*>("currentArchivePassword");auto *fresh=d->findChild<QLineEdit*>("newArchivePassword");
+            auto *confirm=d->findChild<QLineEdit*>("confirmArchivePassword");auto *buttons=d->findChild<QDialogButtonBox*>();
+            if(!old||!fresh||!confirm||!buttons){d->reject();return;}
+            auto *ok=buttons->button(QDialogButtonBox::Ok);
+            old->setText("previous-rc9");fresh->setText("new-rc9");confirm->setText("mismatch");
+            verifiedPassword=!ok->isEnabled()&&old->echoMode()==QLineEdit::Password&&fresh->echoMode()==QLineEdit::Password&&confirm->echoMode()==QLineEdit::Password;
+            confirm->setText("new-rc9");verifiedPassword&=ok->isEnabled();
+            if(qEnvironmentVariableIsSet("ABOUT_SHOT_DIR"))d->grab().save(qEnvironmentVariable("ABOUT_SHOT_DIR")+"/change-password.png");
+            if(verifiedPassword)ok->click();else d->reject();
+        };
+        QTimer::singleShot(100,[&]{auto *d=qobject_cast<QDialog*>(app.activeModalWidget());if(d)d->reject();});
+        rekey->trigger();CHECK(read(secured)==original);
+        QTimer::singleShot(100,enterNew);rekey->trigger();CHECK(verifiedPassword);
+        wait.restart();while(manager->property("activeCount").toInt()&&wait.elapsed()<8000)app.processEvents(QEventLoop::AllEvents,20);
+        CHECK(read(secured)!=original&&engine({"t","--",secured},"new-rc9")&&!engine({"t","--",secured},"previous-rc9"));
+        ini.sync();CHECK(!read(ini.fileName()).contains("previous-rc9")&&!read(ini.fileName()).contains("new-rc9"));
+    }
     for (const auto &lang : {QByteArray("ru"), QByteArray("en")}) {
         qputenv("SEZ7_LANG", lang);
         Sez7::I18n::install();

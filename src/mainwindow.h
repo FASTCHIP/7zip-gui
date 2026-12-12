@@ -51,6 +51,8 @@ private:
     void openWithSystem(const QString &path);
     void openSelectedWithSystem();
     void previewMember(Panel *panel,const QString &member);
+    bool canModifyArchive(Panel *panel) const;
+    bool requestArchiveSecret(QJsonObject &request);
     void archiveAction(Panel *panel,const QString &action,QStringList sources={});
     void editText(QJsonObject request,QByteArray bytes);
     void editExternal(QJsonObject request,const QByteArray &bytes);

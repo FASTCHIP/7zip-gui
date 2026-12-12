@@ -1,0 +1,42 @@
+"""Exercise literal search against actual files without a filesystem extraction."""
+import json,subprocess as sp,sys,tempfile,zipfile,io
+from pathlib import Path
+worker=Path(sys.argv[1]).resolve()
+with tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp);a=root/'Найти.zip'
+    def search(q,content=False,err=None,**kw):
+        obj=dict(op='search',paths=[str(a)],query=q,content=content,**kw)
+        p=sp.run([worker],input=json.dumps(obj)+'\n',text=True,capture_output=True,timeout=20)
+        res=json.loads(p.stdout.splitlines()[-1]);assert p.returncode==(1 if err else 0) and res.get('error')==err,(q,res.get('error'))
+        if not err:assert res['done']
+        return res
+    def paths(r):return [v['path'] for v in r['matches']]
+    zbuf=io.BytesIO()
+    with zipfile.ZipFile(zbuf,'w') as z:z.writestr('Внутри/точка.txt','Строка для поиска')
+    with zipfile.ZipFile(a,'w',zipfile.ZIP_DEFLATED) as z:
+        z.writestr('A/Тест [1].TXT','Счёт: 555 / café\nВТОРАЯ СТРОКА');z.writestr('B/Тест [1].TXT','нет')
+        z.writestr('A/пусто/',b'');z.writestr('bin.txt',b'\x00\x01caf\xc3\xa9');z.writestr('bad.txt',b'\xffcaf\xc3\xa9')
+        z.writestr('large',b'X'*(1048577));z.writestr('inner.zip',zbuf.getvalue());z.writestr('exact',b'a'*1048572+b'END!')
+    assert paths(search('тест [1]'))==['A/Тест [1].TXT','B/Тест [1].TXT']
+    assert paths(search('A/Тест',caseSensitive=True))==['A/Тест [1].TXT']
+    assert not paths(search('*.txt')) and not paths(search('тест',caseSensitive=True))
+    assert search('пусто')['matches'][0]['folder']
+    r=search('CAFÉ',True);assert paths(r)==['A/Тест [1].TXT'] and r['skipped']>=3
+    assert paths(search('вторая строка',True))==['A/Тест [1].TXT']
+    assert paths(search('END!',True))==['exact']
+    assert paths(search('строка',True,chain=['inner.zip']))==['Внутри/точка.txt']
+    for q in ('','x'*257,'\x00',False):search(q,err='query')
+    search('X',True,err='limit',limit=20);search('a',revision='stale',err='changed')
+    with zipfile.ZipFile(a,'w') as z:
+        for j in range(1010):z.writestr('match-%04d'%j,b'foo')
+    for q,flag in [('match',False),('foo',True)]:
+        result=search(q,flag);assert result['truncated'] and len(result['matches'])==1000
+    with zipfile.ZipFile(a,'w') as z:
+        z.writestr('1.txt','AAAAmarker');z.writestr('2.txt','BBBB');z.writestr('3.txt',b'\xef\xbb\xbfBOM utf8')
+    assert not paths(search('markerBBBB',True)) and paths(search('bom utf8',True))==['3.txt']
+    a=root/'solid.7z';(root/'A.txt').write_bytes(b'A'*(1048577));(root/'B.txt').write_bytes(b'match inside')
+    sp.run([worker.with_name('7zz'),'a','-ms=on','-bso0','--',a,'A.txt','B.txt'],cwd=root,check=True)
+    assert paths(search('MATCH',True))==['B.txt']
+    search('match',content='false',err='query')
+    assert len(list(root.iterdir()))==4
+    print('SEARCH OK: UTF-8 names and text, literal, nested, stale, binary, limits, truncation')

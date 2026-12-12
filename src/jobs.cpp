@@ -124,18 +124,66 @@ void MainWindow::exportDrag(QJsonObject req) {
     copyDrag(panel,paths);
 }
 
+bool MainWindow::canModifyArchive(Panel *p) const {
+    if(!p||p->property("revision").toString().isEmpty()||p->property("outer").toBool())return false;
+    if(p->property("summary").toJsonObject()["volumes"].toInt(1)>1)return false;
+    auto suffix=QFileInfo(p->model()->archivePath()).suffix().toLower();
+    return (suffix=="zip"||suffix=="7z")&&p->property("chain").toJsonArray().isEmpty();
+}
+
+bool MainWindow::requestArchiveSecret(QJsonObject &req){
+    const bool change=req["action"]=="rekey";
+    auto *parent=QApplication::activeModalWidget();
+    QDialog d(parent?parent:this);d.setMinimumWidth(435);
+    d.setWindowTitle(change?tr("Change archive password…"):tr("Confirm encrypted update"));
+    auto *form=new QFormLayout(&d);
+    auto *name=new QLabel(&d);name->setTextFormat(Qt::PlainText);
+    name->setWordWrap(true);name->setText(QFileInfo(req["paths"].toArray().first().toString()).fileName());
+    form->addRow(name);
+    auto field=[&](const QString &id,const QString &label){
+        auto *e=new QLineEdit(&d);e->setObjectName(id);e->setEchoMode(QLineEdit::Password);
+        e->setMaxLength(1024);e->setInputMethodHints(Qt::ImhHiddenText|Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+        form->addRow(label,e);return e;
+    };
+    auto *old=field("currentArchivePassword",tr("Current password:"));
+    auto *fresh=change?field("newArchivePassword",tr("New password:")):nullptr;
+    auto *repeat=change?field("confirmArchivePassword",tr("Confirm new password:")):nullptr;
+    if(change){
+        auto *hint=new QLabel(tr("Repacking uses temporary unencrypted files. Use a trusted local disk and keep a backup."),&d);
+        hint->setWordWrap(true);hint->setMinimumHeight(3*hint->fontMetrics().lineSpacing());form->addRow(hint);
+    }
+    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&d);
+    buttons->button(QDialogButtonBox::Cancel)->setText(tr("Cancel"));form->addRow(buttons);
+    auto *ok=buttons->button(QDialogButtonBox::Ok);ok->setEnabled(false);
+    auto validate=[=]{
+        auto valid=[](const QString &p){return !p.isEmpty()&&p.toUtf8().size()<=1024&&
+                !p.contains('\r')&&!p.contains('\n')&&!p.contains(QChar(0));};
+        ok->setEnabled(valid(old->text())&&(!change||(valid(fresh->text())&&fresh->text()!=old->text()&&fresh->text()==repeat->text())));
+    };
+    for(auto *e:{old,fresh,repeat})if(e)connect(e,&QLineEdit::textChanged,&d,validate);
+    connect(buttons,&QDialogButtonBox::accepted,&d,&QDialog::accept);
+    connect(buttons,&QDialogButtonBox::rejected,&d,&QDialog::reject);
+    if(d.exec()!=QDialog::Accepted||!ok->isEnabled())return false;
+    req["password"]=old->text();
+    if(change)req["newPassword"]=fresh->text();
+    return true;
+}
+
 void MainWindow::archiveAction(Panel *p,const QString &action,QStringList sources) {
     const auto file=p->model()->archivePath();
     const auto rev=p->property("revision").toString();
     const auto prefix=p->model()->prefix();
-    const auto ext=QFileInfo(file).suffix().toLower();
     if(m_jobs){statusBar()->showMessage(tr("Working..."));return;}
-    if(rev.isEmpty() || (ext!="zip"&&ext!="7z") || !p->property("chain").toJsonArray().isEmpty() ||
-       p->property("outer").toBool() || p->property("encrypted").toBool()) {
-        notice(this,tr("Only ordinary, unencrypted, single-volume 7z and ZIP archives can be changed."));return;
+    const bool encrypted=p->property("encrypted").toBool();
+    if(!canModifyArchive(p)){
+        notice(this,tr("This archive cannot be changed safely. Extract it to a new folder instead."));return;
     }
+    if(action=="external"&&encrypted){notice(this,tr("Use F4 for encrypted files."));return;}
+    if(action=="rekey"&&!encrypted){notice(this,tr("Open an encrypted 7z or ZIP archive first."));return;}
+    const auto chain=p->property("chain").toJsonArray();
     QJsonObject req{{"op","update"},{"action",action},{"paths",QJsonArray{file}},
-                    {"prefix",prefix},{"revision",rev}};
+                    {"prefix",prefix},{"revision",rev},{"protected",encrypted},{"chain",chain}};
+    if(action=="rekey"){startJob(req);return;}
     QJsonArray members;
     if(action=="rename" || action=="edit" || action=="external" || action=="delete") {
         for(const auto &row:p->selectedRows()){
@@ -173,7 +221,7 @@ void MainWindow::archiveAction(Panel *p,const QString &action,QStringList source
         if(!validLeaf(name)){notice(this,tr("Invalid name"));return;}
         req["name"]=name;
     }
-    if(p->model()->archivePath()==file && p->property("revision").toString()==rev)startJob(req);
+    if(p->model()->archivePath()==file&&p->property("revision").toString()==rev&&p->property("chain").toJsonArray()==chain)startJob(req);
 }
 
 namespace {
@@ -381,6 +429,10 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
     }
     std::shared_ptr<UpdateWorkspace> workspace;
     if(op=="update"){
+        if(req["protected"].toBool()&&!requestArchiveSecret(req)){
+            if(req["action"]=="edit")emit editFinished(false);
+            return;
+        }
         workspace=std::make_shared<UpdateWorkspace>(file);
         if(workspace->path().isEmpty()){
             if(req["action"]=="edit")emit editFinished(false);
@@ -427,7 +479,7 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
     connect(proc,&QProcess::readyReadStandardOutput,this,drain);
     const bool tried = !req.value("password").toString().isEmpty();
     QByteArray payload = line(req);
-    req.remove("password");
+    req.remove("password");req.remove("newPassword");
     auto finish = [=](int code) {
         if (proc->property("finishedOnce").toBool()) return;
         proc->setProperty("finishedOnce",true);
@@ -493,7 +545,8 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
                     if(p->model()->archivePath()==file){
                         p->setProperty("pending",QString());
                         p->setProperty("summary",result->value("summary").toObject());
-                        p->showArchive(file,items,rev,{},p->model()->prefix());
+                        p->setProperty("encrypted",req["protected"].toBool());
+                        p->showArchive(file,items,rev,req["chain"].toArray(),p->model()->prefix());
                     }else if(p->model()->archivePath().isEmpty())p->model()->refresh();
                 }
             }
@@ -540,7 +593,7 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
         }
         jobEnded();
         if(op=="update" && req["action"]=="edit")emit editFinished(ok);
-        statusBar()->showMessage(ok ? (op=="test"?tr("OK: %1").arg(QFileInfo(file).fileName()):tr("Ready")) : tr("Operation not completed"));
+        statusBar()->showMessage(ok && req["action"]=="rekey" ? tr("Archive password changed.") : ok ? (op=="test"?tr("OK: %1").arg(QFileInfo(file).fileName()):tr("Ready")) : tr("Operation not completed"));
         if (cli) qApp->exit(ok ? 0 : 1);
     };
     connect(proc,QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),this,
