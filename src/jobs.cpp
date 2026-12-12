@@ -1,0 +1,259 @@
+#include "mainwindow.h"
+#include "backend.h"
+#include "filemodel.h"
+#include "fileops.h"
+#include "panel.h"
+#include "progressdlg.h"
+#include <QApplication>
+#include <QCheckBox>
+#include <QCloseEvent>
+#include <QDialogButtonBox>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QInputDialog>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QStatusBar>
+#include <QTimer>
+#include <memory>
+
+namespace {
+QString worker() {
+#ifdef SEZ7_TEST_HOOKS
+    return QCoreApplication::applicationDirPath()+"/worker.py";
+#else
+    return QCoreApplication::applicationDirPath()+"/../share/7zip-gui/worker.py";
+#endif
+}
+void notice(QWidget *parent, const QString &text, bool warning = true) {
+    QMessageBox box(warning ? QMessageBox::Warning : QMessageBox::Information,
+                    "7-Zip", text, QMessageBox::Ok, parent);
+    box.setTextFormat(Qt::PlainText);
+    box.exec();
+}
+QByteArray line(const QJsonObject &obj) {
+    return QJsonDocument(obj).toJson(QJsonDocument::Compact) + '\n';
+}
+}
+
+void MainWindow::closeEvent(QCloseEvent *event) {
+    if (m_jobs) {
+        event->ignore();
+        for (auto *dlg : findChildren<ProgressDlg *>()) dlg->raise();
+        statusBar()->showMessage(tr("Wait for the operation or cancel it first."));
+        return;
+    }
+    QMainWindow::closeEvent(event);
+}
+
+void MainWindow::startJob(QJsonObject req, Panel *target, bool cli) {
+    const auto op = req["op"].toString();
+    if (m_jobs && op!="list") { statusBar()->showMessage(tr("Working...")); return; }
+    const auto paths = req["paths"].toArray();
+    const QString file = paths.at(0).toString();
+    const QString title = op=="add" ? tr("Creating archive") : op=="extract" ? tr("Extracting") :
+        op=="move" ? tr("Move To") : op=="copy" ? tr("Copy To") : op=="list" ? tr("Open") :
+        op=="hash" ? tr("Checksum") : op=="benchmark" ? tr("Benchmark") : tr("Testing archive");
+    if (target) target->setProperty("pending", file);
+    auto *proc = new QProcess(this);
+    auto *dlg = new ProgressDlg(title,this);
+    dlg->setModal(false);
+    dlg->setProgress(-1);
+    dlg->setLabel(title+" — "+QFileInfo(file).fileName());
+    ++m_jobs;
+    auto *watch = new QTimer(proc);
+    connect(watch,&QTimer::timeout,proc,[proc,dlg,watch]{
+        if (dlg->isCancelled()) { watch->stop(); proc->terminate(); }
+    });
+    watch->start(100);
+    QTimer::singleShot(240,dlg,[dlg,proc]{ if (proc->state()!=QProcess::NotRunning) dlg->show(); });
+    auto result = std::make_shared<QJsonObject>();
+    auto drain = [this,proc,dlg,result]{
+        while (proc->canReadLine()) {
+            const auto obj = QJsonDocument::fromJson(proc->readLine()).object();
+            if (obj.contains("progress")) dlg->setProgress(obj["progress"].toInt());
+            else if (obj.contains("conflict")) {
+                QMessageBox box(QMessageBox::Question,tr("Name conflict"),
+                    tr("File already exists: %1").arg(obj["conflict"].toString()),QMessageBox::Cancel,dlg);
+                box.setTextFormat(Qt::PlainText);
+                auto *replace = box.addButton(tr("Replace"),QMessageBox::DestructiveRole);
+                auto *skip = box.addButton(tr("Skip"),QMessageBox::AcceptRole);
+                auto *rename = box.addButton(tr("Auto-rename"),QMessageBox::ActionRole);
+                box.setDefaultButton(skip);
+                auto *all = new QCheckBox(tr("Apply to all"),&box);
+                box.setCheckBox(all);
+                box.exec();
+                const auto clicked = box.clickedButton();
+                const QString answer = clicked==replace ? "replace" : clicked==skip ? "skip" : clicked==rename ? "rename" : "cancel";
+                proc->write(line({{"action",answer},{"all",all->isChecked()}}));
+            } else *result = obj;
+        }
+    };
+    connect(proc,&QProcess::readyReadStandardOutput,this,drain);
+    const bool tried = !req.value("password").toString().isEmpty();
+    QByteArray payload = line(req);
+    req.remove("password");
+    auto finish = [=](int code) {
+        if (proc->property("finishedOnce").toBool()) return;
+        proc->setProperty("finishedOnce",true);
+        watch->stop();
+        drain();
+        dlg->hide();
+        const bool cancelled = dlg->isCancelled();
+        dlg->deleteLater(); proc->deleteLater();
+        const QString error = result->value("error").toString();
+        const bool ok = code==0 && result->value("done").toBool();
+        if (!ok && error=="backend" && !tried && !cancelled &&
+            (op=="test" || op=="list" || op=="extract")) {
+            bool accepted = false;
+            const auto password = QInputDialog::getText(this, "7-Zip",
+                tr("Cannot read archive. If encrypted, enter the password:"),QLineEdit::Password,{},&accepted);
+            if (accepted && !password.isEmpty()) {
+                QJsonObject retry = req;
+                retry["password"] = password;
+                --m_jobs;
+                startJob(retry,target,cli);
+                return;
+            }
+        } else if (!ok && error!="cancel" && !cancelled) {
+            const QHash<QString,QString> messages = {
+                {"limit",tr("Extraction limit exceeded or insufficient free space.")},
+                {"backend",tr("7-Zip failed. Check the archive, password and installed 7zip package.")},
+                {"listing",tr("Cannot list archive")}, {"special",tr("Unsupported archive entry")},
+                {"path",tr("Invalid destination")}, {"format",tr("Use .7z or .zip")},
+                {"replace",tr("Cannot replace a directory, link or source file.")},
+                {"changed",tr("Source changed during operation.")},
+                {"size",tr("Unpacked size mismatch.")}, {"encryption",tr("Encryption verification failed.")}
+            };
+            notice(this,messages.value(error,tr("Failed")+": "+error+" "+result->value("detail").toString()));
+        } else if (ok) {
+            if (target && target->property("pending").toString()==file)
+                target->showArchive(file,result->value("items").toArray());
+            if (op=="test") notice(this,tr("OK: %1").arg(QFileInfo(file).fileName()),false);
+            if (result->contains("text")) notice(this,result->value("text").toString(),false);
+            if (op=="add" || op=="extract" || op=="copy" || op=="move") {
+                for (Panel *p : {m_left,m_right})
+                    if (p->model()->archivePath().isEmpty()) p->model()->refresh();
+                const int skipped = result->value("skipped").toInt();
+                if (skipped) notice(this,tr("Skipped: %1").arg(skipped),false);
+            }
+        }
+        --m_jobs;
+        statusBar()->showMessage(ok ? tr("Ready") : tr("Operation not completed"));
+        if (cli) qApp->exit(ok ? 0 : 1);
+    };
+    connect(proc,QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),this,
+            [finish](int rc,QProcess::ExitStatus state){ finish(state==QProcess::NormalExit ? rc : -1); });
+    connect(proc,&QProcess::errorOccurred,this,[finish](QProcess::ProcessError e){
+        if (e==QProcess::FailedToStart) finish(-1);
+    });
+    proc->start("/usr/bin/python3",{"-I","-B",worker()});
+    proc->write(payload);
+    payload.fill(0);
+}
+
+void MainWindow::transfer(bool move) {
+    auto *src = activePanel();
+    auto *other = src==m_left ? m_right : m_left;
+    const bool archive = !src->model()->archivePath().isEmpty();
+    if (archive && move) { notice(this,tr("Use Extract to get items out of the archive")); return; }
+    if (src->selectedRows().isEmpty()) { statusBar()->showMessage(tr("Select a file")); return; }
+    const auto dest = QFileDialog::getExistingDirectory(this,move ? tr("Move To") : tr("Copy To"),
+        other->isVisible() ? other->currentPath() : src->currentPath());
+    if (dest.isEmpty()) return;
+    if (archive) {
+        QJsonArray members;
+        for (const auto &row : src->selectedRows()) members.append(src->model()->entryAt(row.row()).internalPath);
+        if (members.isEmpty()) return;
+        startJob({{"op","extract"},{"paths",QJsonArray{src->model()->archivePath()}},{"members",members},{"dest",dest}});
+    } else startJob({{"op",move ? "move" : "copy"},{"paths",QJsonArray::fromStringList(src->selectedPaths())},{"dest",dest}});
+}
+
+void MainWindow::toolTest() {
+    const auto current = activePanel()->model()->archivePath();
+    const auto file = current.isEmpty() ? firstSelectedInfo().absoluteFilePath() : current;
+    if (file.isEmpty() || !QFileInfo(file).isFile()) { statusBar()->showMessage(tr("Select a file")); return; }
+    startJob({{"op","test"},{"paths",QJsonArray{file}}});
+}
+
+void MainWindow::toolExtractHere() {
+    Panel *p = activePanel();
+    const QString archive = p->model()->archivePath();
+    const QString file = archive.isEmpty() ? firstSelectedInfo().absoluteFilePath() : archive;
+    if (!QFileInfo(file).isFile()) { statusBar()->showMessage(tr("Select an archive to extract")); return; }
+    QJsonArray members;
+    if (!archive.isEmpty()) {
+        for (const auto &row : p->selectedRows()) members.append(p->model()->entryAt(row.row()).internalPath);
+        if (members.isEmpty() && !p->model()->prefix().isEmpty()) members.append(p->model()->prefix().chopped(1));
+    }
+    startJob({{"op","extract"},{"paths",QJsonArray{file}},{"members",members},{"dest",p->currentPath()}});
+}
+
+void MainWindow::toolAdd() { addFiles(activePanel()->selectedPaths(),false); }
+
+void MainWindow::addFiles(const QStringList &paths,bool cli) {
+    if (paths.isEmpty()) { statusBar()->showMessage(tr("Select files to add")); if(cli) qApp->exit(2); return; }
+    QDialog box(this);
+    box.setWindowTitle(tr("Add to archive"));
+    auto *layout = new QFormLayout(&box);
+    auto *name = new QLineEdit("archive.7z",&box);
+    name->selectAll();
+    layout->addRow(tr("Archive name:"),name);
+    auto *pw = new QLineEdit(&box), *confirm = new QLineEdit(&box);
+    for (auto *field : {pw,confirm}) { field->setEchoMode(QLineEdit::Password); field->setMaxLength(240); }
+    layout->addRow(tr("AES-256 password (optional):"),pw);
+    layout->addRow(tr("Confirm password:"),confirm);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&box);
+    layout->addRow(buttons);
+    connect(buttons,&QDialogButtonBox::rejected,&box,&QDialog::reject);
+    connect(buttons,&QDialogButtonBox::accepted,&box,[&]{
+        if (pw->text()!=confirm->text()) { notice(&box,tr("Passwords do not match")); return; }
+        if (!validLeaf(name->text().trimmed())) { notice(&box,tr("Invalid name")); return; }
+        box.accept();
+    });
+    if (!box.exec()) { if(cli) qApp->exit(2); return; }
+    QString filename = name->text().trimmed();
+    if (!filename.contains('.')) filename += ".7z";
+    startJob({{"op","add"},{"paths",QJsonArray::fromStringList(paths)},
+              {"dest",cli ? QFileInfo(paths.first()).absolutePath() : activePanel()->currentPath()},
+              {"name",filename},{"password",pw->text()}},nullptr,cli);
+    pw->clear(); confirm->clear();
+}
+
+void MainWindow::fileChecksum(const QString &type) {
+    const auto fi = firstSelectedInfo();
+    if (!fi.isFile()) { statusBar()->showMessage(tr("Select a file")); return; }
+    startJob({{"op","hash"},{"paths",QJsonArray{fi.absoluteFilePath()}},{"name",type}});
+}
+
+void MainWindow::cliRun(const QString &verb,const QStringList &args) {
+    if (verb=="open" && args.isEmpty()) return;
+    if (args.isEmpty() || (verb!="add" && args.size()!=1)) { qApp->exit(2); return; }
+    QStringList paths;
+    for (const auto &arg : args) {
+        if (arg.isEmpty() || !QFileInfo::exists(arg)) { qApp->exit(2); return; }
+        paths << QFileInfo(arg).absoluteFilePath();
+    }
+    const QFileInfo fi(paths.first());
+    if (verb=="open") {
+        if (fi.isDir()) m_left->navigateTo(paths.first());
+        else startJob({{"op","list"},{"paths",QJsonArray{paths.first()}}},m_left);
+        return;
+    }
+    if (verb=="add") { addFiles(paths,true); return; }
+    if (!fi.isFile()) { qApp->exit(2); return; }
+    QString dest = fi.absolutePath();
+    if (verb=="extract-folder") {
+        dest += "/" + fi.completeBaseName();
+        if (!validLeaf(fi.completeBaseName()) || QFileInfo(dest).isSymLink() || !QDir().mkpath(dest)) {
+            notice(this,tr("Invalid destination")); qApp->exit(2); return;
+        }
+    } else if (verb=="extract-to") {
+        dest = QFileDialog::getExistingDirectory(this,tr("Extract to"),dest);
+        if (dest.isEmpty()) { qApp->exit(2); return; }
+    } else if (verb!="test" && verb!="extract-here") { qApp->exit(2); return; }
+    startJob({{"op",verb=="test" ? "test" : "extract"},{"paths",QJsonArray{paths.first()}},{"dest",dest}},nullptr,true);
+}

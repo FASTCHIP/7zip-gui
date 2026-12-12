@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Service
+MimeType=all/all;all/allfiles;inode/directory;
+Actions=add;
+Icon=7zip-gui
+X-KDE-Submenu=7-Zip
+X-KDE-Priority=TopLevel
+X-KDE-Protocol=file
+
+[Desktop Action add]
+Name=Add to archive...
+Name[ru]=Добавить к архиву...
+Icon=7zip-gui
+Exec=/usr/bin/7zip-gui add %F

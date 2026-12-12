@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 
 Name:           7zip-gui
-Version:        0.2.3
+Version:        0.3.0
 Release:        1%{?dist}
 Summary:        GUI replica of the 7-Zip File Manager for RED OS 8
 License:        GPL-3.0-or-later
@@ -14,9 +14,13 @@ Source0:        %{name}-%{version}.tar.gz
 # 7zip provides /usr/bin/7zz — the archive backend (dependency from the repo).
 Requires:       7zip
 Requires:       qt5-qtbase
-# Context-menu integration (Caja submenu "7-Zip") in RED OS 8 / MATE:
-# python-caja extension loaded by caja (libcaja-python).
-Requires:       python3-caja
+Requires:       qt5-qtbase-gui
+Requires:       qt5-qtwayland
+Requires:       python3 >= 3.9
+Requires:       (python3-caja if caja)
+Requires:       (nemo-python if nemo)
+Requires:       (nautilus-python if nautilus)
+Requires:       (thunarx-python if Thunar)
 
 BuildRequires:  cmake
 BuildRequires:  gcc-c++
@@ -42,10 +46,6 @@ popd
 pushd %{_target_platform}
 %{make_install}
 popd
-# Caja context-menu python extension ("7-Zip" submenu).
-install -d %{buildroot}%{_datadir}/caja-python/extensions
-install -m 644 %{_builddir}/%{name}-%{version}/packaging/context-menu/7zip-gui.py \
-    %{buildroot}%{_datadir}/caja-python/extensions/init_7zip.py
 
 %files
 %{_bindir}/7zip-gui
@@ -54,9 +54,17 @@ install -m 644 %{_builddir}/%{name}-%{version}/packaging/context-menu/7zip-gui.p
 %{_datadir}/icons/hicolor/48x48/apps/7zip-gui.png
 %{_datadir}/fonts/7zip-gui
 %{_datadir}/7zip-gui/chm
+%{_datadir}/7zip-gui/worker.py
 %{_datadir}/caja-python/extensions/init_7zip.py
+%{_datadir}/nemo-python/extensions/init_7zip.py
+%{_datadir}/nautilus-python/extensions/init_7zip.py
+%{_datadir}/thunarx-python/extensions/init_7zip.py
+%{_datadir}/kio/servicemenus/7zip-*.desktop
 
 %changelog
+* Sat Dec 12 2026 Hermes <hermes@localhost> - 0.3.0-1
+- Background jobs, AES, limits, navigation, copy and move, desktop adapters
+
 * Sat Dec 12 2026 Hermes <hermes@localhost> - 0.2.3-1
 - Credit FASTCHIP and link the project in About
 - Protect local files and archive operations; remove selection logging

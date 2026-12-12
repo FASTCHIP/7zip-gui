@@ -137,11 +137,25 @@ void Panel::pushHistory(const QString &path) {
         m_history.removeFirst();
 }
 
+void Panel::showArchive(const QString &archive, const QJsonArray &items) {
+    pushHistory(archive);
+    m_path = QFileInfo(archive).absolutePath();
+    const auto old = m_watcher->directories();
+    if (!old.isEmpty()) m_watcher->removePaths(old);
+    m_pathEdit->lineEdit()->setText(archive);
+    m_model->setContents(archive, items);
+}
+
 void Panel::navigateTo(const QString &path) {
+    setProperty("pending", QString());
     // An archive file opens in archive mode.
     const QFileInfo fi(path);
     if (fi.isFile() && Sez7::SevenZZ::isArchivePath(path)) {
         const QString canonical = fi.absoluteFilePath();
+        if (receivers(SIGNAL(archiveRequested(QString)))) {
+            emit archiveRequested(canonical);
+            return;
+        }
         if (canonical == m_model->archivePath()) {
             m_model->refresh();
             return;
@@ -180,6 +194,14 @@ void Panel::goUp() {
     // Inside an archive: go up to the archive's containing directory.
     const QString arch = m_model->archivePath();
     if (!arch.isEmpty()) {
+        if (!m_model->prefix().isEmpty()) {
+            QString prefix = m_model->prefix();
+            prefix.chop(1);
+            prefix.truncate(prefix.lastIndexOf('/') + 1);
+            m_model->setPrefix(prefix);
+            m_pathEdit->lineEdit()->setText(arch + "/" + prefix);
+            return;
+        }
         navigateTo(QFileInfo(arch).absolutePath());
         return;
     }
@@ -190,6 +212,7 @@ void Panel::goUp() {
 }
 
 void Panel::goBack() {
+    if (!m_model->prefix().isEmpty()) { goUp(); return; }
     if (m_history.size() < 2)
         return;
     m_history.removeLast();
@@ -214,7 +237,8 @@ void Panel::onActivated(const QModelIndex &index) {
     const Entry e = m_model->entryAt(index.row());
     if (e.isDir) {
         if (!e.archivePath.isEmpty()) {
-            emit statusMessage(tr("Folders inside archives are not browsable yet"));
+            m_model->setPrefix(e.internalPath + "/");
+            m_pathEdit->lineEdit()->setText(e.archivePath + "/" + m_model->prefix());
             return;
         }
         navigateTo(e.fsPath);

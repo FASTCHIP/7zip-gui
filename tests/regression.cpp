@@ -1,3 +1,4 @@
+#include <QElapsedTimer>
 #include "i18n.h"
 #include <QDialog>
 #include <QLabel>
@@ -92,6 +93,17 @@ int main(int argc, char **argv) {
     app.processEvents();
     auto *right = window.rightPanel();
     right->navigateTo(archive);
+    QElapsedTimer wait;
+    wait.start();
+    while (right->model()->archivePath().isEmpty() && wait.elapsed()<5000)
+        app.processEvents(QEventLoop::AllEvents, 25);
+    CHECK(right->model()->archivePath()==archive && right->model()->rowCount()==1);
+    right->showArchive(archive, QJsonArray{QJsonObject{{"path","dir/sub/sample.txt"},{"size",5}}});
+    right->selectAllItems(); right->openSelected();
+    CHECK(right->model()->prefix()=="dir/");
+    right->selectAllItems(); right->openSelected();
+    CHECK(right->model()->prefix()=="dir/sub/" && right->model()->entryAt(0).name=="sample.txt");
+    right->goUp(); right->goUp();
     right->focusView();
     app.processEvents();
     QAction *up = nullptr, *toggle = nullptr;

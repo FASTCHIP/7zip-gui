@@ -1,3 +1,5 @@
+#include <QJsonObject>
+#include <QSet>
 #include <numeric>
 #include <QLocale>
 #include "fileops.h"
@@ -44,6 +46,9 @@ void DirModel::setPath(const QString &path) {
     if (p.isEmpty())
         p = path;
     m_archive.clear();
+    m_prefix.clear();
+    m_items = {};
+    m_cached = false;
     if (p == m_path && !m_entries.isEmpty()) {
         refresh();
         return;
@@ -67,6 +72,8 @@ void DirModel::setArchivePath(const QString &archive) {
         refresh();
         return;
     }
+    m_prefix.clear();
+    m_cached = false;
     m_archive = a;
     m_path = QFileInfo(a).absolutePath();
     load();
@@ -171,7 +178,47 @@ void DirModel::loadDirectory() {
     }
 }
 
+void DirModel::setContents(const QString &archive, const QJsonArray &items) {
+    m_archive = archive;
+    m_path = QFileInfo(archive).absolutePath();
+    m_prefix.clear();
+    m_items = items;
+    m_cached = true;
+    load();
+    emit pathChanged(archive);
+}
+
+void DirModel::setPrefix(const QString &prefix) {
+    if (!m_cached) return;
+    m_prefix = prefix;
+    load();
+}
+
 void DirModel::loadArchive() {
+    if (m_cached) {
+        QSet<QString> seen;
+        for (const auto &value : m_items) {
+            const auto obj = value.toObject();
+            const QString full = obj["path"].toString();
+            if (!full.startsWith(m_prefix)) continue;
+            const QString tail = full.mid(m_prefix.size());
+            const int slash = tail.indexOf('/');
+            const QString name = tail.left(slash);
+            if (name.isEmpty() || seen.contains(name)) continue;
+            seen.insert(name);
+            Entry e;
+            e.name = name;
+            e.archivePath = m_archive;
+            e.internalPath = e.path = m_prefix + name;
+            e.isDir = slash >= 0 || obj["folder"].toBool();
+            e.size = e.isDir ? 0 : obj["size"].toVariant().toLongLong();
+            e.ext = QFileInfo(name).suffix();
+            if (slash < 0) e.mtime = QDateTime::fromString(obj["modified"].toString(), "yyyy-MM-dd HH:mm:ss");
+            e.writable = false;
+            m_entries.append(e);
+        }
+        return;
+    }
     QString err;
     const auto listed = Sez7::SevenZZ::list(m_archive, &err);
     if (listed.isEmpty() && !err.isEmpty()) {

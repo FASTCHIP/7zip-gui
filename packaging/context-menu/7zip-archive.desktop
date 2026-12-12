@@ -1,0 +1,39 @@
+[Desktop Entry]
+Type=Service
+MimeType=application/x-7z-compressed;application/zip;application/vnd.rar;application/x-rar;application/x-tar;application/gzip;application/x-compressed-tar;application/x-bzip;application/x-bzip-compressed-tar;application/x-xz;application/x-xz-compressed-tar;application/zstd;application/x-zstd-compressed-tar;application/x-lzma;application/x-cpio;application/x-iso9660-image;application/vnd.ms-cab-compressed;application/x-rpm;application/vnd.debian.binary-package;
+Actions=extract-here;extract-folder;extract-to;test;open;
+Icon=7zip-gui
+X-KDE-Submenu=7-Zip
+X-KDE-Priority=TopLevel
+X-KDE-Protocol=file
+X-KDE-RequiredNumberOfUrls=1
+
+[Desktop Action extract-here]
+Name=Extract here
+Name[ru]=Распаковать здесь
+Icon=7zip-gui
+Exec=/usr/bin/7zip-gui extract-here %F
+
+[Desktop Action extract-folder]
+Name=Extract to subfolder
+Name[ru]=Распаковать в подпапку
+Icon=7zip-gui
+Exec=/usr/bin/7zip-gui extract-folder %F
+
+[Desktop Action extract-to]
+Name=Extract to...
+Name[ru]=Распаковать в...
+Icon=7zip-gui
+Exec=/usr/bin/7zip-gui extract-to %F
+
+[Desktop Action test]
+Name=Test
+Name[ru]=Тестировать
+Icon=7zip-gui
+Exec=/usr/bin/7zip-gui test %F
+
+[Desktop Action open]
+Name=Open in 7zip-gui
+Name[ru]=Открыть в 7zip-gui
+Icon=7zip-gui
+Exec=/usr/bin/7zip-gui open %F

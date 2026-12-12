@@ -1,3 +1,4 @@
+#include <QJsonArray>
 #pragma once
 
 #include <QAbstractTableModel>
@@ -35,6 +36,9 @@ public:
     QString path() const { return m_path; }          // base directory
     QString archivePath() const { return m_archive; } // "" => directory mode
 
+    void setContents(const QString &archive, const QJsonArray &items);
+    QString prefix() const { return m_prefix; }
+    void setPrefix(const QString &prefix);
     void setPath(const QString &path);           // directory mode
     void setArchivePath(const QString &archive); // archive mode ("" -> dir mode)
     void refresh();
@@ -71,6 +75,9 @@ private:
     void sortBy(int column, Qt::SortOrder order);
 
     QString m_path;                 // base directory
+    QJsonArray m_items;
+    QString m_prefix;
+    bool m_cached = false;
     QString m_archive;              // archive being viewed ("" = directory)
     QList<Entry> m_entries;
     bool m_recursive = false;

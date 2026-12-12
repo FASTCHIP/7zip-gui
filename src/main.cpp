@@ -95,7 +95,13 @@ int main(int argc, char *argv[]) {
         qputenv("QT_SCALE_FACTOR", QByteArray::number(double(scale) / 100.0, 'f', 2));
     qputenv("QT_ENABLE_HIGHDPI_SCALING", "1");
 
+    // Respect explicit QPA overrides, including offscreen tests.
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM") &&
+        !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") &&
+        qgetenv("XDG_SESSION_TYPE") != "x11")
+        qputenv("QT_QPA_PLATFORM", "wayland;xcb");
     QApplication app(argc, argv);
+    app.setDesktopFileName("7zip-gui");
     app.setApplicationName(QStringLiteral("7zip-gui"));
     app.setApplicationDisplayName(QStringLiteral("7-Zip File Manager"));
     app.setOrganizationDomain(QStringLiteral("7zip-gui.local"));
@@ -157,6 +163,7 @@ int main(int argc, char *argv[]) {
             600, [&app, shotPath, listPath, opPath, navPath, loadedFonts]() {
             if (qEnvironmentVariableIsSet("SEZ7_DUMP")) {
                 fprintf(stdout, "lang=%s\n", qPrintable(Sez7::I18n::language()));
+                fprintf(stdout, "platform=%s\n", qPrintable(app.platformName()));
                 fprintf(stdout, "fontDir=%s\nloadedFonts=%d\nappFont=%s\nbundledFamilies=%s\n",
                         qPrintable(findFontDir()), loadedFonts,
                         qPrintable(app.font().family()),

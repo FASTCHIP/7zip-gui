@@ -1,3 +1,4 @@
+#include <QJsonArray>
 #pragma once
 
 #include <QAbstractItemView>
@@ -22,6 +23,7 @@ public:
     DirModel *model() const { return m_model; }
 
     QString currentPath() const { return m_path; }
+    void showArchive(const QString &archive, const QJsonArray &items);
     void navigateTo(const QString &path);
     void goUp();
     void goBack();
@@ -49,6 +51,7 @@ public:
     void focusView();
 
 signals:
+    void archiveRequested(const QString &path);
     void activeChanged(Panel *panel);
     void statusMessage(const QString &text);
     void openRequested(const QString &path);

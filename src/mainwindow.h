@@ -1,3 +1,5 @@
+#include <QJsonObject>
+#include <QProcess>
 #pragma once
 
 #include <QMainWindow>
@@ -53,6 +55,11 @@ private:
     void fileCreateFile();
     // 7zz backend operations
     QFileInfo firstSelectedInfo();
+    void startJob(QJsonObject request, Panel *target = nullptr, bool cli = false);
+    void transfer(bool move);
+    void addFiles(const QStringList &paths, bool cli);
+    void closeEvent(QCloseEvent *event) override;
+    int m_jobs = 0;
     void toolAdd();
     void toolExtractHere();
     void toolTest();
