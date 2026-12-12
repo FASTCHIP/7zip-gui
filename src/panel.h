@@ -52,6 +52,7 @@ public:
     void focusView();
 
 signals:
+    void previewRequested(const QString &member);
     void compressionMenu(const QPoint &globalPos);
     void archiveRequested(const QString &path);
     void activeChanged(Panel *panel);

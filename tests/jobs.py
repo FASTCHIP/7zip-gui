@@ -36,6 +36,14 @@ with tempfile.TemporaryDirectory() as tmp:
     fails(lambda:run('list',[arc],password='wrong'))
     items=run('list',[arc],password=pw)['items']
     assert any(i['path']=='вход/тест 1.txt' for i in items)
+    import base64
+    member='вход/тест 1.txt'
+    fails(lambda:run('preview',[arc],members=[member]))
+    preview=run('preview',[arc],password=pw,members=[member])
+    assert base64.b64decode(preview['preview'],validate=True)==b'hello'
+    for selection in ([],['вход'],['missing'],[member,member],['../bad']):
+        fails(lambda:run('preview',[arc],password=pw,members=selection))
+    assert not (dst/'вход').exists()
     run('test',[arc],password=pw)
     fails(lambda:run('extract',[arc],password=pw,limit=4))
     fails(lambda:run('extract',[arc],password=pw,count=1))
@@ -62,6 +70,21 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not a.exists() and (dst/a.name).read_text()=='changed'
     fails(lambda:run('copy',[root]))
     assert not list(dst.glob('.7zip-*'))
+    import zipfile
+    viewarc=root/'view.zip'
+    with zipfile.ZipFile(viewarc,'w',zipfile.ZIP_DEFLATED) as z:
+        z.writestr('folder/literal*.txt','<b>Привет</b>')
+        z.writestr('folder/empty',b'')
+        z.writestr('folder/data',bytes(range(256)))
+        z.writestr('folder/large',b'X'*1048577)
+    for key,expected in [('literal*.txt','<b>Привет</b>'.encode()),('empty',b''),('data',bytes(range(256)))]:
+        r=run('preview',[viewarc],members=['folder/'+key])
+        assert base64.b64decode(r['preview'],validate=True)==expected
+    try: run('preview',[viewarc],members=['folder/large'])
+    except ValueError as ex: assert str(ex)=='limit'
+    else: raise AssertionError('preview size limit')
+    assert not (dst/'folder').exists()
+    print('preview OK: encrypted, UTF-8, wildcard, binary, empty, missing, oversized')
     print('jobs OK',exe)
 
     for suffix in ('7z','zip','tar','wim','gz','bz2','xz','zst','tar.gz','tar.xz','tar.bz2','tar.zst','7z.001','zip.001','br','lz4','lz','tar.br','tar.lz4','tar.lz'):
@@ -83,6 +106,11 @@ with tempfile.TemporaryDirectory() as tmp:
                 outer=run('list',[arc],outer=True)['items'];assert len(outer)==1 and outer[0]['path'].endswith('.tar'),outer
             run('test',[arc])
             info=run('list',[arc])['items']
+            if vol:
+                fails(lambda:run('preview',[arc],members=['sample']))
+            else:
+                result=invoke(dict(op='preview',paths=[str(arc)],members=['sample']))
+                assert base64.b64decode(result['preview'],validate=True)==data
             invoke(dict(op='extract',paths=[str(arc)],dest=str(folder)))
             assert len(info)==1 and (folder/'sample').read_bytes()==data, (info,list(folder.iterdir()))
             print('PASS',suffix)

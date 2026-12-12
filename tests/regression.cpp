@@ -1,6 +1,7 @@
 #include <QElapsedTimer>
 #include "i18n.h"
 #include <QDialog>
+#include <QPlainTextEdit>
 #include <QLabel>
 #include <QTimer>
 #include "mainwindow.h"
@@ -106,6 +107,27 @@ int main(int argc, char **argv) {
     while (right->model()->archivePath().isEmpty() && wait.elapsed()<5000)
         app.processEvents(QEventLoop::AllEvents, 25);
     CHECK(right->model()->archivePath()==archive && right->model()->rowCount()==1);
+    right->focusView();right->selectAllItems();app.processEvents();
+    for(int method=0;method<2;++method){
+        bool viewed=false;
+        QTimer poll;
+        QObject::connect(&poll,&QTimer::timeout,&window,[&]{
+            auto *d=qobject_cast<QDialog*>(app.activeModalWidget());
+            if(!d)return;
+            auto *text=d->findChild<QPlainTextEdit*>("archivePreview");
+            viewed=text && text->isReadOnly() && text->toPlainText()=="hello";
+            d->reject();
+        });
+        poll.start(25);
+        if(method==0)right->openSelected();
+        else {
+            auto *action=window.findChild<QAction*>("fileViewAction");
+            CHECK(action);action->trigger();
+        }
+        wait.restart();
+        while(!viewed && wait.elapsed()<3000)app.processEvents(QEventLoop::AllEvents,25);
+        CHECK(viewed && read(archive)==original && read(file)=="hello");
+    }
     right->showArchive(archive, QJsonArray{QJsonObject{{"path","dir/sub/sample.txt"},{"size",5}}});
     right->selectAllItems(); right->openSelected();
     CHECK(right->model()->prefix()=="dir/");

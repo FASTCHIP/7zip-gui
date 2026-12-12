@@ -263,8 +263,8 @@ void Panel::onActivated(const QModelIndex &index) {
             emit openRequested(e.fsPath);
         return;
     }
-    // Archive-internal item: extraction is the way out.
-    emit statusMessage(tr("Use Extract to get items out of the archive"));
+    if(!e.archivePath.isEmpty() && e.archivePath==m_model->archivePath())
+        emit previewRequested(e.internalPath);
 }
 
 void Panel::onDirChanged(const QString &) {

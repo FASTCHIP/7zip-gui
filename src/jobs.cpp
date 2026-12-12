@@ -51,12 +51,30 @@ void MainWindow::closeEvent(QCloseEvent *event) {
     QMainWindow::closeEvent(event);
 }
 
+void MainWindow::previewMember(Panel *panel,const QString &member) {
+    const auto archive=panel->model()->archivePath();
+    if(archive.isEmpty()||member.isEmpty())return;
+    startJob({{"op","preview"},{"paths",QJsonArray{archive}},{"members",QJsonArray{member}},
+              {"outer",panel->property("outer").toBool()}});
+}
+
+static QString previewText(const QByteArray &bytes) {
+    const QString text=QString::fromUtf8(bytes);
+    if(!bytes.contains('\0') && text.toUtf8()==bytes)return text;
+    QString hex;
+    const int shown=qMin(65536,bytes.size());
+    for(int i=0;i<shown;i+=16)
+        hex+=QString("%1  %2\n").arg(i,8,16,QChar('0')).arg(QString::fromLatin1(bytes.mid(i,16).toHex(' ')));
+    if(bytes.size()>shown)hex+=QObject::tr("Only the first 64 KiB are shown.");
+    return hex;
+}
+
 void MainWindow::startJob(QJsonObject req, Panel *target, bool cli) {
     const auto op = req["op"].toString();
     if (m_jobs && op!="list") { statusBar()->showMessage(tr("Working...")); return; }
     const auto paths = req["paths"].toArray();
     const QString file = paths.at(0).toString();
-    const QString title = op=="split" ? tr("&Split file...") : op=="combine" ? tr("Com&bine files...") :
+    const QString title = op=="preview" ? tr("Preview") : op=="split" ? tr("&Split file...") : op=="combine" ? tr("Com&bine files...") :
         op=="compare" ? tr("Di&ff") : op=="add" ? tr("Creating archive") : op=="extract" ? tr("Extracting") :
         op=="move" ? tr("Move To") : op=="copy" ? tr("Copy To") : op=="list" ? tr("Open") :
         op=="hash" ? tr("Checksum") : op=="benchmark" ? tr("Benchmark") : tr("Testing archive");
@@ -110,7 +128,7 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli) {
         const QString error = result->value("error").toString();
         const bool ok = code==0 && result->value("done").toBool();
         if (!ok && error=="password" && !tried && !cancelled &&
-            (op=="test" || op=="list" || op=="extract")) {
+            (op=="test" || op=="list" || op=="extract" || op=="preview")) {
             bool accepted = false;
             const auto password = QInputDialog::getText(this, "7-Zip",
                 tr("Encrypted archive. Enter the password:"),QLineEdit::Password,{},&accepted);
@@ -125,7 +143,7 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli) {
             const QHash<QString,QString> messages = {
                 {"sequence",tr("Missing or inconsistent parts.")},{"occupied",tr("Output already exists. Choose another folder.")},
                 {"firstPart",tr("Select the first part (.001).")},
-                {"limit",tr("Extraction limit exceeded or insufficient free space.")},
+                {"limit",op=="preview"?tr("Preview limit: 1 MiB. Extract the file to open it."):tr("Extraction limit exceeded or insufficient free space.")},
                 {"backend",tr("Cannot read the archive. Check its integrity, volumes and password.")},
                 {"listing",tr("Cannot list archive")}, {"special",tr("Unsupported archive entry")},
                 {"path",tr("Invalid destination")}, {"format",tr("Invalid format or options")},{"single",tr("Select one file or use a TAR format.")},
@@ -141,7 +159,17 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli) {
                 target->showArchive(file,result->value("items").toArray());
             }
             if (op=="test") notice(this,tr("OK: %1").arg(QFileInfo(file).fileName()),false);
-            if(op=="parser"){
+            if(op=="preview"){
+                const auto bytes=QByteArray::fromBase64(result->take("preview").toString().toLatin1());
+                QDialog dlg(this);dlg.resize(800,560);
+                dlg.setWindowTitle(tr("Preview")+" — "+req["members"].toArray().at(0).toString());
+                auto *layout=new QVBoxLayout(&dlg);
+                auto *view=new QPlainTextEdit(&dlg);
+                view->setObjectName("archivePreview");view->setReadOnly(true);
+                view->setLineWrapMode(QPlainTextEdit::NoWrap);
+                view->setPlainText(previewText(bytes));
+                layout->addWidget(view);dlg.exec();
+            } else if(op=="parser"){
                 QDialog dlg(this);dlg.setWindowTitle(tr("Open Inside #"));dlg.resize(720,520);
                 auto *layout=new QVBoxLayout(&dlg);auto *view=new QPlainTextEdit(&dlg);view->setReadOnly(true);
                 view->setPlainText(result->value("text").toString());layout->addWidget(view);dlg.exec();

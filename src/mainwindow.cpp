@@ -118,6 +118,9 @@ void MainWindow::buildCentral() {
     });
     for (Panel *panel : {m_left, m_right}) {
         connect(panel, &Panel::activeChanged, this, [this](Panel *p) { m_active = p; });
+        connect(panel,&Panel::previewRequested,this,[this,panel](const QString &member){
+            previewMember(panel,member);
+        });
         connect(panel,&Panel::compressionMenu,this,[this,panel](const QPoint &pos){
             auto paths=panel->selectedPaths();
             if(paths.isEmpty()||!panel->model()->archivePath().isEmpty())return;
@@ -232,7 +235,14 @@ void MainWindow::createMenus() {
     // Disambiguated tr() sources: the File-menu items translate differently
     // from the menu-bar titles (ru: «Просмотр»/«Редактировать» vs «Вид»/«Правка»).
     addAction(file, tr("&View", "viewer"), QKeySequence(Qt::Key_F3),
-              [this] { openSelectedWithSystem(); });
+              [this] {
+                  auto *panel=activePanel();
+                  if(panel->model()->archivePath().isEmpty()){openSelectedWithSystem();return;}
+                  const auto rows=panel->selectedRows();
+                  if(rows.size()!=1){statusBar()->showMessage(tr("Select a file"));return;}
+                  const auto entry=panel->model()->entryAt(rows.first().row());
+                  if(!entry.isDir)previewMember(panel,entry.internalPath);
+              })->setObjectName("fileViewAction");
     addAction(file, tr("&Edit", "editor"), QKeySequence(Qt::Key_F4),
               [this] { openSelectedWithSystem(); });
     addAction(file, tr("Rena&me"), QKeySequence(Qt::Key_F2), [this] { fileRename(); });

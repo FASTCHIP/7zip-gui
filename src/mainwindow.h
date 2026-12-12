@@ -44,6 +44,7 @@ private:
     Panel *activePanel() const;
     void openWithSystem(const QString &path);
     void openSelectedWithSystem();
+    void previewMember(Panel *panel,const QString &member);
 
     // File
     void fileOpenInside(bool outer=false);

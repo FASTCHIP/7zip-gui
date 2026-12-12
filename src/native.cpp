@@ -177,6 +177,7 @@ class Output final : public ISequentialOutStream, public CMyUnknownImp {
     qint64 remaining = 0;
     bool discard = false;
     bool *overflow = nullptr;
+    QByteArray *preview = nullptr;
 };
 Z7_COM7F_IMF(Output::Write(const void *data, UInt32 len, UInt32 *written)) {
     if (written)
@@ -189,6 +190,7 @@ Z7_COM7F_IMF(Output::Write(const void *data, UInt32 len, UInt32 *written)) {
     }
     if (!discard && f.write(static_cast<const char *>(data), len) != len)
         return E_FAIL;
+    if (preview && len) preview->append(static_cast<const char *>(data), int(len));
     *budget -= len;
     remaining -= len;
     if (written)
@@ -206,6 +208,8 @@ class Extract final : public IArchiveExtractCallback,
     Str base;
     qint64 budget = maxBytes;
     bool bad = false, overflow = false;
+    QByteArray *preview = nullptr;
+    int wanted = -1;
     int last = -1;
     UInt64 total = 0;
     CMyComPtr<ISequentialOutStream> current;
@@ -232,6 +236,7 @@ Z7_COM7F_IMF(Extract::GetStream(UInt32 i, ISequentialOutStream **out, Int32 mode
         return E_ABORT;
     if (mode != NArchive::NExtract::NAskMode::kExtract)
         return S_OK;
+    if (preview && i != UInt32(wanted)) return E_ABORT;
     const Entry &e = entries.at(i);
     Str path = base + "/" + e.path;
     if (!base.isEmpty() && !QDir().mkpath(e.folder ? path : QFileInfo(path).absolutePath()))
@@ -240,6 +245,7 @@ Z7_COM7F_IMF(Extract::GetStream(UInt32 i, ISequentialOutStream **out, Int32 mode
         return S_OK;
     auto *p = new Output;
     current = p;
+    p->preview = preview;
     p->budget = &budget;
     p->remaining = e.size < 0 ? budget : e.size;
     p->overflow = &overflow;
@@ -365,7 +371,7 @@ struct Archive {
             entries.append(e);
         }
     }
-    void unpack(Str pw, Str base, List members, qint64 cap, int count) {
+    void unpack(Str pw, Str base, List members, qint64 cap, int count, QByteArray *preview = nullptr) {
         QVector<UInt32> indices;
         QSet<Str> nodes;
         qint64 sum = 0;
@@ -403,6 +409,11 @@ struct Archive {
             indices.append(i);
         }
         check(missing.isEmpty(), "changed");
+        if (preview) {
+            check(base.isEmpty() && members.size()==1 && indices.size()==1, "single");
+            const auto &entry=entries.at(indices.first());
+            check(!entry.folder && entry.path==members.first(), "single");
+        }
         if (indices.isEmpty())
             return;
         auto *out = new Extract;
@@ -411,9 +422,15 @@ struct Archive {
         out->pw = pw;
         out->base = base;
         out->budget = cap;
+        out->preview = preview;
+        if (preview) out->wanted=int(indices.first());
         auto rc = a->Extract(indices.constData(), indices.size(), 0, callback);
         check(!out->overflow, "limit");
         check(rc == S_OK && !out->bad, passwordRequested ? "password" : "backend");
+        if (preview) {
+            auto size=entries.at(indices.first()).size;
+            check(size<0 || size==preview->size(), "size");
+        }
         if (base.isEmpty()) return; // Verify data and CRCs without writing files.
         for (auto i : indices) {
             const auto &e = entries.at(i);
@@ -689,7 +706,7 @@ Str codec(Str path) {
     static const QMap<Str, Str> names = {{"br", "brotli"}, {"lz4", "lz4"}, {"lz", "lzip"}};
     return names.value(QFileInfo(path).suffix().toLower());
 }
-void filter(Str program, Str file, Str output, int level, qint64 cap) {
+void filter(Str program, Str file, Str output, int level, qint64 cap, QByteArray *preview=nullptr) {
     QFile dst(output);
     if (!output.isEmpty())
         check(dst.open(QIODevice::NewOnly | QIODevice::WriteOnly));
@@ -709,6 +726,7 @@ void filter(Str program, Str file, Str output, int level, qint64 cap) {
             auto b = p.readAllStandardOutput();
             cap -= b.size();
             check(cap >= 0, "limit");
+            if (preview) preview->append(b);
             if (!output.isEmpty())
                 check(dst.write(b) == b.size());
         } while (p.state() != QProcess::NotRunning);
@@ -812,12 +830,15 @@ Obj job(Obj r) {
         return {{"text", Str::fromUtf8(run({"h", "-scrc" + type, "-spd", "--", first}))}};
     }
     const bool testing = op == "test";
-    if (testing || op == "extract" || op == "list")
+    const bool viewing = op == "preview";
+    constexpr qint64 previewCap = 1LL << 20;
+    if (viewing) check(paths.size()==1 && r["members"].toArray().size()==1, "single");
+    if (viewing || testing || op == "extract" || op == "list")
         check(remember(first), "path");
     QTemporaryDir temp;
     check(temp.isValid());
     Str stage, dest;
-    if (op != "list" && !testing) {
+    if (op != "list" && !testing && !viewing) {
         QFileInfo d(r["dest"].toString());
         check(d.isAbsolute() && d.isDir() && !d.isSymLink(), "path");
         dest = d.canonicalFilePath();
@@ -841,7 +862,7 @@ Obj job(Obj r) {
         for (auto f : files)
             pub.put(stage + "/" + f, dest + "/" + f);
     } else {
-        check((testing || op == "list" || op == "extract") && QFileInfo(first).isFile(), "path");
+        check((viewing || testing || op == "list" || op == "extract") && QFileInfo(first).isFile(), "path");
         int count = qBound(1, r["count"].toInt(50000), 50000);
         qint64 cap = qMin(maxBytes, qint64(r["limit"].toDouble(maxBytes)));
         check(cap > 0, "limit");
@@ -885,6 +906,13 @@ Obj job(Obj r) {
                     return {{"items", Arr{Obj{{"path", name}, {"folder", false}, {"size", 0}}}}};
                 }
                 auto selected = strings(r["members"]);
+                if (viewing) {
+                    check(selected == List{name}, "changed");
+                    QByteArray bytes;
+                    filter(codec(first),first,{},-1,qMin(cap,previewCap),&bytes);
+                    verifyInputs();
+                    return {{"preview",Str::fromLatin1(bytes.toBase64())}};
+                }
                 check(selected.isEmpty() || selected.contains(name), "changed");
                 filter(codec(first), first, stage + "/" + name, -1,
                        qMin(cap, QStorageInfo(dest).bytesAvailable() - (64LL << 20)));
@@ -908,6 +936,12 @@ Obj job(Obj r) {
             check(QFile::rename(folder + "/" + inner->entries.first().path, next));
             inner = std::make_unique<Archive>();
             inner->open(next, pw, count, true);
+        }
+        if (viewing) {
+            QByteArray bytes;
+            inner->unpack(pw,{},strings(r["members"]),qMin(cap,previewCap),count,&bytes);
+            verifyInputs();
+            return {{"preview",Str::fromLatin1(bytes.toBase64())}};
         }
         if (testing) {
             inner->unpack(pw, {}, {}, cap, count);
