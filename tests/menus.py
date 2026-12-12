@@ -8,8 +8,14 @@ for api in ['caja','nautilus','nemo','thunarx']:
         assert ' T '+prefix+'_'+entry in symbols
     assert 'Py_Initialize' not in symbols
     data=module.read_bytes()
+    assert b'menu.ini' in data, 'menu preferences missing'
     for verb in (b'add-7z',b'add-zip',b'add-volume',b'split',b'combine'):
         assert verb+b'\0' in data,verb
+plugin=Path(sys.argv[1])/'7zip-gui-kio.so'
+if plugin.exists():
+    info=subprocess.check_output(['readelf','-d',plugin],text=True)
+    assert 'RUNPATH' not in info and 'RPATH' not in info
+    assert 'libKF5KIOWidgets.so.5' in info
 root=Path(__file__).resolve().parents[1]/'packaging'/'context-menu'
 for group, verbs, arg in [('add',['add','add-7z','add-zip','add-volume'],'%F'),('parts',['split','combine'],'%f')]:
     text=(root/f'7zip-{group}.desktop').read_text().splitlines()

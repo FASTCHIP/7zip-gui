@@ -1,16 +1,19 @@
 %global debug_package %{nil}
 %global _binary_payload w7.xzdio
 %global _build_id_links none
-%global __provides_exclude_from ^%{_libexecdir}/7zip-gui/.*$
+%global __provides_exclude_from ^(%{_libexecdir}/7zip-gui/.*|%{_libdir}/qt5/plugins/kf5/kfileitemaction/7zip-gui-kio[.]so)$
+# Optional host plugin: do not install the KDE desktop on a MATE system.
+%global __requires_exclude_from ^%{_libdir}/qt5/plugins/kf5/kfileitemaction/7zip-gui-kio[.]so$
 %global __requires_exclude ^(libQt5.*|7z[.]so.*)$
 %global __brp_check_rpaths %{nil}
 Name: 7zip-gui
 Version: 1.0.0
-Release: 0.6.rc6%{?dist}
+Release: 0.7.rc7%{?dist}
 Summary: Standalone archive manager for RED OS 8
 License: GPL-3.0-or-later AND LGPL-2.1-or-later AND LGPL-3.0-only AND GPL-2.0-or-later AND BSD-3-Clause AND BSD-2-Clause AND MIT AND LicenseRef-unRAR AND OFL-1.1 AND Bitstream-Vera
 URL: https://github.com/FASTCHIP/7zip-gui
 Source0: %{name}-%{version}.tar.gz
+BuildRequires: kf5-kio-devel kf5-kcoreaddons-devel
 BuildRequires: gcc-c++ make cmake python3 binutils glib2-devel perl-core tar gzip
 BuildRequires: libX11-devel libxcb-devel xcb-util-devel xcb-util-image-devel xcb-util-keysyms-devel xcb-util-renderutil-devel xcb-util-wm-devel
 BuildRequires: libxkbcommon-devel libxkbcommon-x11-devel wayland-devel wayland-protocols-devel fontconfig-devel freetype-devel dbus-devel libXext-devel libXrender-devel libXfixes-devel libXi-devel libXrandr-devel
@@ -28,7 +31,7 @@ qt="%{sez7_qt_root}"
 python3 packaging/qt.py build --work qt-build
 qt="$PWD/qt-build/private"
 %endif
-cmake -S . -B release -DSEZ7_QT_ROOT="$qt" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF %{?extra_cmake}
+cmake -S . -B release -DSEZ7_QT_ROOT="$qt" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DKF5_MENU=ON %{?extra_cmake}
 cmake --build release -j4
 %install
 python3 packaging/bundle.py release %{buildroot}
@@ -37,12 +40,14 @@ python3 packaging/bundle.py release %{buildroot}
 %{_libexecdir}/7zip-gui
 %{_datadir}/applications/7zip-gui.desktop
 %{_datadir}/icons/hicolor/*/apps/7zip-gui.png
-%{_datadir}/kio/servicemenus/7zip-*.desktop
+%{_libdir}/qt5/plugins/kf5/kfileitemaction/7zip-gui-kio.so
 %{_libdir}/caja/extensions-2.0/lib7zip-gui-caja.so
 %{_libdir}/nemo/extensions-3.0/lib7zip-gui-nemo.so
 %{_libdir}/nautilus/extensions-4/lib7zip-gui-nautilus.so
 %{_libdir}/thunarx-3/lib7zip-gui-thunarx.so
 %changelog
+* Sat Dec 12 2026 FASTCHIP - 1.0.0-0.7.rc7
+- Dynamic menus in five file managers; per-user associations and command visibility
 * Sat Dec 12 2026 FASTCHIP - 1.0.0-0.6.rc6
 - Compression profiles, process control, bounded image viewer, archive metadata and external editor
 * Sat Dec 12 2026 FASTCHIP - 1.0.0-0.5.rc5

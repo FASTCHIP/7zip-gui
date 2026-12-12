@@ -29,3 +29,5 @@ Ctrl+J opens Operations. Pause/resume includes subprocesses; cancel also works w
 View → Toolbars controls individual buttons, labels and size. File → Recent archives keeps up to 20 recent paths in memory; disk history is opt-in. Alt+Enter shows available archive properties. F3/Enter previews PNG, JPEG, GIF (first frame) or BMP up to 8 MiB, 16 million pixels and 8192 per side.
 
 Ctrl+Shift+E explicitly opens a temporary copy (up to 4 MiB) in a supported, installed editor. Only open trusted documents. Save and close in the external editor, then click Save to archive. Closing the dialog removes the temporary file. Copy it elsewhere before closing if the archive cannot be updated.
+
+Desktop integration (Ctrl+Alt+I): select individual 7-Zip commands and target names. Install the RPM for Caja, Nemo, Nautilus, Thunar and Dolphin KF5 extensions. Restart the file manager after upgrading the package when idle. Subsequent checkbox changes apply on reopening the menu. AppImage does not install extensions. File association changes affect only the current user. Clear an override to restore its predecessor; defaults not owned here are not removed.

@@ -2,6 +2,7 @@
 // Host declarations mirror RED OS 8 Caja 2 / Nemo 3 / Nautilus 4 / Thunarx 3.
 #include <gio/gio.h>
 #include <string.h>
+#include "desktop.h"
 extern GFile *@api@_file_info_get_location(gpointer);
 extern GType @api@_menu_provider_get_type(void);
 extern gpointer @api@_menu_new(void);
@@ -13,8 +14,19 @@ static void free_args(gpointer data,GClosure *closure){g_strfreev(data);}
 static void launch(gpointer unused,gpointer data){
     g_spawn_async(NULL,data,NULL,0,NULL,NULL,NULL,NULL);
 }
+typedef struct {gpointer menu; gchar **paths;guint n;} Menu;
+static void insert_action(const char *verb,const char *text,void *ptr){
+    Menu *m=ptr;
+    gchar *id=g_strconcat("7zip-gui::",verb,NULL);
+    gchar **tokens=g_strsplit(text,"_",-1);gchar *label=g_strjoinv("__",tokens);g_strfreev(tokens);
+    gpointer item=@api@_menu_item_new(id,label,text,"7zip-gui");g_free(id);g_free(label);
+    gchar **argv=g_new0(gchar*,m->n+3);argv[0]=g_strdup("/usr/bin/7zip-gui");argv[1]=g_strdup(verb);
+    for(guint j=0;j<m->n;++j)argv[j+2]=g_strdup(m->paths[j]);
+    g_signal_connect_data(item,"activate",G_CALLBACK(launch),argv,free_args,0);
+    @api@_menu_append_item(m->menu,item);g_object_unref(item);
+}
 static GList *items(gpointer provider, @window@ GList *files){
-    guint n=g_list_length(files); if(!n)return NULL;
+    guint n=g_list_length(files); if(!n||n>4096)return NULL;
     gchar **paths=g_new0(gchar*,n+1);guint j=0;
     for(GList *it=files;it;it=it->next){
         GFile *f=@api@_file_info_get_location(it->data);
@@ -24,30 +36,10 @@ static GList *items(gpointer provider, @window@ GList *files){
         if(!path||!g_path_is_absolute(path)){g_free(path);g_strfreev(paths);return NULL;}
         paths[j++]=path;
     }
-    const char *suffix=strrchr(paths[0],'.');
-    gchar *ext=suffix?g_ascii_strdown(suffix,-1):NULL;
-    gchar *token=ext?g_strconcat(" ",ext," ",NULL):NULL;
-    gboolean archive=n==1&&token&&strstr(" @extensions@ ",token)&&!g_file_test(paths[0],G_FILE_TEST_IS_DIR);
-    gboolean regular=n==1 && g_file_test(paths[0],G_FILE_TEST_IS_REGULAR) && !g_file_test(paths[0],G_FILE_TEST_IS_SYMLINK);
-    gboolean first=regular && g_str_has_suffix(paths[0],".001");
-    g_free(token);g_free(ext);
-    const char *commands[]={"add","add-7z","add-zip","add-volume","split","combine","extract-here","extract-folder","extract-to","test","open"};
-    const char *en[]={"Add to archive…","Quick compress to 7z","Quick compress to ZIP","Split archive into volumes…","Split file without compression…","Combine parts (.001)…","Extract here","Extract to subfolder","Extract to…","Test","Open in 7zip-gui"};
-    const char *ru[]={"Добавить к архиву…","Быстро сжать в 7z","Быстро сжать в ZIP","Создать многотомный архив…","Разделить файл без сжатия…","Объединить части (.001)…","Распаковать здесь","Распаковать в подпапку","Распаковать в…","Тестировать","Открыть в 7zip-gui"};
-    const char **labels=g_str_has_prefix(g_get_language_names()[0],"ru")?ru:en;
-    gpointer menu=@api@_menu_new();
-    for(guint i=0;i<G_N_ELEMENTS(commands);++i){
-        if(i>=6 && !archive)continue;
-        if(i==4 && !regular)continue;
-        if(i==5 && !first)continue;
-        gchar *id=g_strconcat("7zip-gui::",commands[i],NULL);
-        gpointer item=@api@_menu_item_new(id,labels[i],labels[i],"7zip-gui");g_free(id);
-        gchar **argv=g_new0(gchar*,n+3);argv[0]=g_strdup("/usr/bin/7zip-gui");argv[1]=g_strdup(commands[i]);
-        for(j=0;j<n;++j)argv[j+2]=g_strdup(paths[j]);
-        g_signal_connect_data(item,"activate",G_CALLBACK(launch),argv,free_args,0);
-        @api@_menu_append_item(menu,item);g_object_unref(item);
-    }
+    gpointer menu=@api@_menu_new();Menu m={menu,paths,n};
+    unsigned shown=sz_actions((const char *const*)paths,n,NULL,g_str_has_prefix(g_get_language_names()[0],"ru"),insert_action,&m);
     g_strfreev(paths);
+    if(!shown){g_object_unref(menu);return NULL;}
     gpointer top=@api@_menu_item_new("7zip-gui::menu","7-Zip","7-Zip","7zip-gui");
     @api@_menu_item_@setter@(top,menu);g_object_unref(menu);return g_list_append(NULL,top);
 }

@@ -1,0 +1,21 @@
+{
+  "KPlugin": {
+    "Id": "7zip-gui-kio",
+    "Name": "7-Zip",
+    "Icon": "7zip-gui",
+    "MimeTypes": [
+      "application/octet-stream",
+      "inode/directory"
+    ],
+    "ServiceTypes": [
+      "KFileItemAction/Plugin"
+    ],
+    "EnabledByDefault": true
+  },
+  "MimeType": [
+    "application/octet-stream",
+    "inode/directory"
+  ],
+  "X-KDE-Protocol": "file",
+  "X-KDE-Priority": "TopLevel"
+}

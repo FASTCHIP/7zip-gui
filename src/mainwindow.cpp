@@ -1,6 +1,7 @@
 #include <QJsonArray>
 #include <QLocale>
 #include "fileops.h"
+#include "desktopqt.h"
 #include "i18n.h"
 #include "mainwindow.h"
 
@@ -186,23 +187,34 @@ void MainWindow::buildCentral() {
             auto paths=panel->selectedPaths();
             if(paths.isEmpty())return;
             QMenu menu(this);
-            auto add=[&](QString label,QString verb){menu.addAction(label)->setData(verb);};
-            add(tr("Add to archive…"),"add");
-            add(tr("Quick compress to 7z"),"add-7z");
-            add(tr("Quick compress to ZIP"),"add-zip");
-            add(tr("Split archive into volumes…"),"add-volume");
-            QFileInfo info(paths.first());
-            if(paths.size()==1&&info.isFile()&&!info.isSymLink()){
-                menu.addSeparator();
-                add(tr("Split file without compression…"),"split");
-                if(paths.first().endsWith(".001"))add(tr("Combine parts (.001)…"),"combine");
-            }
+            const auto dest=panel->currentPath();
+            DesktopPaths local(paths);
+            auto size=sz_actions(local.names.constData(),local.names.size(),dest.toUtf8().constData(),
+                Settings::instance().language()=="ru",[](const char *verb,const char *label,void *context){
+                    static_cast<QMenu*>(context)->addAction(QString::fromUtf8(label).replace('&',"&&"))->setData(QString::fromLatin1(verb));
+                },&menu);
+            if(!size)return;
             auto *choice=menu.exec(pos);
-            if(!choice||paths!=panel->selectedPaths())return;
+            if(!choice||paths!=panel->selectedPaths()||panel->currentPath()!=dest)return;
             m_active=panel;
             QString verb=choice->data().toString();
             if(verb.startsWith("add"))addFiles(paths,false,verb);
-            else fileParts(verb,paths.first(),false);
+            else if(verb=="split"||verb=="combine")fileParts(verb,paths.first(),false);
+            else if(verb=="open")panel->navigateTo(paths.first());
+            else if(verb=="test")toolTest();
+            else {
+                QString output=QFileInfo(paths.first()).absolutePath();
+                if(verb=="extract-folder"){
+                    output+="/"+desktopFolder(paths.first());
+                    if(QFileInfo(output).isSymLink()||!QDir().mkpath(output)){
+                        statusBar()->showMessage(tr("Invalid destination"));return;
+                    }
+                }else if(verb=="extract-to"){
+                    output=QFileDialog::getExistingDirectory(this,tr("Extract to"),output);
+                    if(output.isEmpty())return;
+                }else if(verb!="extract-here")return;
+                startJob({{"op","extract"},{"paths",QJsonArray{paths.first()}},{"dest",output}});
+            }
         });
         connect(panel, &Panel::archiveRequested, this, [this,panel](const QString &file) {
             startJob({{"op", "list"}, {"paths", QJsonArray{file}}}, panel);
@@ -486,6 +498,8 @@ void MainWindow::createMenus() {
     QMenu *tools = mb->addMenu(tr("&Tools"));
     addAction(tools,tr("Operations"),QKeySequence(Qt::CTRL+Qt::Key_J),[this]{m_manager->display(true);})->setObjectName("operationsAction");
     tools->addSeparator();
+    addAction(tools,tr("Desktop integration…"),QKeySequence(Qt::CTRL+Qt::ALT+Qt::Key_I),
+              [this]{desktopIntegration();})->setObjectName("desktopIntegration");
     addAction(tools, tr("&Options..."), QKeySequence(), [this] { toolsOptions(); });
     addAction(tools, tr("&Benchmark"), QKeySequence(), [this] { toolsBenchmark(); });
 
@@ -853,6 +867,9 @@ void MainWindow::toolsOptions() {
         Settings::instance().language() == QLatin1String("en") ? 1 : 0);
     gform->addRow(tr("Language:"), langCombo);
 
+    auto *integration=new QPushButton(tr("Desktop integration…"),general);
+    connect(integration,&QPushButton::clicked,&dialog,[this]{desktopIntegration();});
+    gform->addRow(integration);
     outer->addWidget(general);
 
     auto *appearance = new QGroupBox(tr("Appearance"), &dialog);

@@ -101,6 +101,7 @@ private:
     void gotoBookmark(int slot);
     // Tools / Help
     void toolsOptions();
+    void desktopIntegration();
     void toolsBenchmark();
     void helpContents();
     void helpAbout();

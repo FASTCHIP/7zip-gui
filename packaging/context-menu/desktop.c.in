@@ -1,0 +1,78 @@
+#include "desktop.h"
+#include <glib.h>
+#include <string.h>
+
+const char *const sz_commands[]={"add","add-7z","add-zip","add-volume","split","combine","extract-here","extract-folder","extract-to","test","open",NULL};
+static const char *const en[]={"Add to archive…","Quick compress to 7z","Quick compress to ZIP","Split archive into volumes…","Split file without compression…","Combine parts (.001)…","Extract here","Extract to subfolder","Extract to…","Test","Open in 7zip-gui"};
+static const char *const ru[]={"Добавить к архиву…","Быстро сжать в 7z","Быстро сжать в ZIP","Создать многотомный архив…","Разделить файл без сжатия…","Объединить части (.001)…","Распаковать здесь","Распаковать в подпапку","Распаковать в…","Тестировать","Открыть в 7zip-gui"};
+const char *sz_title(int i,int russian){ return russian?ru[i]:en[i]; }
+void sz_free(char *s){ g_free(s); }
+static gboolean valid(const char *s){return s&&*s&&!strchr(s,'/')&&strcmp(s,".")&&strcmp(s,"..");}
+char *sz_folder(const char *path){
+    gchar *name=g_path_get_basename(path),*dot=strrchr(name,'.');
+    if(dot && dot!=name && !g_file_test(path,G_FILE_TEST_IS_DIR))*dot=0;
+    if(!valid(name)){g_free(name);return g_strdup("archive");}
+    return name;
+}
+char *sz_suggest(const char *const *paths,unsigned n,const char *dest,const char *extension){
+    gchar *stem=n>1?g_path_get_basename(dest):sz_folder(paths[0]);
+    if(!valid(stem)){g_free(stem);stem=g_strdup("archive");}
+    GHashTable *chosen=g_hash_table_new(g_str_hash,g_str_equal);
+    for(guint j=0;j<n;++j)g_hash_table_add(chosen,(gpointer)paths[j]);
+    gchar *name=g_strconcat(stem,".",extension,NULL);
+    for(unsigned i=2;;++i){
+        gchar *p=g_build_filename(dest,name,NULL);
+        gboolean conflict=g_hash_table_contains(chosen,p);g_free(p);
+        if(!conflict)break;
+        g_free(name);name=g_strdup_printf("%s (%u).%s",stem,i,extension);
+    }
+    g_hash_table_unref(chosen);g_free(stem);return name;
+}
+static gboolean enabled(GKeyFile *cfg,const char *key){
+    return !g_key_file_has_key(cfg,"Menu",key,NULL)||g_key_file_get_boolean(cfg,"Menu",key,NULL);
+}
+static gchar *display(const char *s){
+    GString *text=g_string_new(NULL);
+    glong count=g_utf8_strlen(s,-1);const char *p=s;
+    for(glong i=0;i<count;++i,p=g_utf8_next_char(p)){
+        if(count>72&&i==44)g_string_append(text,"…");
+        if(count>72&&i>=44&&i<count-24)continue;
+        gunichar c=g_utf8_get_char(p);
+        if(g_unichar_iscntrl(c)||g_unichar_type(c)==G_UNICODE_FORMAT)c=' ';
+        g_string_append_unichar(text,c);
+    }
+    return g_string_free(text,FALSE);
+}
+unsigned sz_actions(const char *const *paths,unsigned n,const char *dest,int russian,sz_item emit_item,void *ctx){
+    if(!n||n>4096||!paths||!emit_item)return 0;
+    for(unsigned i=0;i<n;++i)
+        if(!paths[i]||!g_path_is_absolute(paths[i])||!g_utf8_validate(paths[i],-1,NULL)||
+           g_file_test(paths[i],G_FILE_TEST_IS_SYMLINK))return 0;
+    gchar *config=g_build_filename(g_get_user_config_dir(),"7zip-gui","menu.ini",NULL);
+    GKeyFile *cfg=g_key_file_new();g_key_file_load_from_file(cfg,config,0,NULL);g_free(config);
+    if(!enabled(cfg,"enabled")){g_key_file_unref(cfg);return 0;}
+    gboolean dynamic=enabled(cfg,"dynamic");
+    gchar *parent=dest?g_strdup(dest):g_path_get_dirname(paths[0]);
+    gboolean regular=n==1&&g_file_test(paths[0],G_FILE_TEST_IS_REGULAR)&&!g_file_test(paths[0],G_FILE_TEST_IS_SYMLINK);
+    const char *suffix=strrchr(paths[0],'.');
+    gchar *ext=suffix?g_ascii_strdown(suffix,-1):NULL;
+    gchar *token=ext?g_strconcat(" ",ext," ",NULL):NULL;
+    gboolean archive=regular&&token&&!strchr(ext,' ')&&strstr(" @extensions@ ",token);
+    g_free(token);g_free(ext);
+    unsigned shown=0;
+    for(int i=0;sz_commands[i];++i){
+        if(!enabled(cfg,sz_commands[i])||(i>=6&&!archive)||(i==4&&!regular)||
+           (i==5&&(!regular||!g_str_has_suffix(paths[0],".001"))))continue;
+        gchar *label=NULL;
+        if(dynamic&&(i==1||i==2||i==7)){
+            gchar *name=i==7?sz_folder(paths[0]):sz_suggest(paths,n,parent,i==1?"7z":"zip");
+            gchar *visible=display(name);
+            label=g_strdup_printf(i==7?(russian?"Распаковать в «%s/»":"Extract to “%s/”"):
+                                  (russian?"Сжать в «%s»":"Compress to “%s”"),visible);
+            g_free(visible);g_free(name);
+        }
+        emit_item(sz_commands[i],label?label:sz_title(i,russian),ctx);
+        g_free(label);++shown;
+    }
+    g_free(parent);g_key_file_unref(cfg);return shown;
+}

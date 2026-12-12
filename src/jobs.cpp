@@ -2,6 +2,7 @@
 #include "backend.h"
 #include "filemodel.h"
 #include "fileops.h"
+#include "desktopqt.h"
 #include "panel.h"
 #include "progressdlg.h"
 #include "settings.h"
@@ -669,15 +670,9 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
     if(m_jobs){statusBar()->showMessage(tr("Wait for the operation or cancel it first."));return;}
     if (paths.isEmpty()) { statusBar()->showMessage(tr("Select files to add")); if(cli) qApp->exit(2); return; }
     const QFileInfo first(paths.first());
-    QString stem=paths.size()>1?first.dir().dirName():(first.isDir()?first.fileName():first.completeBaseName());
-    if(!validLeaf(stem))stem="archive";
     const QString dest=cli?first.absolutePath():activePanel()->currentPath();
-    auto suggest=[&](const QString &ext){
-        QString name=stem+"."+ext;
-        for(int n=2;paths.contains(QDir(dest).filePath(name));++n)
-            name=stem+QString(" (%1).").arg(n)+ext;
-        return name;
-    };
+    const DesktopPaths local(paths);
+    auto suggest=[&](const QString &ext){return local.suggest(dest,ext);};
     if(verb=="add-7z"||verb=="add-zip"){
         QString name=suggest(verb.mid(4));
         if(validLeaf(name)){
@@ -827,7 +822,7 @@ void MainWindow::cliRun(const QString &verb,const QStringList &args) {
     if (args.isEmpty() || (!adding && args.size()!=1)) { qApp->exit(2); return; }
     QStringList paths;
     for (const auto &arg : args) {
-        if (arg.isEmpty() || !QFileInfo::exists(arg)) { qApp->exit(2); return; }
+        if (arg.isEmpty() || !QFileInfo::exists(arg) || (verb!="open" && QFileInfo(arg).isSymLink())) { qApp->exit(2); return; }
         paths << QFileInfo(arg).absoluteFilePath();
     }
     const QFileInfo fi(paths.first());
@@ -841,8 +836,8 @@ void MainWindow::cliRun(const QString &verb,const QStringList &args) {
     if (!fi.isFile()) { qApp->exit(2); return; }
     QString dest = fi.absolutePath();
     if (verb=="extract-folder") {
-        dest += "/" + fi.completeBaseName();
-        if (!validLeaf(fi.completeBaseName()) || QFileInfo(dest).isSymLink() || !QDir().mkpath(dest)) {
+        dest += "/" + desktopFolder(paths.first());
+        if (QFileInfo(dest).isSymLink() || !QDir().mkpath(dest)) {
             notice(this,tr("Invalid destination")); qApp->exit(2); return;
         }
     } else if (verb=="extract-to") {

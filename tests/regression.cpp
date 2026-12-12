@@ -1,6 +1,8 @@
 #include <QElapsedTimer>
 #include "i18n.h"
 #include <QDialog>
+#include <QCheckBox>
+#include <QTabWidget>
 #include <QPlainTextEdit>
 #include <QComboBox>
 #include <QInputDialog>
@@ -121,6 +123,26 @@ int main(int argc, char **argv) {
     while (right->model()->archivePath().isEmpty() && wait.elapsed()<5000)
         app.processEvents(QEventLoop::AllEvents, 25);
     CHECK(right->model()->archivePath()==archive && right->model()->rowCount()==1);
+    auto *integration=window.findChild<QAction*>("desktopIntegration");CHECK(integration);
+    bool preferences=false;
+    QTimer::singleShot(90,[&]{
+        auto *d=qobject_cast<QDialog*>(app.activeModalWidget());if(!d)return;
+        auto *quick=d->findChild<QCheckBox*>("menu-add-zip");auto *named=d->findChild<QCheckBox*>("dynamicNames");
+        auto *buttons=d->findChild<QDialogButtonBox*>("integrationButtons");
+        if(!quick||!named||!buttons){d->reject();return;}
+        preferences=quick->isChecked()&&named->isChecked();quick->setChecked(false);
+        if(qEnvironmentVariableIsSet("ABOUT_SHOT_DIR"))d->grab().save(qEnvironmentVariable("ABOUT_SHOT_DIR")+"/integration.png");
+        buttons->button(QDialogButtonBox::Ok)->click();
+    });
+    integration->trigger();CHECK(preferences);
+    QSettings menuPrefs(tmp.filePath("7zip-gui/menu.ini"),QSettings::IniFormat);
+    CHECK(!menuPrefs.value("Menu/add-zip",true).toBool());
+    QTimer::singleShot(70,[&]{
+        auto *d=qobject_cast<QDialog*>(app.activeModalWidget());if(!d)return;
+        auto *quick=d->findChild<QCheckBox*>("menu-add-zip");preferences=quick&&!quick->isChecked();
+        if(quick)quick->setChecked(true);d->reject();
+    });
+    integration->trigger();menuPrefs.sync();CHECK(preferences&&!menuPrefs.value("Menu/add-zip",true).toBool());
     auto *operations=window.findChild<QAction*>("operationsAction");
     CHECK(operations);operations->trigger();app.processEvents();
     auto *manager=window.findChild<QDialog*>("operationManager");
