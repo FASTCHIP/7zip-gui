@@ -149,6 +149,7 @@ void MainWindow::buildCentral() {
                 auto rev=panel->property("revision");
                 auto chain=panel->property("chain").toJsonArray();
                 const bool writable=canModifyArchive(panel);
+                const bool volumeSet=panel->property("summary").toJsonObject().contains("volumeBytes");
                 QMenu menu(this);
                 auto item=[&](QString label,QString verb){menu.addAction(label)->setData(verb);};
                 if(rows.size()==1){
@@ -157,13 +158,14 @@ void MainWindow::buildCentral() {
                         item(tr("&View","viewer")+"\tF3","preview");
                         if(writable){
                             item(tr("&Edit","editor")+"\tF4","edit");
-                            if(!panel->property("encrypted").toBool())item(tr("Edit externally…")+"\tCtrl+Shift+E","external");
+                            if(!volumeSet&&!panel->property("encrypted").toBool())item(tr("Edit externally…")+"\tCtrl+Shift+E","external");
                         }
                     }
                 }
                 item(tr("&Copy To...")+"\tF5","copy");
                 if(writable){
                     menu.addSeparator();
+                    if(volumeSet)item(tr("Save with a different volume size…"),"revolume");
                     item(tr("Add files to archive"),"add");
                     if(chain.isEmpty()&&!panel->property("encrypted").toBool()&&
                         QStringList{"zip","7z"}.contains(QFileInfo(archive).suffix().toLower()))
@@ -500,6 +502,7 @@ void MainWindow::createMenus() {
     QMenu *tools = mb->addMenu(tr("&Tools"));
     addAction(tools,tr("Search in archive…"),QKeySequence::Find,[this]{findInArchive();})->setObjectName("findInArchive");
     addAction(tools,tr("Recover ZIP to a copy…"),QKeySequence(),[this]{recoverZipCopy();})->setObjectName("recoverZip");
+    addAction(tools,tr("Save with a different volume size…"),{},[this]{archiveAction(activePanel(),"revolume");})->setObjectName("splitSetCopy");
     addAction(tools,tr("Update archive from disk…"),{},[this]{archiveUpdateMode();})->setObjectName("archiveUpdateMode");
     addAction(tools,tr("Change archive password…"),QKeySequence(),[this]{
         archiveAction(activePanel(),"rekey");

@@ -1022,6 +1022,7 @@ Obj rasterPreview(const QByteArray &bytes) {
 #include "recover_zip.inc"
 #include "tar_update.inc"
 #include "nested_update.inc"
+#include "volume_sets.inc"
 
 Obj job(Obj r) {
     List paths = strings(r["paths"]);
@@ -1044,6 +1045,8 @@ Obj job(Obj r) {
         check(paths.size()==1&&!r["outer"].toBool()&&(!r.contains("chain")||r["chain"].isArray()),"readonly");
         check(!r.contains("internal")&&!r.contains("child")&&!r.contains("replacement")&&
               r["action"].toString()!="replace-child","readonly");
+        if(numberedArchive(first))return changeVolumeSet(first,r);
+        check(!r.contains("setFolder")&&!r.contains("volumeMiB")&&r.value("action")!="revolume","readonly");
         if(r.contains("mode")){
             const auto mode=r.value("mode").toString();
             check(List{"strict","newer","replace","sync"}.contains(mode)&&r.value("action")=="add","format");
@@ -1076,7 +1079,11 @@ Obj job(Obj r) {
     if (viewing) check(paths.size()==1 && r["members"].toArray().size()==1, "single");
     if (searching || viewing || testing || op == "extract" || op == "list")
         check(remember(first), "path");
-    if (r.contains("revision")) check(revision(first)==r["revision"].toString(),"changed");
+    const bool numbered=numberedArchive(first)&&(searching||viewing||testing||op=="extract"||op=="list");
+    NumberedSet volumes;
+    if(numbered)volumes=NumberedSet::scan(first,true);
+    if(r.contains("revision"))check((numbered?volumes.token:revision(first))==r["revision"].toString(),"changed");
+    const auto verifyRead=[&]{if(numbered)volumes.unchanged();else verifyInputs();};
     QTemporaryDir temp;
     check(temp.isValid());
     Str stage, dest;
@@ -1096,7 +1103,24 @@ Obj job(Obj r) {
     else if (op == "add") {
         for (auto p : pub.sources)
             check(p != "/" && dest != p && !dest.startsWith(p + "/"), "path");
+        const bool split=r.value("volume").toInt()>0;
+        const auto name=r.value("name").toString();
+        if(split)freeVolumeNames(dest,name);
         create(r, paths, stage, pw);
+        if(split){
+            // Publish the entry point last; never invoke single-file conflict
+            // policies, which could mix unrelated generations or rename one part.
+            const auto created=NumberedSet::scan(QDir(stage).filePath(name+".001"),false);
+            check(created.files.size()==children(stage).size(),"verify");
+            freeVolumeNames(dest,name);
+            for(int i=created.files.size()-1;i>=0;--i){
+                const auto &src=created.files.at(i);
+                const auto dst=QDir(dest).filePath(bn(src));
+                if(::renameat2(AT_FDCWD,src.toUtf8(),AT_FDCWD,dst.toUtf8(),RENAME_NOREPLACE))
+                    throw errno==EEXIST?"occupied":"io";
+            }
+            return {{"skipped",0},{"volumes",created.files.size()}};
+        }
         auto files = children(stage);
         if (files.size() > 1)
             for (auto f : files)
@@ -1122,7 +1146,12 @@ Obj job(Obj r) {
             check(v>=1&&v<=double(256LL<<30)&&v==double(qint64(v)),"limit");
             cap=qMin(cap,qint64(v));
         }
-        if (first.endsWith(".001")) {
+        if(numbered){
+            const auto combined=temp.filePath(bn(first.chopped(4)));
+            volumes.join(combined,qMin(ceiling,QStorageInfo(temp.path()).bytesAvailable()-reserve));
+            for(const auto &path:volumes.files)pub.sources.insert(QFileInfo(path).canonicalFilePath());
+            first=combined;
+        }else if (first.endsWith(".001")) {
             Str prefix = first.chopped(3);
             Str joined = temp.filePath(bn(first.chopped(4)));
             QFile out(joined);
@@ -1172,7 +1201,7 @@ Obj job(Obj r) {
                 check(!searching,"format");
                 if (testing || op == "list") {
                     filter(codec(first), first, {}, -1, cap);
-                    verifyInputs();
+                    verifyRead();
                     if (testing) return {};
                     return {{"items", Arr{Obj{{"path", name}, {"folder", false}, {"size", 0}}}}, {"revision",revision(paths.first())}};
                 }
@@ -1181,20 +1210,21 @@ Obj job(Obj r) {
                     check(selected == List{name}, "changed");
                     QByteArray bytes;
                     filter(codec(first),first,{},-1,qMin(cap,previewCap),&bytes);
-                    verifyInputs();
+                    verifyRead();
                     return raster?rasterPreview(bytes):Obj{{"preview",Str::fromLatin1(bytes.toBase64())}};
                 }
                 check(selected.isEmpty() || selected.contains(name), "changed");
                 const auto room=qMin(cap,QStorageInfo(dest).bytesAvailable()-reserve);
                 check(room>0,"limit");
                 filter(codec(first),first,stage+"/"+name,-1,room);
-                verifyInputs();
+                verifyRead();
                 pub.put(stage + "/" + name, dest + "/" + name);
                 return {{"skipped", pub.skipped}};
             }
         }
         inner = std::make_unique<Archive>();
         inner->open(first, pw, count, tarOnly, depth>0);
+        if(numbered&&!depth)volumes.verifyContainer(*inner);
         if (!outer && QRegularExpression("(\\.tar\\.(gz|xz|bz2|zst)|\\.t(gz|bz2|xz|zst))$",
                                QRegularExpression::CaseInsensitiveOption)
                 .match(first)
@@ -1220,39 +1250,41 @@ Obj job(Obj r) {
         first=folder+"/"+member;
         check(QFileInfo(first).isFile()&&!QFileInfo(first).isSymLink(),"path");
         layerBudget-=QFileInfo(first).size();
-        verifyInputs();
+        verifyRead();
         }
         if(searching){
-            auto result=inner->search(r,pw,cap);verifyInputs();return result;
+            auto result=inner->search(r,pw,cap);verifyRead();return result;
         }
         if (viewing) {
             QByteArray bytes;
             inner->unpack(pw,{},strings(r["members"]),qMin(cap,previewCap),count,&bytes);
-            verifyInputs();
+            verifyRead();
             return raster?rasterPreview(bytes):Obj{{"preview",Str::fromLatin1(bytes.toBase64())}};
         }
         if (testing) {
             inner->unpack(pw, {}, {}, cap, count);
-            verifyInputs();
+            verifyRead();
             return {};
         }
         if (op == "list") {
-            verifyInputs();
-            qint64 packed=0;int volumes=0;
+            verifyRead();
+            qint64 packed=0;int volumeCount=0;
             if(chain.isEmpty()){
                 for(const auto &input:inputs){
                     const auto size=input.value.st_size;
                     if(size>=0 && packed<=INT64_MAX-size)packed+=size;
-                    ++volumes;
+                    ++volumeCount;
                 }
-            }else {packed=QFileInfo(first).size();volumes=1;}
-            return {{"items",archiveItems(*inner)},{"revision",revision(paths.first())},
-                    {"summary",archiveSummary(*inner,packed,volumes)}};
+            }else {packed=QFileInfo(first).size();volumeCount=1;}
+            auto summary=archiveSummary(*inner,packed,volumeCount);
+            if(numbered&&chain.isEmpty())summary["volumeBytes"]=volumes.unit;
+            return {{"items",archiveItems(*inner)},{"revision",numbered?volumes.token:revision(paths.first())},
+                    {"summary",summary}};
         }
         cap = qMin(cap, QStorageInfo(stage).bytesAvailable()-reserve);
         check(cap > 0, "limit");
         inner->unpack(pw, stage, strings(r["members"]), cap, count);
-        verifyInputs();
+        verifyRead();
         for (auto f : children(stage))
             pub.put(stage + "/" + f, dest + "/" + f);
     }

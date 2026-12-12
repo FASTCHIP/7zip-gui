@@ -111,6 +111,7 @@ private:
     void benchmarkReport(const QJsonObject &result);
     void checksumReport(const QJsonObject &result);
     void archiveUpdateMode();
+    bool chooseVolumeCopy(QJsonObject &req);
     void helpContents();
     void helpAbout();
 

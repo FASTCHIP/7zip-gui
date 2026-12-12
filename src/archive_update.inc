@@ -118,7 +118,7 @@ static List sourceNames(const Str &path){
 
 // Internal modes are C++ call-site capabilities, never JSON options. The
 // coordinator may only bypass the publication handshake for a private copy.
-Obj changeArchive(const Str &file,const Obj &r,bool internal=false,bool child=false) {
+Obj changeArchive(const Str &file,const Obj &r,bool internal=false,bool child=false,QMap<Str,Stamp> *sourceDirs=nullptr) {
     const QFileInfo original(file);
     const Str type = original.suffix().toLower();
     const Str pw=r["password"].toString();
@@ -420,6 +420,7 @@ Obj changeArchive(const Str &file,const Obj &r,bool internal=false,bool child=fa
         check(receive()["commit"].toBool(),"cancel");
     }
     verifyInputs();checkDirs();
+    if(sourceDirs)*sourceDirs=dirs;
     check(inputs.value(file).matches(file) && revision(copy)==checkedCopy,"changed");
     check(!::rename(copy.toUtf8(), file.toUtf8()), "io");
     if(internal)inputs.remove(file);

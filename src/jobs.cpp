@@ -16,6 +16,7 @@
 #include <QCloseEvent>
 #include <QDialogButtonBox>
 #include <QFileDialog>
+#include <QRegularExpression>
 #include <QFormLayout>
 #include <QInputDialog>
 #include <QJsonArray>
@@ -128,7 +129,10 @@ void MainWindow::exportDrag(QJsonObject req) {
 
 bool MainWindow::canModifyArchive(Panel *p) const {
     if(!p||p->property("revision").toString().isEmpty()||p->property("outer").toBool())return false;
-    if(p->property("summary").toJsonObject()["volumes"].toInt(1)>1)return false;
+    const auto summary=p->property("summary").toJsonObject();
+    if(p->property("revision").toString().startsWith("set1:"))
+        return summary.contains("volumeBytes")&&p->property("chain").toJsonArray().isEmpty()&&!p->property("encrypted").toBool();
+    if(summary["volumes"].toInt(1)>1)return false;
     const auto file=p->model()->archivePath().toLower();
     const auto chain=p->property("chain").toJsonArray();
     if(chain.isEmpty() && (file.endsWith(".tar")||file.endsWith(".tar.gz")||file.endsWith(".tar.xz")))
@@ -232,6 +236,9 @@ void MainWindow::archiveAction(Panel *p,const QString &action,QStringList source
     const auto prefix=p->model()->prefix();
     if(m_jobs){statusBar()->showMessage(tr("Working..."));return;}
     const bool encrypted=p->property("encrypted").toBool();
+    const bool volumeSet=rev.startsWith("set1:")&&p->property("summary").toJsonObject().contains("volumeBytes");
+    if(action=="revolume"&&!volumeSet){notice(this,tr("Open the first volume of a .7z.001 or .zip.001 archive."));return;}
+    if(volumeSet && action=="external"){notice(this,tr("Use F4 to edit a file in a split archive."));return;}
     if(!canModifyArchive(p)){
         notice(this,tr("This archive cannot be changed safely. Extract it to a new folder instead."));return;
     }
@@ -240,7 +247,12 @@ void MainWindow::archiveAction(Panel *p,const QString &action,QStringList source
     const auto chain=p->property("chain").toJsonArray();
     QJsonObject req{{"op","update"},{"action",action},{"paths",QJsonArray{file}},
                     {"prefix",prefix},{"revision",rev},{"protected",encrypted},{"chain",chain}};
-    if(action=="rekey"){startJob(req);return;}
+    if(volumeSet){
+        req["setPanel"]=p==m_left?1:2;
+        req["sourceVolumes"]=p->property("summary").toJsonObject()["volumes"];
+        req["sourceUnit"]=p->property("summary").toJsonObject()["volumeBytes"];
+    }
+    if(action=="rekey"||action=="revolume"){startJob(req);return;}
     QJsonArray members;
     if(action=="rename" || action=="edit" || action=="external" || action=="delete") {
         for(const auto &row:p->selectedRows()){
@@ -389,7 +401,7 @@ void MainWindow::editText(QJsonObject req,QByteArray bytes) {
     view->setPlainText(text);layout->addWidget(view);
     auto *buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel,dlg);
     auto *save=buttons->button(QDialogButtonBox::Save);
-    save->setText(tr("Save to archive"));save->setObjectName("saveMember");
+    save->setText(req.contains("setPanel")?tr("Save as new set…"):tr("Save to archive"));save->setObjectName("saveMember");
     buttons->button(QDialogButtonBox::Cancel)->setText(tr("Cancel"));
     layout->addWidget(buttons);
     connect(buttons,&QDialogButtonBox::rejected,dlg,&MemberEditor::reject);
@@ -456,6 +468,52 @@ void MainWindow::jobEnded(){
         auto next=m_pending.takeFirst();startJob(next.req,nullptr,false,next.row);
     });
 }
+bool MainWindow::chooseVolumeCopy(QJsonObject &req){
+    const auto path=req.value("paths").toArray().at(0).toString();
+    const QFileInfo original(path);
+    auto *parent=QApplication::activeModalWidget();
+    QDialog d(parent?parent:this);d.setObjectName("volumeCopyDialog");d.setWindowTitle(tr("Save as new set…"));
+    d.setMinimumWidth(650);auto *form=new QFormLayout(&d);
+    auto *hint=new QLabel(tr("A new folder will be created beside the original volumes. The original set will not be changed."),&d);
+    hint->setWordWrap(true);form->addRow(hint);
+    auto *source=new QLabel(original.fileName(),&d);source->setTextFormat(Qt::PlainText);source->setWordWrap(true);
+    form->addRow(tr("First volume:"),source);
+    const auto bytes=req.value("sourceUnit").toVariant().toLongLong();
+    auto *details=new QLabel(tr("%1 volume(s) · first volume: %2 bytes").arg(req.value("sourceVolumes").toInt()).arg(QLocale().toString(bytes)),&d);
+    details->setWordWrap(true);form->addRow(tr("Current set:"),details);
+    auto *dir=new QLabel(original.absolutePath(),&d);dir->setTextFormat(Qt::PlainText);dir->setWordWrap(true);
+    form->addRow(tr("Location:"),dir);
+    auto *folder=new QLineEdit(&d);folder->setObjectName("setFolder");
+    auto prefix=original.completeBaseName().left(54);
+    if(prefix.startsWith('.'))prefix.prepend("archive-");
+    prefix+="-copy";
+    for(int i=1;i<=1000;++i){
+        const auto candidate=i==1?prefix:prefix+"-"+QString::number(i);
+        const QFileInfo dest(original.absoluteDir(),candidate);
+        if(!dest.exists()&&!dest.isSymLink()){folder->setText(candidate);break;}
+    }
+    folder->selectAll();form->addRow(tr("New folder:"),folder);
+    auto *unit=new QSpinBox(&d);unit->setObjectName("setVolumeMiB");unit->setRange(0,1048576);
+    unit->setSpecialValueText(tr("Keep first volume size"));unit->setValue(0);
+    form->addRow(tr("Volume size (MiB):"),unit);
+    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel,&d);
+    auto *save=buttons->button(QDialogButtonBox::Save);save->setObjectName("saveSet");save->setText(tr("Save copy"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(tr("Cancel"));form->addRow(buttons);
+    connect(buttons,&QDialogButtonBox::rejected,&d,&QDialog::reject);
+    connect(buttons,&QDialogButtonBox::accepted,&d,[&]{
+        const auto name=folder->text().trimmed();
+        if(!validLeaf(name)||name.startsWith('.')||name.toUtf8().size()>255||name.contains('\\')||
+           QRegularExpression(R"(\.(7z|zip)\.[0-9]{3,}$)",QRegularExpression::CaseInsensitiveOption).match(name).hasMatch()){
+            notice(&d,tr("Invalid name"));return;
+        }
+        const QFileInfo out(original.absoluteDir(),name);
+        if(out.exists()||out.isSymLink()){notice(&d,tr("Output already exists. Choose a new name."));return;}
+        d.accept();
+    });
+    folder->setFocus();if(d.exec()!=QDialog::Accepted)return false;
+    req["setFolder"]=folder->text().trimmed();req["volumeMiB"]=unit->value();return true;
+}
+
 void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queued) {
     const auto op = req["op"].toString();
     if(op=="list"||op=="extract"||op=="test"||op=="preview"||op=="search"){
@@ -487,6 +545,10 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
     }
     std::shared_ptr<UpdateWorkspace> workspace;
     if(op=="update"){
+        if(req.contains("setPanel")&&!chooseVolumeCopy(req)){
+            if(req["action"]=="edit")emit editFinished(false);
+            return;
+        }
         if(req["protected"].toBool()&&!requestArchiveSecret(req)){
             if(req["action"]=="edit")emit editFinished(false);
             return;
@@ -616,6 +678,7 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
             const auto items=result->value("items").toArray();
             const auto rev=result->value("revision").toString();
             if (target && target->property("pending").toString()==token) {
+                target->setProperty("pending",QString());
                 target->setProperty("outer",req["outer"].toBool());
                 bool encrypted=tried;
                 for(auto item:items)encrypted|=item.toObject()["encrypted"].toBool();
@@ -624,7 +687,19 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
                 target->setProperty("summary",result->value("summary").toObject());
                 target->showArchive(file,items,rev,req["chain"].toArray(),req["prefix"].toString());
             }
-            if(op=="update"){
+            if(op=="update"&&req.contains("setPanel")){
+                auto *p=req.value("setPanel").toInt()==1?m_left:m_right;
+                const auto copy=result->value("output").toString();
+                if(!copy.isEmpty()&&p->model()->archivePath()==file&&p->property("pending").toString().isEmpty()&&
+                   p->property("revision").toString()==req.value("revision").toString()&&
+                   p->property("chain").toJsonArray().isEmpty()&&!p->property("outer").toBool()){
+                    p->setProperty("summary",result->value("summary").toObject());
+                    p->setProperty("encrypted",false);
+                    p->showArchive(copy,items,rev,{},p->model()->prefix());
+                    Sez7::Settings::instance().trackArchive(copy);
+                }
+                for(auto *panel:{m_left,m_right})if(panel->model()->archivePath().isEmpty())panel->model()->refresh();
+            }else if(op=="update"){
                 for(auto *p:{m_left,m_right}) {
                     if(p->model()->archivePath()==file){
                         p->setProperty("pending",QString());
@@ -691,6 +766,8 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
         if(op=="search")emit archiveSearchFinished(req.value("ticket").toString(),*result,ok&&!cancelled);
         if(op=="update" && req["action"]=="edit")emit editFinished(ok);
         statusBar()->showMessage(ok && req["action"]=="rekey" ? tr("Archive password changed.") : ok ? (op=="test"?tr("OK: %1").arg(QFileInfo(file).fileName()):tr("Ready")) : tr("Operation not completed"));
+        if(ok && op=="update" && req.contains("setPanel"))
+            statusBar()->showMessage(tr("New volume set: %1").arg(result->value("output").toString()));
         if (cli) qApp->exit(ok ? 0 : 1);
     };
     connect(proc,QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),this,

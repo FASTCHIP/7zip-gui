@@ -368,6 +368,52 @@ int main(int argc, char **argv) {
         d->accept();
     });
     imagePoll.start(40);imgPanel->openSelected();CHECK(waitUntil([&]{return imageOK;}));imagePoll.stop();
+    {
+        auto *repart=window.findChild<QAction*>("splitSetCopy");CHECK(repart);
+        const auto src=dir.filePath("vol.txt"),pad=dir.filePath("padding.dat"),base=dir.filePath("dataset.7z");
+        CHECK(create(src,"Before")&&create(pad,QByteArray(1200000,'Z')));
+        const auto seven=QCoreApplication::applicationDirPath()+"/7zz";
+        CHECK(QProcess::execute(seven,{"a","-mx0","-v1m","-bso0","--",base,src,pad})==0);
+        const QString first=base+".001",second=base+".002";
+        const auto oldFirst=read(first),oldSecond=read(second);CHECK(oldFirst.size()==1048576&&!oldSecond.isEmpty());
+        auto *active=window.leftPanel();active->navigateTo(first);
+        CHECK(waitUntil([&]{return active->model()->archivePath()==first;}));
+        right->navigateTo(first);CHECK(waitUntil([&]{return right->model()->archivePath()==first;}));
+        active->focusView();active->deselectAllItems();active->markMatching(true,false,"vol.txt");app.processEvents();
+        CHECK(active->selectedRows().size()==1);
+        editAction->trigger();
+        CHECK(waitUntil([&]{auto *d=app.activeModalWidget();return d&&d->findChild<QPlainTextEdit*>("archiveEditor");}));
+        auto *dlg=app.activeModalWidget();auto *view=dlg->findChild<QPlainTextEdit*>("archiveEditor");
+        CHECK(view->toPlainText()=="Before");view->setPlainText("After");
+        auto *save=dlg->findChild<QPushButton*>("saveMember");CHECK(save);
+        bool prompt=false;
+        auto choose=[&](QString folder,bool accept,int mib){
+            prompt=false;
+            QTimer::singleShot(90,&window,[&,folder,accept,mib]{
+                auto *d=qobject_cast<QDialog*>(app.activeModalWidget());if(!d)return;
+                auto *name=d->findChild<QLineEdit*>("setFolder");auto *unit=d->findChild<QSpinBox*>("setVolumeMiB");
+                if(!name||!unit){if(d!=dlg)d->reject();return;}
+                prompt=unit->value()==0;name->setText(folder);unit->setValue(mib);
+                if(qEnvironmentVariableIsSet("ABOUT_SHOT_DIR"))d->grab().save(qEnvironmentVariable("ABOUT_SHOT_DIR")+"/volumes11.png");
+                if(accept)d->findChild<QPushButton*>("saveSet")->click();else d->reject();
+            });
+        };
+        choose("cancel-set",false,0);save->click();CHECK(prompt&&save->isEnabled()&&!view->isReadOnly()&&view->toPlainText()=="After");
+        CHECK(!QFileInfo::exists(dir.filePath("cancel-set"))&&read(first)==oldFirst&&read(second)==oldSecond);
+        choose("changed-set",true,0);save->click();CHECK(prompt);
+        const auto changed=dir.filePath("changed-set/dataset.7z.001");
+        CHECK(waitUntil([&]{return !app.activeModalWidget()&&active->model()->archivePath()==changed;}));
+        CHECK(right->model()->archivePath()==first&&read(first)==oldFirst&&read(second)==oldSecond);
+        CHECK(active->property("revision").toString().startsWith("set1:")&&QFileInfo::exists(changed));
+        CHECK(dir.mkdir("verify-set")&&QProcess::execute(seven,{"x","-bso0","-y","-o"+dir.filePath("verify-set"),"--",changed})==0);
+        CHECK(read(dir.filePath("verify-set/vol.txt"))=="After" && read(dir.filePath("verify-set/padding.dat"))==read(pad));
+        active->focusView();app.processEvents();choose("larger",true,2);repart->trigger();CHECK(prompt);
+        const auto resized=dir.filePath("changed-set/larger/dataset.7z.001");
+        CHECK(waitUntil([&]{return active->model()->archivePath()==resized;}));
+        CHECK(read(resized)==read(changed)+read(dir.filePath("changed-set/dataset.7z.002")));
+        CHECK(right->model()->archivePath()==first&&active->property("summary").toJsonObject()["volumes"].toInt()==1);
+        CHECK(dir.entryList({".7zip-*"},QDir::AllEntries|QDir::Hidden).isEmpty());
+    }
     auto *bench=window.findChild<QAction*>("benchmarkAction");
     auto *hashAction=window.findChild<QAction*>("checksumSHA-512");
     CHECK(bench && hashAction && window.findChild<QAction*>("archiveUpdateMode"));
