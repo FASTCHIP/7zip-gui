@@ -666,6 +666,28 @@ void pump(QFile &from, QFile &to, qint64 &cap) {
     }
 }
 // Raw split parts are not archives. Never overwrite or merge with an old sequence.
+// Each rename is no-replace. A failure half way removes exactly the volumes
+// this call published (inode verified), never a foreign file that appeared
+// later. The publication is a compensating rollback, not an atomic swap.
+void publishVolumes(const List &from, const List &to) {
+    struct Moved { Str path; dev_t dev; ino_t ino; };
+    QVector<Moved> moved;
+    for (int i = 0; i < from.size(); ++i) {
+        struct stat st{};
+        check(!::lstat(from.at(i).toUtf8(), &st) && S_ISREG(st.st_mode), "sequence");
+        if (::renameat2(AT_FDCWD, from.at(i).toUtf8(), AT_FDCWD, to.at(i).toUtf8(), RENAME_NOREPLACE)) {
+            const int failure = errno;
+            for (int j = moved.size() - 1; j >= 0; --j) {
+                struct stat now{};
+                if (!::lstat(moved[j].path.toUtf8(), &now) && S_ISREG(now.st_mode) &&
+                    now.st_dev == moved[j].dev && now.st_ino == moved[j].ino)
+                    ::unlink(moved[j].path.toUtf8());
+            }
+            throw (failure == EEXIST || failure == ENOTEMPTY) ? "occupied" : "io";
+        }
+        moved.append({to.at(i), st.st_dev, st.st_ino});
+    }
+}
 void parts(const Str &source, const Str &dest, const Str &stage, qint64 unit, bool join) {
     check(remember(source), "path");
     const Str name = bn(source);
@@ -724,11 +746,13 @@ void parts(const Str &source, const Str &dest, const Str &stage, qint64 unit, bo
     }
     if(join){check(output.flush());output.close();check(list(parent)==files,"changed");}
     verifyInputs();
-    // Each rename is no-replace. Don't interrupt the short publication loop on user cancel.
-    for(int i=1;i<=(join?1:index);++i){
-        const Str target=join?stem:number(i);
-        if(renameat2(AT_FDCWD,(stage+"/"+target).toUtf8(),AT_FDCWD,(dest+"/"+target).toUtf8(),RENAME_NOREPLACE))
-            throw "occupied";
+    // Don't interrupt the short publication loop on user cancel; a failure rolls
+    // back only the volumes this request already moved.
+    if(join)publishVolumes(List{stage+"/"+stem},List{dest+"/"+stem});
+    else{
+        List from,to;
+        for(int i=1;i<=index;++i){from.append(stage+"/"+number(i));to.append(dest+"/"+number(i));}
+        publishVolumes(from,to);
     }
 }
 Obj compareFiles(List paths){
@@ -1117,12 +1141,12 @@ Obj job(Obj r) {
             const auto created=NumberedSet::scan(QDir(stage).filePath(name+".001"),false);
             check(created.files.size()==children(stage).size(),"verify");
             freeVolumeNames(dest,name);
+            List from,to;
             for(int i=created.files.size()-1;i>=0;--i){
-                const auto &src=created.files.at(i);
-                const auto dst=QDir(dest).filePath(bn(src));
-                if(::renameat2(AT_FDCWD,src.toUtf8(),AT_FDCWD,dst.toUtf8(),RENAME_NOREPLACE))
-                    throw errno==EEXIST?"occupied":"io";
+                from.append(created.files.at(i));
+                to.append(QDir(dest).filePath(bn(created.files.at(i))));
             }
+            publishVolumes(from,to);
             return {{"skipped",0},{"volumes",created.files.size()}};
         }
         auto files = children(stage);

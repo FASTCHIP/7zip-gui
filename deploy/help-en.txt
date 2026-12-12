@@ -10,7 +10,7 @@ F5 copies local items or extracts selected entries. F6 moves local items. Cancel
 
 Open Inside * shows the outer compressed TAR layer. Open Inside # shows the parser report, not an extractable tree. Normal testing verifies the inner TAR too.
 
-Split creates raw numbered parts. Combine starts at .001, refuses numbering gaps and never replaces an existing output. A missing last part cannot be detected without a reference. Check with SHA-256 or Compare. Comparison reports the first different byte, counting from zero.
+Split creates raw numbered parts. Combine starts at .001, refuses numbering gaps and never replaces an existing output. A missing last part cannot be detected without a reference. Check with SHA-256 or Compare. Comparison reports the first different byte, counting from zero. If publishing the set stops because a name is taken, the parts written by that run are removed and other files are left untouched. Parts are published one by one, not as an atomic swap.
 
 Comments use user.comment on local files. Linux extended attributes are not NTFS streams. Symbolic links use absolute paths. Hard links require the same filesystem.
 
