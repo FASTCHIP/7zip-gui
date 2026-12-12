@@ -347,6 +347,7 @@ struct Archive {
         check(a->GetNumberOfItems(&n) == S_OK, "listing");
         check(n <= UInt32(count), "limit");
         QSet<Str> seen;
+        seen.reserve(int(n));entries.reserve(int(n));
         int chars = 0;
         for (UInt32 i = 0; i < n; i++) {
             Entry e;
@@ -388,8 +389,15 @@ struct Archive {
                     11644473600LL;
             check(e.path.size() <= 4096 && (chars += e.path.size()) <= 4000000 && e.path.count('/') < 128,
                   "limit");
-            for (auto &part : e.path.split('/'))
-                leaf(part);
+            check(!e.path.isEmpty()&&!e.path.contains(QChar(0)),"path");
+            for(int start=0;;){
+                int slash=e.path.indexOf('/',start);
+                const int end=slash<0?e.path.size():slash;
+                auto part=e.path.midRef(start,end-start);
+                check(!part.isEmpty()&&part!="."&&part!="..","path");
+                if(slash<0)break;
+                start=slash+1;
+            }
             check(!seen.contains(e.path), "path");
             seen.insert(e.path);
             entries.append(e);
@@ -397,41 +405,41 @@ struct Archive {
     }
     void unpack(Str pw, Str base, List members, qint64 cap, int count, QByteArray *preview = nullptr, QMap<Str,QByteArray> *hashes = nullptr) {
         QVector<UInt32> indices;
-        QSet<Str> nodes;
+        // Entries are already unique. Count only implicit ancestor directories
+        // separately; avoid a second full table of paths for whole-archive tests.
+        QSet<Str> parents;
         qint64 sum = 0;
         QSet<Str> selected(members.begin(), members.end());
         auto missing = selected;
-        for (int i = 0; i < entries.size(); i++) {
-            const auto &e = entries[i];
-            Str prefix;
-            bool include = members.isEmpty();
-            List parts = e.path.split('/');
-            for (auto &part : parts) {
-                if (!prefix.isEmpty())
-                    prefix += '/';
-                prefix += part;
-                if (selected.contains(prefix)) {
-                    missing.remove(prefix);
-                    include = true;
+        indices.reserve(entries.size());
+        for (int i = 0; i < entries.size(); ++i) {
+            const auto &e=entries.at(i);
+            if(!selected.isEmpty()){
+                bool include=false;
+                for(int end=e.path.size();end>0;end=e.path.lastIndexOf('/',end-1)){
+                    const Str key=e.path.left(end);
+                    if(selected.contains(key)){missing.remove(key);include=true;}
                 }
+                if(!include)continue;
             }
-            if (!include)
-                continue;
-            check(!e.link, "special");
-            check(!e.encrypted || !pw.isEmpty(), "password");
-            check(e.size <= cap - sum, "limit");
-            if (e.size > 0)
-                sum += e.size;
-            while (!prefix.isEmpty()) {
-                nodes.insert(prefix);
-                check(nodes.size() <= count, "limit");
-                int j = prefix.lastIndexOf('/');
-                if (j < 0)
-                    break;
-                prefix.truncate(j);
+            check(!e.link,"special");
+            check(!e.encrypted || !pw.isEmpty(),"password");
+            check(e.size<=cap-sum,"limit");
+            if(e.size>0)sum+=e.size;
+            for(int slash=e.path.lastIndexOf('/');slash>0;slash=e.path.lastIndexOf('/',slash-1)){
+                const Str folder=e.path.left(slash);
+                if(parents.contains(folder))break;
+                parents.insert(folder);
+                check(parents.size()<=count,"limit");
             }
             indices.append(i);
         }
+        for(auto index:indices){
+            const auto &e=entries.at(index);
+            if(e.folder)parents.remove(e.path);else check(!parents.contains(e.path),"path");
+        }
+        check(indices.size()<=count-parents.size(),"limit");
+        parents.clear();
         check(missing.isEmpty(), "changed");
         if (preview) {
             check(base.isEmpty() && members.size()==1 && indices.size()==1, "single");
@@ -960,15 +968,29 @@ Obj job(Obj r) {
             pub.put(stage + "/" + f, dest + "/" + f);
     } else {
         check((viewing || testing || op == "list" || op == "extract") && QFileInfo(first).isFile(), "path");
-        int count = qBound(1, r["count"].toInt(50000), 50000);
-        qint64 cap = qMin(maxBytes, qint64(r["limit"].toDouble(maxBytes)));
-        check(cap > 0, "limit");
+        // The extraction envelope is opt-in. Per-request limits (preview, drag)
+        // may only reduce it; editing and volume addressing keep independent caps.
+        const auto setting=[&](const char *key,int fallback,int low,int high){
+            if(!r.contains(key))return fallback;
+            const int v=r.value(key).toInt(-1);
+            check(v>=low && v<=high,"limit");return v;
+        };
+        const int maxEntries=setting("allowEntries",50000,1000,200000);
+        const int count=qMin(maxEntries,setting("count",maxEntries,1,200000));
+        const qint64 ceiling=qint64(setting("allowGiB",16,1,256))<<30;
+        const qint64 reserve=qint64(setting("reserveMiB",64,64,4096))<<20;
+        qint64 cap=ceiling;
+        if(r.contains("limit")){
+            const auto v=r.value("limit").toDouble(-1);
+            check(v>=1&&v<=double(256LL<<30)&&v==double(qint64(v)),"limit");
+            cap=qMin(cap,qint64(v));
+        }
         if (first.endsWith(".001")) {
             Str prefix = first.chopped(3);
             Str joined = temp.filePath(bn(first.chopped(4)));
             QFile out(joined);
             check(out.open(QIODevice::NewOnly | QIODevice::WriteOnly));
-            qint64 left = qMin(maxBytes, QStorageInfo(temp.path()).bytesAvailable() - (64LL << 20));
+            qint64 left = qMin(ceiling,QStorageInfo(temp.path()).bytesAvailable()-reserve);
             for (int i = 1; i <= 50000; i++) {
                 Str file = prefix + Str("%1").arg(i, 3, 10, QChar('0'));
                 if (!exists(file))
@@ -987,12 +1009,12 @@ Obj job(Obj r) {
         const List chain=strings(r["chain"]);
         check(chain.size()<=8,"limit");
         std::unique_ptr<Archive> inner;
-        qint64 layerBudget=maxBytes;
+        qint64 layerBudget=ceiling;
         for (int depth=0;depth<=chain.size();++depth) {
         const bool outer = depth==0 && r["outer"].toBool();
         Str scratch=temp.filePath(Str("level-%1").arg(depth));
         check(QDir().mkdir(scratch));
-        auto available=[&]{return qMin(qMin(cap,layerBudget),QStorageInfo(scratch).bytesAvailable()-(64LL<<20));};
+        auto available=[&]{return qMin(qMin(cap,layerBudget),QStorageInfo(scratch).bytesAvailable()-reserve);};
         bool tarOnly = false;
         if (!codec(first).isEmpty()) {
             Str name = QFileInfo(first).completeBaseName();
@@ -1025,8 +1047,9 @@ Obj job(Obj r) {
                     return raster?rasterPreview(bytes):Obj{{"preview",Str::fromLatin1(bytes.toBase64())}};
                 }
                 check(selected.isEmpty() || selected.contains(name), "changed");
-                filter(codec(first), first, stage + "/" + name, -1,
-                       qMin(cap, QStorageInfo(dest).bytesAvailable() - (64LL << 20)));
+                const auto room=qMin(cap,QStorageInfo(dest).bytesAvailable()-reserve);
+                check(room>0,"limit");
+                filter(codec(first),first,stage+"/"+name,-1,room);
                 verifyInputs();
                 pub.put(stage + "/" + name, dest + "/" + name);
                 return {{"skipped", pub.skipped}};
@@ -1085,7 +1108,7 @@ Obj job(Obj r) {
             return {{"items",archiveItems(*inner)},{"revision",revision(paths.first())},
                     {"summary",archiveSummary(*inner,packed,volumes)}};
         }
-        cap = qMin(cap, QStorageInfo(stage).bytesAvailable() - (64LL << 20));
+        cap = qMin(cap, QStorageInfo(stage).bytesAvailable()-reserve);
         check(cap > 0, "limit");
         inner->unpack(pw, stage, strings(r["members"]), cap, count);
         verifyInputs();

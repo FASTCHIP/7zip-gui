@@ -500,7 +500,7 @@ void MainWindow::createMenus() {
     tools->addSeparator();
     addAction(tools,tr("Desktop integration…"),QKeySequence(Qt::CTRL+Qt::ALT+Qt::Key_I),
               [this]{desktopIntegration();})->setObjectName("desktopIntegration");
-    addAction(tools, tr("&Options..."), QKeySequence(), [this] { toolsOptions(); });
+    addAction(tools, tr("&Options..."), QKeySequence(), [this] { toolsOptions(); })->setObjectName("optionsAction");
     addAction(tools, tr("&Benchmark"), QKeySequence(), [this] { toolsBenchmark(); });
 
     // --- Help ---
@@ -899,6 +899,22 @@ void MainWindow::toolsOptions() {
     form->addRow(QString(), hiddenCheck);
 
     outer->addWidget(appearance);
+    auto *guard=new QGroupBox(tr("Extraction and testing limits"),&dialog);
+    auto *guardLayout=new QFormLayout(guard);
+    const auto limits=Settings::instance().limits();
+    auto spin=[&](QString key,QString label,int low,int high,int step){
+        auto *box=new QSpinBox(guard);box->setObjectName(key);box->setRange(low,high);
+        box->setSingleStep(step);box->setValue(limits[key].toInt());guardLayout->addRow(label,box);return box;
+    };
+    auto *limitGiB=spin("allowGiB",tr("Unpacked data (GiB):"),1,256,1);
+    auto *limitCount=spin("allowEntries",tr("Files and folders:"),1000,200000,1000);
+    auto *reserve=spin("reserveMiB",tr("Free space reserve (MiB):"),64,4096,64);
+    auto *defaults=new QPushButton(tr("Restore safe defaults"),guard);defaults->setAutoDefault(false);
+    connect(defaults,&QPushButton::clicked,&dialog,[=]{limitGiB->setValue(16);limitCount->setValue(50000);reserve->setValue(64);});
+    auto *hint=new QLabel(tr("Raise limits only for trusted archives. Editing, preview and drag-and-drop have separate limits."),guard);
+    hint->setWordWrap(true);hint->setMinimumHeight(4*hint->fontMetrics().lineSpacing());
+    guardLayout->addRow(hint);guardLayout->addRow(defaults);
+    outer->addWidget(guard);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     outer->addWidget(buttons);
@@ -914,6 +930,7 @@ void MainWindow::toolsOptions() {
     settings.setUiScalePercent(scaleCombo->currentData().toInt());
     settings.setFontSizePt(fontSpin->value());
     settings.setShowHiddenFiles(hiddenCheck->isChecked());
+    settings.setLimits(limitGiB->value(),limitCount->value(),reserve->value());
 
     // Apply live.
     Theme::apply(Theme::resolveDark(settings.themeMode()));

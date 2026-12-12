@@ -318,6 +318,32 @@ static QString previewText(const QByteArray &bytes) {
     return hex;
 }
 
+namespace {
+// The GUI owns a private container, the worker creates its staging directory
+// inside. Never scan for abandoned workspaces or clean up another job.
+class UpdateWorkspace {
+    QTemporaryDir directory;
+    struct stat identity{};
+    bool active=false;
+public:
+    explicit UpdateWorkspace(const QString &archive):
+        directory(QFileInfo(archive).absolutePath()+"/.7zip-session-XXXXXX") {
+        if(!directory.isValid())return;
+        directory.setAutoRemove(false);
+        active=!::lstat(directory.path().toUtf8(),&identity)&&S_ISDIR(identity.st_mode)&&
+               identity.st_uid==geteuid()&&!(identity.st_mode&0077);
+    }
+    QString path() const {return active?directory.path():QString();}
+    void finish(){
+        if(!active)return;
+        active=false;
+        struct stat now{};
+        if(!::lstat(directory.path().toUtf8(),&now) && now.st_dev==identity.st_dev &&
+           now.st_ino==identity.st_ino && now.st_uid==identity.st_uid && S_ISDIR(now.st_mode))directory.remove();
+    }
+    ~UpdateWorkspace(){finish();}
+};
+}
 void MainWindow::jobEnded(){
     --m_jobs;
     if(!m_jobs&&!m_pending.isEmpty())QTimer::singleShot(0,this,[this]{
@@ -327,7 +353,10 @@ void MainWindow::jobEnded(){
 }
 void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queued) {
     const auto op = req["op"].toString();
-
+    if(op=="list"||op=="extract"||op=="test"||op=="preview"){
+        const auto limits=Sez7::Settings::instance().limits();
+        for(auto it=limits.begin();it!=limits.end();++it)req[it.key()]=it.value();
+    }
     const auto paths = req["paths"].toArray();
     const QString file = paths.at(0).toString();
     const QString title = op=="update" ? tr("Updating archive") : op=="preview" ? tr("Preview") : op=="split" ? tr("&Split file...") : op=="combine" ? tr("Com&bine files...") :
@@ -349,6 +378,15 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
             m_manager->recount();m_manager->display(true);
         }else statusBar()->showMessage(tr("Wait for the operation or cancel it first."));
         return;
+    }
+    std::shared_ptr<UpdateWorkspace> workspace;
+    if(op=="update"){
+        workspace=std::make_shared<UpdateWorkspace>(file);
+        if(workspace->path().isEmpty()){
+            if(req["action"]=="edit")emit editFinished(false);
+            notice(this,tr("Cannot create a private working directory next to the archive."));return;
+        }
+        req["workspace"]=workspace->path();
     }
     auto *proc = new JobProcess(this);
     const bool single=cli || (op=="update"&&QApplication::activeModalWidget());
@@ -394,6 +432,7 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
         if (proc->property("finishedOnce").toBool()) return;
         proc->setProperty("finishedOnce",true);
         drain();
+        if(workspace)workspace->finish();
         const bool cancelled = dlg->isCancelled();
         proc->deleteLater();
         const QString error = result->value("error").toString();
@@ -434,7 +473,9 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
                 {"changed",tr("Source changed during operation.")},
                 {"size",tr("Unpacked size mismatch.")}, {"encryption",tr("Encryption verification failed.")}
             };
-            notice(this,messages.value(error,tr("Failed")+": "+error+" "+result->value("detail").toString()));
+            auto *parent=QApplication::activeModalWidget();
+            notice(parent?parent:this,error.isEmpty()?tr("The operation stopped unexpectedly. Check the destination before retrying."):
+                   messages.value(error,tr("Failed")+": "+error+" "+result->value("detail").toString()));
         } else if (ok) {
             const auto items=result->value("items").toArray();
             const auto rev=result->value("revision").toString();

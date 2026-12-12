@@ -48,6 +48,20 @@ QJsonObject Settings::compression(bool multi) const {
 void Settings::setCompression(bool multi,const QJsonObject &options) {
     cs().setValue(multi?"compression/multi":"compression/last",QJsonDocument(tuning(options)).toJson(QJsonDocument::Compact));
 }
+QJsonObject Settings::limits() const {
+    const auto read=[](const QString &key,int fallback,int low,int high){
+        const int v=cs().value("limits/"+key,fallback).toInt();
+        return v>=low && v<=high?v:fallback;
+    };
+    return {{"allowGiB",read("sizeGiB",16,1,256)},
+            {"allowEntries",read("items",50000,1000,200000)},
+            {"reserveMiB",read("reserveMiB",64,64,4096)}};
+}
+void Settings::setLimits(int gib,int entries,int reserveMiB){
+    cs().setValue("limits/sizeGiB",gib);
+    cs().setValue("limits/items",entries);
+    cs().setValue("limits/reserveMiB",reserveMiB);
+}
 int Settings::splitSize() const {return qBound(1,cs().value("compression/splitMiB",100).toInt(),1048576);}
 void Settings::setSplitSize(int mib){cs().setValue("compression/splitMiB",mib);}
 bool Settings::toolbar(const QString &key,bool fallback) const {return cs().value("toolbar/"+key,fallback).toBool();}

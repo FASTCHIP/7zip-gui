@@ -101,7 +101,16 @@ Obj changeArchive(const Str &file, const Obj &r) {
     check(type == "7z" ? magic.startsWith(QByteArray::fromHex("377abcaf271c"))
                        : (magic.startsWith("PK\003\004") || magic.startsWith("PK\005\006")),
           "readonly");
-    QTemporaryDir tmp(original.absolutePath() + "/.7zip-change-XXXXXX");
+    Str parentPath=original.absolutePath();
+    if(r.contains("workspace")){
+        const Str path=r["workspace"].toString();
+        const QFileInfo dir(path);struct stat info{};
+        check(dir.absolutePath()==parentPath && dir.canonicalFilePath()==path &&
+              dir.fileName().startsWith(".7zip-session-") && !lstat(path.toUtf8(),&info) &&
+              S_ISDIR(info.st_mode) && info.st_uid==geteuid() && !(info.st_mode&0077),"readonly");
+        parentPath=path;
+    }
+    QTemporaryDir tmp(parentPath + "/.7zip-change-XXXXXX");
     check(tmp.isValid(), "readonly");
     const Str copy = tmp.filePath("update." + type), base = tmp.filePath("data");
     check(QDir().mkdir(base));

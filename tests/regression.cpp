@@ -123,6 +123,25 @@ int main(int argc, char **argv) {
     while (right->model()->archivePath().isEmpty() && wait.elapsed()<5000)
         app.processEvents(QEventLoop::AllEvents, 25);
     CHECK(right->model()->archivePath()==archive && right->model()->rowCount()==1);
+    auto *opt=window.findChild<QAction*>("optionsAction");CHECK(opt);
+    bool savedLimits=false;
+    QTimer::singleShot(100,[&]{
+        auto *d=qobject_cast<QDialog*>(app.activeModalWidget());if(!d)return;
+        auto *size=d->findChild<QSpinBox*>("allowGiB");auto *count=d->findChild<QSpinBox*>("allowEntries");
+        auto *reserve=d->findChild<QSpinBox*>("reserveMiB");
+        if(!size||!count||!reserve){d->reject();return;}
+        savedLimits=size->value()==16 && count->value()==50000 && reserve->value()==64;
+        size->setValue(17);count->setValue(60000);reserve->setValue(128);
+        if(qEnvironmentVariableIsSet("ABOUT_SHOT_DIR"))d->grab().save(qEnvironmentVariable("ABOUT_SHOT_DIR")+"/limits-ru.png");
+        d->accept();
+    });
+    opt->trigger();CHECK(savedLimits);
+    auto &limitsSettings=Sez7::Settings::instance();
+    CHECK(limitsSettings.limits()["allowGiB"].toInt()==17 && limitsSettings.limits()["allowEntries"].toInt()==60000 && limitsSettings.limits()["reserveMiB"].toInt()==128);
+    limitsSettings.setLimits(500,-1,0);
+    CHECK(limitsSettings.limits()["allowGiB"].toInt()==16 && limitsSettings.limits()["allowEntries"].toInt()==50000 && limitsSettings.limits()["reserveMiB"].toInt()==64);
+    limitsSettings.setLimits(16,50000,64);
+    wait.restart();while(wait.elapsed()<250)app.processEvents(QEventLoop::AllEvents,20);
     auto *integration=window.findChild<QAction*>("desktopIntegration");CHECK(integration);
     bool preferences=false;
     QTimer::singleShot(90,[&]{

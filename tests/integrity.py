@@ -33,3 +33,10 @@ with tempfile.TemporaryDirectory() as tmp:
             assert saved.read_bytes()==(b'original!' if change==saved else b'original')
     assert list(out.iterdir())==[saved]
     print('Nested TAR, test budget, stale selection and two concurrent changes: OK')
+    with zipfile.ZipFile(archive,'w') as z:z.writestr('folder/a/b',b'one')
+    reject(archive,'limit',count=2)
+    with zipfile.ZipFile(archive,'w') as z:z.writestr('folder',b'one');z.writestr('folder/inner',b'other')
+    reject(archive,'path')
+    for key in ('allowEntries','allowGiB','reserveMiB'):
+        for invalid in [0,-1,'bad',True,1.5,999999999]:reject(archive,'limit',**{key:invalid})
+    print('Implicit directory budget, file/folder conflict and invalid overrides OK')

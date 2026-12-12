@@ -33,6 +33,8 @@ public:
     void setProfiles(const QJsonObject &profiles);
     QJsonObject compression(bool multi) const;
     void setCompression(bool multi,const QJsonObject &options);
+    QJsonObject limits() const;
+    void setLimits(int gib,int entries,int reserveMiB);
     int splitSize() const;
     void setSplitSize(int mib);
     bool toolbar(const QString &key,bool fallback=true) const;
