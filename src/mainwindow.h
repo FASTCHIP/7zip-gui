@@ -46,13 +46,15 @@ private:
     void openSelectedWithSystem();
 
     // File
-    void fileOpenInside();
+    void fileOpenInside(bool outer=false);
     void fileOpenOutside();
     void fileRename();
     void fileDelete();
     void fileProperties();
     void fileCreateFolder();
     void fileCreateFile();
+    void fileUtility(const QString &op);
+    void markFiles(bool select, bool type);
     // 7zz backend operations
     QFileInfo firstSelectedInfo();
     void startJob(QJsonObject request, Panel *target = nullptr, bool cli = false);

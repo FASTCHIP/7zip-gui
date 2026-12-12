@@ -1,67 +1,45 @@
-# 7zip-gui — RPM skeleton (finalize in Phase 7).
-# Sources: build a tarball 7zip-gui-<version>.tar.gz with a single top-level
-# directory 7zip-gui-<version>/ (e.g. `git archive`) into ~/rpmbuild/SOURCES/.
 %global debug_package %{nil}
-
-Name:           7zip-gui
-Version:        0.3.0
-Release:        1%{?dist}
-Summary:        GUI replica of the 7-Zip File Manager for RED OS 8
-License:        GPL-3.0-or-later
-URL:            https://github.com/FASTCHIP/7zip-gui
-Source0:        %{name}-%{version}.tar.gz
-
-# 7zip provides /usr/bin/7zz — the archive backend (dependency from the repo).
-Requires:       7zip
-Requires:       qt5-qtbase
-Requires:       qt5-qtbase-gui
-Requires:       qt5-qtwayland
-Requires:       python3 >= 3.9
-Requires:       (python3-caja if caja)
-Requires:       (nemo-python if nemo)
-Requires:       (nautilus-python if nautilus)
-Requires:       (thunarx-python if Thunar)
-
-BuildRequires:  cmake
-BuildRequires:  gcc-c++
-BuildRequires:  make
-BuildRequires:  qt5-qtbase-devel
-
+%global _build_id_links none
+%global __provides_exclude_from ^%{_libexecdir}/7zip-gui/.*$
+%global __requires_exclude ^(libQt5.*|7z[.]so.*)$
+%global __brp_check_rpaths %{nil}
+Name: 7zip-gui
+Version: 1.0.0
+Release: 0.3.rc3%{?dist}
+Summary: Standalone archive manager for RED OS 8
+License: GPL-3.0-or-later AND LGPL-2.1-or-later AND LGPL-3.0-only AND GPL-2.0-or-later AND BSD-3-Clause AND BSD-2-Clause AND MIT AND LicenseRef-unRAR AND OFL-1.1 AND Bitstream-Vera
+URL: https://github.com/FASTCHIP/7zip-gui
+Source0: %{name}-%{version}.tar.gz
+BuildRequires: gcc-c++ make cmake python3 qt5-qtbase-devel qt5-qtwayland qt5-qtsvg glib2-devel
+BuildRequires: dejavu-sans-mono-fonts dejavu-sans-fonts google-noto-cjk-fonts-common google-noto-color-emoji-fonts
+ExclusiveArch: x86_64
 %description
-Faithful GUI replica of 7-Zip File Manager (7zFM.exe) for RED OS 8: two file
-panels, menu/toolbar following the official 7-zip.chm, archive operations via
-the system 7zip package (7zz CLI).
-
+Local archive operations with bundled 7-Zip, Qt and native desktop integrations.
 %prep
 %autosetup
-
 %build
-mkdir -p %{_target_platform}
-pushd %{_target_platform}
-%{__cmake} .. -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=%{_prefix}
-%{__make} %{?_smp_mflags}
-popd
-
+cmake -S . -B release -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF %{?extra_cmake}
+cmake --build release -j4
 %install
-pushd %{_target_platform}
-%{make_install}
-popd
-
+python3 packaging/bundle.py release %{buildroot}
 %files
 %{_bindir}/7zip-gui
+%{_libexecdir}/7zip-gui
 %{_datadir}/applications/7zip-gui.desktop
-%{_datadir}/icons/hicolor/32x32/apps/7zip-gui.png
-%{_datadir}/icons/hicolor/48x48/apps/7zip-gui.png
-%{_datadir}/fonts/7zip-gui
-%{_datadir}/7zip-gui/chm
-%{_datadir}/7zip-gui/worker.py
-%{_datadir}/caja-python/extensions/init_7zip.py
-%{_datadir}/nemo-python/extensions/init_7zip.py
-%{_datadir}/nautilus-python/extensions/init_7zip.py
-%{_datadir}/thunarx-python/extensions/init_7zip.py
+%{_datadir}/icons/hicolor/*/apps/7zip-gui.png
 %{_datadir}/kio/servicemenus/7zip-*.desktop
-
+%{_libdir}/caja/extensions-2.0/lib7zip-gui-caja.so
+%{_libdir}/nemo/extensions-3.0/lib7zip-gui-nemo.so
+%{_libdir}/nautilus/extensions-4/lib7zip-gui-nautilus.so
+%{_libdir}/thunarx-3/lib7zip-gui-thunarx.so
 %changelog
+* Sat Dec 12 2026 FASTCHIP - 1.0.0-0.3.rc3
+- File tools, internal help, independent artwork, Qt manifest and image tests
+* Sat Dec 12 2026 FASTCHIP - 1.0.0-0.2.rc2
+- Verify compound archives and detect stale sources and conflicts
+* Sat Dec 12 2026 FASTCHIP - 1.0.0-0.1.rc1
+- Standalone engine, codecs, Qt and native desktop modules
+
 * Sat Dec 12 2026 Hermes <hermes@localhost> - 0.3.0-1
 - Background jobs, AES, limits, navigation, copy and move, desktop adapters
 

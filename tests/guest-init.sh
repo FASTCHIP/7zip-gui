@@ -1,0 +1,22 @@
+#!/busybox sh
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin HOME=/root LANG=C.UTF-8
+/busybox mount -t devtmpfs devtmpfs /dev
+exec >/dev/console 2>&1
+/busybox mount -t proc proc /proc
+/busybox mount -t sysfs sys /sys
+trap 'echo END_GUEST; /busybox poweroff -f' EXIT
+set -e
+echo BOOT_RC3
+/busybox uname -a
+/busybox mount -t tmpfs -o size=1400m tmpfs /os
+/busybox mkdir -p /os/dev /os/proc /os/sys
+for i in dev proc sys;do /busybox mount --bind /$i /os/$i;done
+rpm --root /os --initdb
+rpm --root /os --import /key
+rpm --root /os -i /base/*.rpm
+/busybox chroot /os /bin/bash -ec 'cat /etc/os-release; rpm -qa | wc -l; ! rpm -qa | grep -E "^(7zip|qt5-|python3)" || exit 1'
+echo CLEAN_BASE_READY
+rpm --root /os -U /deps/*.rpm
+cp /archive.rpm /os/tmp/archive.rpm
+cp /tree.7z /os/tmp/tree.7z
+/busybox chroot /os /bin/bash -ec 'cd /tmp; rpm -iv archive.rpm; rpm -V 7zip-gui; rpm -q 7zip-gui; df -h /tmp; QT_QPA_PLATFORM=offscreen timeout 40 /usr/bin/7zip-gui extract-here /tmp/tree.7z; sha256sum folder/sub/*; test "$(cat folder/sub/*)" = hello; rpm -e 7zip-gui; test ! -e /usr/bin/7zip-gui; echo CLEAN_BOOT_PASS'

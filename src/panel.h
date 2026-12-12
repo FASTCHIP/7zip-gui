@@ -43,6 +43,7 @@ public:
     void selectAllItems();
     void deselectAllItems();
     void invertSelection();
+    void markMatching(bool select, bool type, const QString &mask = {});
 
     void renameSelected();
     void openSelected();

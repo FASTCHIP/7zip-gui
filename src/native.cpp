@@ -1,0 +1,957 @@
+// Archive operations run outside the GUI. A line of JSON in each direction.
+#include <QtCore>
+#include <sys/stat.h>
+#include <sys/prctl.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <signal.h>
+#include <zstd.h>
+#include "Common/MyWindows.h"
+#include "Common/MyInitGuid.h"
+#include "Common/MyCom.h"
+#include "7zip/Archive/IArchive.h"
+#include "7zip/IPassword.h"
+extern "C" HRESULT GetNumberOfFormats(UInt32 *);
+extern "C" HRESULT GetHandlerProperty2(UInt32, PROPID, PROPVARIANT *);
+extern "C" HRESULT CreateObject(const GUID *, const GUID *, void **);
+using Obj = QJsonObject;
+using Arr = QJsonArray;
+using Str = QString;
+using List = QStringList;
+namespace fs7 {
+constexpr qint64 maxBytes = 16LL << 30;
+static volatile sig_atomic_t stopped = 0;
+static void stop(int) { stopped = 1; }
+void check(bool ok, const char *why = "io") {
+    if (stopped)
+        throw "cancel";
+    if (!ok)
+        throw why;
+}
+// One worker handles one request. Remember files, not just names, across GUI prompts.
+struct Stamp {
+    struct stat value{};
+    bool matches(const Str &path) const {
+        struct stat now{};
+        return !::lstat(path.toUtf8(), &now) && value.st_dev == now.st_dev && value.st_ino == now.st_ino &&
+               value.st_size == now.st_size && value.st_ctim.tv_sec == now.st_ctim.tv_sec &&
+               value.st_ctim.tv_nsec == now.st_ctim.tv_nsec;
+    }
+};
+static QMap<Str, Stamp> inputs;
+bool remember(const Str &path) {
+    if (inputs.contains(path)) return inputs.value(path).matches(path);
+    Stamp stamp;
+    if (inputs.size() >= 50000 || ::lstat(path.toUtf8(), &stamp.value) || !S_ISREG(stamp.value.st_mode))
+        return false;
+    inputs.insert(path, stamp);
+    return true;
+}
+void verifyInputs() {
+    for (auto it = inputs.cbegin(); it != inputs.cend(); ++it)
+        check(it.value().matches(it.key()), "changed");
+}
+Obj receive() {
+    QByteArray data;
+    char buf[8192];
+    while (fgets(buf, sizeof buf, stdin)) {
+        data += buf;
+        check(data.size() < 8 * 1024 * 1024, "limit");
+        if (data.endsWith('\n'))
+            break;
+    }
+    check(!data.isEmpty(), "cancel");
+    return QJsonDocument::fromJson(data).object();
+}
+void send(Obj o) {
+    QByteArray bytes = QJsonDocument(o).toJson(QJsonDocument::Compact);
+    fwrite(bytes.data(), 1, bytes.size(), stdout);
+    puts("");
+    fflush(stdout);
+}
+List strings(QJsonValue v) {
+    List l;
+    for (auto e : v.toArray())
+        l << e.toString();
+    return l;
+}
+void leaf(Str s) {
+    check(!s.isEmpty() && s != "." && s != ".." && !s.contains('/') && !s.contains(QChar(0)), "path");
+}
+Str bn(Str p) { return QFileInfo(p).fileName(); }
+bool exists(Str s) {
+    QFileInfo f(s);
+    return f.isSymLink() || f.exists();
+}
+struct Prop : PROPVARIANT {
+    Prop() : PROPVARIANT{} {}
+    ~Prop() { VariantClear(this); }
+    Str text() const { return vt == VT_BSTR ? Str::fromWCharArray(bstrVal, SysStringLen(bstrVal)) : Str(); }
+};
+class Input final : public IInStream, public CMyUnknownImp {
+    Z7_IFACES_IMP_UNK_1(IInStream)
+    Z7_IFACE_COM7_IMP(ISequentialInStream)
+  public:
+    QFile f;
+};
+Z7_COM7F_IMF(Input::Read(void *data, UInt32 len, UInt32 *got)) {
+    auto n = f.read(static_cast<char *>(data), len);
+    if (got)
+        *got = n < 0 ? 0 : n;
+    return n < 0 || stopped ? E_ABORT : S_OK;
+}
+Z7_COM7F_IMF(Input::Seek(Int64 n, UInt32 origin, UInt64 *pos)) {
+    qint64 base = origin == 0 ? 0 : origin == 1 ? f.pos() : f.size();
+    if (origin > 2 || base < 0 || n < -base || n > INT64_MAX - base || !f.seek(base + n))
+        return E_FAIL;
+    if (pos)
+        *pos = f.pos();
+    return S_OK;
+}
+static bool passwordRequested = false;
+struct Secret {
+    Str pw;
+    HRESULT provide(BSTR *value) {
+        if (pw.isEmpty()) {
+            passwordRequested = true;
+            return E_ABORT;
+        }
+        *value = SysAllocString(pw.toStdWString().c_str());
+        return *value ? S_OK : E_FAIL;
+    }
+};
+class Opening final : public IArchiveOpenCallback,
+                      public IArchiveOpenVolumeCallback,
+                      public ICryptoGetTextPassword,
+                      public CMyUnknownImp,
+                      public Secret {
+    Z7_IFACES_IMP_UNK_3(IArchiveOpenCallback, IArchiveOpenVolumeCallback, ICryptoGetTextPassword)
+  public:
+    Str file;
+};
+Z7_COM7F_IMF(Opening::SetTotal(const UInt64 *, const UInt64 *)) { return stopped ? E_ABORT : S_OK; }
+Z7_COM7F_IMF(Opening::SetCompleted(const UInt64 *, const UInt64 *)) { return stopped ? E_ABORT : S_OK; }
+Z7_COM7F_IMF(Opening::GetProperty(PROPID id, PROPVARIANT *v)) {
+    v->vt = VT_EMPTY;
+    if (id == kpidName) {
+        v->bstrVal = SysAllocString(bn(file).toStdWString().c_str());
+        v->vt = VT_BSTR;
+    }
+    if (id == kpidSize) {
+        v->uhVal.QuadPart = QFileInfo(file).size();
+        v->vt = VT_UI8;
+    }
+    return S_OK;
+}
+Z7_COM7F_IMF(Opening::GetStream(const wchar_t *name, IInStream **stream)) {
+    *stream = nullptr;
+    Str next = Str::fromWCharArray(name);
+    static const QRegularExpression tail("(?:\\.part[0-9]+\\.rar|\\.rar|\\.r[0-9]+|\\.zip|\\.z[0-9]+)$",
+                                         QRegularExpression::CaseInsensitiveOption);
+    if (next.contains('/') || next.contains('\\') || !tail.match(next).hasMatch() ||
+        !tail.match(bn(file)).hasMatch() || Str(next).remove(tail) != bn(file).remove(tail))
+        return S_FALSE;
+    QFileInfo info(QFileInfo(file).absolutePath() + "/" + next);
+    if (!info.isFile() || info.isSymLink() || !remember(info.absoluteFilePath()))
+        return S_FALSE;
+    auto *p = new Input;
+    CMyComPtr<IInStream> input = p;
+    p->f.setFileName(info.absoluteFilePath());
+    if (!p->f.open(QIODevice::ReadOnly))
+        return S_FALSE;
+    *stream = input.Detach();
+    return S_OK;
+}
+Z7_COM7F_IMF(Opening::CryptoGetTextPassword(BSTR *v)) { return provide(v); }
+struct Entry {
+    Str path;
+    bool folder = false, link = false, encrypted = false;
+    qint64 size = -1, mtime = 0;
+};
+class Output final : public ISequentialOutStream, public CMyUnknownImp {
+  public:
+    Z7_IFACES_IMP_UNK_1(ISequentialOutStream)
+  public:
+    QFile f;
+    qint64 *budget = nullptr;
+    qint64 remaining = 0;
+    bool discard = false;
+    bool *overflow = nullptr;
+};
+Z7_COM7F_IMF(Output::Write(const void *data, UInt32 len, UInt32 *written)) {
+    if (written)
+        *written = 0;
+    if (stopped)
+        return E_ABORT;
+    if (len > *budget || len > remaining) {
+        *overflow = true;
+        return E_ABORT;
+    }
+    if (!discard && f.write(static_cast<const char *>(data), len) != len)
+        return E_FAIL;
+    *budget -= len;
+    remaining -= len;
+    if (written)
+        *written = len;
+    return S_OK;
+}
+class Extract final : public IArchiveExtractCallback,
+                      public ICryptoGetTextPassword,
+                      public CMyUnknownImp,
+                      public Secret {
+    Z7_IFACES_IMP_UNK_2(IArchiveExtractCallback, ICryptoGetTextPassword)
+    Z7_IFACE_COM7_IMP(IProgress)
+  public:
+    QVector<Entry> entries;
+    Str base;
+    qint64 budget = maxBytes;
+    bool bad = false, overflow = false;
+    int last = -1;
+    UInt64 total = 0;
+    CMyComPtr<ISequentialOutStream> current;
+};
+Z7_COM7F_IMF(Extract::CryptoGetTextPassword(BSTR *v)) { return provide(v); }
+Z7_COM7F_IMF(Extract::SetTotal(UInt64 n)) {
+    total = n;
+    return S_OK;
+}
+Z7_COM7F_IMF(Extract::SetCompleted(const UInt64 *n)) {
+    if (n && total && *n <= total) {
+        int pct = int(100.0 * (*n) / total);
+        if (last != pct) {
+            send({{"progress", pct}});
+            last = pct;
+        }
+    }
+    return stopped ? E_ABORT : S_OK;
+}
+Z7_COM7F_IMF(Extract::GetStream(UInt32 i, ISequentialOutStream **out, Int32 mode)) {
+    *out = nullptr;
+    current.Release();
+    if (stopped || i >= UInt32(entries.size()))
+        return E_ABORT;
+    if (mode != NArchive::NExtract::NAskMode::kExtract)
+        return S_OK;
+    const Entry &e = entries.at(i);
+    Str path = base + "/" + e.path;
+    if (!base.isEmpty() && !QDir().mkpath(e.folder ? path : QFileInfo(path).absolutePath()))
+        return E_FAIL;
+    if (e.folder)
+        return S_OK;
+    auto *p = new Output;
+    current = p;
+    p->budget = &budget;
+    p->remaining = e.size < 0 ? budget : e.size;
+    p->overflow = &overflow;
+    p->discard = base.isEmpty();
+    p->f.setFileName(path);
+    if (!p->discard && !p->f.open(QIODevice::NewOnly | QIODevice::WriteOnly))
+        return E_FAIL;
+    *out = p;
+    (*out)->AddRef();
+    return S_OK;
+}
+Z7_COM7F_IMF(Extract::PrepareOperation(Int32)) { return S_OK; }
+Z7_COM7F_IMF(Extract::SetOperationResult(Int32 res)) {
+    if (res != 0)
+        bad = true;
+    if (current) {
+        auto *p = static_cast<Output *>((ISequentialOutStream *)current);
+        if (!p->discard && !p->f.flush())
+            bad = true;
+        p->f.close();
+        current.Release();
+    }
+    return bad ? E_FAIL : S_OK;
+}
+struct Archive {
+    CMyComPtr<IInArchive> a;
+    QVector<Entry> entries;
+    ~Archive() {
+        if (a)
+            a->Close();
+    }
+    void open(Str file, Str pw, int count, bool tarOnly = false) {
+        auto *in = new Input;
+        CMyComPtr<IInStream> input = in;
+        in->f.setFileName(file);
+        check(in->f.open(QIODevice::ReadOnly));
+        auto *cb = new Opening;
+        cb->file = file;
+        cb->pw = pw;
+        CMyComPtr<IArchiveOpenCallback> callback = cb;
+        UInt32 n = 0;
+        check(GetNumberOfFormats(&n) == S_OK, "backend");
+        Str ext = QFileInfo(file).suffix().toLower();
+        QList<UInt32> order;
+        using namespace NArchive::NHandlerPropID;
+        for (UInt32 i = 0; i < n; ++i) {
+            Prop p;
+            GetHandlerProperty2(i, kExtension, &p);
+            auto formats = p.text().split(' ');
+            if (tarOnly && !formats.contains("tar")) continue;
+            if (formats.contains(ext) && !ext.isEmpty())
+                order.prepend(i);
+            else if (formats.contains("7z") || formats.contains("zip") || formats.contains("rar") ||
+                     formats.contains("tar"))
+                order.append(i);
+        }
+        for (auto i : order) {
+            Prop id;
+            GetHandlerProperty2(i, kClassID, &id);
+            if (id.vt != VT_BSTR || SysStringByteLen(id.bstrVal) != sizeof(GUID))
+                continue;
+            GUID guid;
+            memcpy(&guid, id.bstrVal, sizeof guid);
+            IInArchive *raw = nullptr;
+            if (CreateObject(&guid, &IID_IInArchive, (void **)&raw) != S_OK)
+                continue;
+            a.Attach(raw);
+            check(in->f.seek(0));
+            UInt64 scan = 1 << 22;
+            auto result = a->Open(input, &scan, callback);
+            if (result == S_OK)
+                break;
+            a->Close();
+            a.Release();
+            if (result == E_ABORT)
+                break;
+        }
+        check(a != nullptr, passwordRequested ? "password" : "backend");
+        check(a->GetNumberOfItems(&n) == S_OK, "listing");
+        check(n <= UInt32(count), "limit");
+        QSet<Str> seen;
+        int chars = 0;
+        for (UInt32 i = 0; i < n; i++) {
+            Entry e;
+            auto get = [&](PROPID k, Prop &v) { check(a->GetProperty(i, k, &v) == S_OK, "listing"); };
+            Prop path, dir, size, sy, hard, anti, enc, mtime, mode;
+            get(kpidPath, path);
+            get(kpidIsDir, dir);
+            get(kpidSize, size);
+            get(kpidSymLink, sy);
+            get(kpidHardLink, hard);
+            get(kpidIsAnti, anti);
+            get(kpidEncrypted, enc);
+            get(kpidMTime, mtime);
+            get(kpidPosixAttrib, mode);
+            e.path = path.text();
+            if (e.path.isEmpty() && n == 1)
+                e.path = QFileInfo(file).completeBaseName();
+            while (e.path.startsWith("./"))
+                e.path.remove(0, 2);
+            e.folder = dir.vt == VT_BOOL && dir.boolVal;
+            e.encrypted = enc.vt == VT_BOOL && enc.boolVal;
+            e.link = !sy.text().isEmpty() || !hard.text().isEmpty() || (anti.vt == VT_BOOL && anti.boolVal) ||
+                     (mode.vt == VT_UI4 && S_ISLNK(mode.ulVal));
+            if (e.folder)
+                e.size = 0;
+            else if (size.vt == VT_UI8) {
+                check(size.uhVal.QuadPart <= INT64_MAX, "limit");
+                e.size = size.uhVal.QuadPart;
+            } else if (size.vt == VT_UI4)
+                e.size = size.ulVal;
+            if (mtime.vt == VT_FILETIME)
+                e.mtime =
+                    qint64(((quint64(mtime.filetime.dwHighDateTime) << 32) | mtime.filetime.dwLowDateTime) /
+                           10000000) -
+                    11644473600LL;
+            check(e.path.size() <= 4096 && (chars += e.path.size()) <= 4000000 && e.path.count('/') < 128,
+                  "limit");
+            for (auto &part : e.path.split('/'))
+                leaf(part);
+            check(!seen.contains(e.path), "path");
+            seen.insert(e.path);
+            entries.append(e);
+        }
+    }
+    void unpack(Str pw, Str base, List members, qint64 cap, int count) {
+        QVector<UInt32> indices;
+        QSet<Str> nodes;
+        qint64 sum = 0;
+        QSet<Str> selected(members.begin(), members.end());
+        auto missing = selected;
+        for (int i = 0; i < entries.size(); i++) {
+            const auto &e = entries[i];
+            Str prefix;
+            bool include = members.isEmpty();
+            List parts = e.path.split('/');
+            for (auto &part : parts) {
+                if (!prefix.isEmpty())
+                    prefix += '/';
+                prefix += part;
+                if (selected.contains(prefix)) {
+                    missing.remove(prefix);
+                    include = true;
+                }
+            }
+            if (!include)
+                continue;
+            check(!e.link, "special");
+            check(!e.encrypted || !pw.isEmpty(), "password");
+            check(e.size <= cap - sum, "limit");
+            if (e.size > 0)
+                sum += e.size;
+            while (!prefix.isEmpty()) {
+                nodes.insert(prefix);
+                check(nodes.size() <= count, "limit");
+                int j = prefix.lastIndexOf('/');
+                if (j < 0)
+                    break;
+                prefix.truncate(j);
+            }
+            indices.append(i);
+        }
+        check(missing.isEmpty(), "changed");
+        if (indices.isEmpty())
+            return;
+        auto *out = new Extract;
+        CMyComPtr<IArchiveExtractCallback> callback = out;
+        out->entries = entries;
+        out->pw = pw;
+        out->base = base;
+        out->budget = cap;
+        auto rc = a->Extract(indices.constData(), indices.size(), 0, callback);
+        check(!out->overflow, "limit");
+        check(rc == S_OK && !out->bad, passwordRequested ? "password" : "backend");
+        if (base.isEmpty()) return; // Verify data and CRCs without writing files.
+        for (auto i : indices) {
+            const auto &e = entries.at(i);
+            QFileInfo f(base + "/" + e.path);
+            check(!f.isSymLink() && (e.folder ? f.isDir() : f.isFile() && (e.size < 0 || e.size == f.size())),
+                  "size");
+        }
+    }
+};
+
+Str engine() { return QCoreApplication::applicationDirPath() + "/7zz"; }
+QByteArray run(List args, Str pw = {}) {
+    QProcess p;
+    p.setStandardErrorFile(QProcess::nullDevice());
+    p.start(engine(), args);
+    check(p.waitForStarted(), "backend");
+    if (!pw.isEmpty())
+        p.write(pw.toUtf8() + "\n");
+    p.closeWriteChannel();
+    QByteArray data;
+    while (!p.waitForFinished(100) && p.state() != QProcess::NotRunning) {
+        if (stopped || p.bytesAvailable() > 16000000) {
+            p.kill();
+            p.waitForFinished();
+            check(false, "limit");
+        }
+    }
+    check(p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0, "backend");
+    return p.readAllStandardOutput();
+}
+List children(Str dir) {
+    return QDir(dir).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
+}
+struct Publish {
+    Str action;
+    QSet<Str> sources;
+    int skipped = 0;
+    void put(Str src, Str dst) {
+        check(true);
+        QFileInfo f(dst);
+        if (QFileInfo(src).isDir() && !f.isSymLink() && f.isDir()) {
+            for (auto name : children(src))
+                put(src + "/" + name, dst + "/" + name);
+            return;
+        }
+        if (exists(dst)) {
+            Stamp before;
+            check(!::lstat(dst.toUtf8(), &before.value), "changed");
+            Str choice = action;
+            if (choice.isEmpty()) {
+                send({{"conflict", dst}});
+                auto r = receive();
+                verifyInputs();
+                choice = r["action"].toString();
+                if (r["all"].toBool())
+                    action = choice;
+            }
+            if (choice == "skip") {
+                ++skipped;
+                return;
+            }
+            if (choice == "replace") {
+                check(before.matches(dst), "changed");
+                f.refresh();
+                check(!inputs.contains(f.absoluteFilePath()) && !f.isSymLink() && f.isFile() && QFileInfo(src).isFile() &&
+                          !sources.contains(f.canonicalFilePath()),
+                      "replace");
+                check(::rename(src.toUtf8(), dst.toUtf8()) == 0);
+                return;
+            }
+            check(choice == "rename", "cancel");
+            int i = 0;
+            do {
+                dst = f.absolutePath() + "/" + f.completeBaseName() + Str(" (%1)").arg(++i) +
+                      (f.suffix().isEmpty() ? Str() : "." + f.suffix());
+            } while (exists(dst));
+        }
+        check(renameat2(AT_FDCWD, src.toUtf8(), AT_FDCWD, dst.toUtf8(), RENAME_NOREPLACE) == 0);
+    }
+};
+void pump(QFile &from, QFile &to, qint64 &cap) {
+    while (!from.atEnd()) {
+        auto b = from.read(262144);
+        check(!b.isEmpty());
+        check(b.size() <= cap, "limit");
+        cap -= b.size();
+        check(to.write(b) == b.size());
+    }
+}
+// Raw split parts are not archives. Never overwrite or merge with an old sequence.
+void parts(const Str &source, const Str &dest, const Str &stage, qint64 unit, bool join) {
+    check(remember(source), "path");
+    const Str name = bn(source);
+    check(!join || name.endsWith(".001"), "firstPart");
+    const Str stem = join ? name.chopped(4) : name;
+    leaf(stem);
+    const auto number = [stem](int n) { return stem + Str(".%1").arg(n,3,10,QChar('0')); };
+    const auto list = [&](const Str &dir) {
+        QMap<int,Str> result;
+        for (auto file : children(dir)) {
+            if (!file.startsWith(stem + ".")) continue;
+            const auto digits = file.mid(stem.size()+1);
+            if (digits.size()<3 || !QRegularExpression("^[0-9]+$").match(digits).hasMatch()) continue;
+            const int i=digits.toInt();
+            check(i>0 && i<=50000 && file==number(i),"sequence");
+            result.insert(i,dir+"/"+file);
+        }
+        return result;
+    };
+    const auto parent=QFileInfo(source).absolutePath();
+    QMap<int,Str> files;
+    qint64 total=0;
+    if(join) {
+        check(!exists(dest+"/"+stem),"occupied");
+        files=list(parent);
+        check(!files.isEmpty() && files.lastKey()==files.size(),"sequence");
+        unit=QFileInfo(source).size();
+        for(auto it=files.cbegin();it!=files.cend();++it){
+            check(remember(it.value()),"path");
+            const auto n=QFileInfo(it.value()).size();
+            check(n>0 && (n==unit || (it.key()==files.size() && n<unit)),"sequence");
+            check(n<=INT64_MAX-total,"limit"); total+=n;
+        }
+    } else {
+        check(list(dest).isEmpty(),"occupied");
+        total=QFileInfo(source).size();
+        check(unit>0 && total>0 && (total-1)/unit<50000,"limit");
+    }
+    check(total<=QStorageInfo(dest).bytesAvailable()-(64LL<<20),"limit");
+    QFile input(source), output(stage+"/"+stem);
+    if(join) check(output.open(QIODevice::NewOnly|QIODevice::WriteOnly));
+    else check(input.open(QIODevice::ReadOnly));
+    int last=-1, index=0;
+    qint64 done=0;
+    while(done<total){
+        ++index;
+        if(join){input.setFileName(files.value(index));check(input.open(QIODevice::ReadOnly));}
+        else {output.setFileName(stage+"/"+number(index));check(output.open(QIODevice::NewOnly|QIODevice::WriteOnly));}
+        qint64 remaining=qMin(unit,total-done);
+        while(remaining){
+            auto bytes=input.read(qMin(remaining,262144LL));check(!bytes.isEmpty(),"changed");
+            check(output.write(bytes)==bytes.size());remaining-=bytes.size();done+=bytes.size();
+            const int pct=int(100.0*done/total);if(last!=pct){send({{"progress",pct}});last=pct;}
+        }
+        if(join) input.close();else {check(output.flush());output.close();}
+    }
+    if(join){check(output.flush());output.close();check(list(parent)==files,"changed");}
+    verifyInputs();
+    // Each rename is no-replace. Don't interrupt the short publication loop on user cancel.
+    for(int i=1;i<=(join?1:index);++i){
+        const Str target=join?stem:number(i);
+        if(renameat2(AT_FDCWD,(stage+"/"+target).toUtf8(),AT_FDCWD,(dest+"/"+target).toUtf8(),RENAME_NOREPLACE))
+            throw "occupied";
+    }
+}
+Obj compareFiles(List paths){
+    check(paths.size()==2 && remember(paths[0]) && remember(paths[1]),"path");
+    QFile a(paths[0]),b(paths[1]);check(a.open(QIODevice::ReadOnly)&&b.open(QIODevice::ReadOnly));
+    const qint64 length=qMin(a.size(),b.size());qint64 pos=0;int last=-1;
+    while(pos<length){
+        const auto n=qMin(262144LL,length-pos);auto x=a.read(n),y=b.read(n);
+        check(x.size()==n && y.size()==n,"changed");
+        if(x!=y){int j=0;while(j<x.size()&&x[j]==y[j])++j;pos+=j;break;}
+        pos+=n;int pct=int(100.0*pos/length);if(pct!=last){last=pct;send({{"progress",pct}});}
+    }
+    verifyInputs();return {{"offset",Str::number(pos==length && a.size()==b.size()?-1:pos)}};
+}
+void transfer(List paths, Str dest, Str stage, Publish &pub, bool move) {
+    QSet<Str> names;
+    for (auto p : paths) {
+        QFileInfo f(p);
+        Str real = f.canonicalFilePath();
+        check(!f.isSymLink() && !real.isEmpty() && !names.contains(f.fileName()) && real != "/" &&
+                  dest != real && !dest.startsWith(real + "/") && real != dest + "/" + f.fileName(),
+              "path");
+        names.insert(f.fileName());
+        for (auto q : pub.sources)
+            check(!real.startsWith(q + "/"), "path");
+    }
+    int i = 0;
+    for (auto p : paths) {
+        send({{"progress", 100 * i++ / paths.size()}});
+        Str tmp = stage + "/" + bn(p);
+        int skipped = pub.skipped;
+        // Atomic rename where possible. Across devices remove only verified snapshots.
+        struct stat a {
+        }, b{};
+        check(!lstat(p.toUtf8(), &a) && !stat(dest.toUtf8(), &b));
+        if (move && a.st_dev == b.st_dev && !(QFileInfo(p).isDir() && exists(dest + "/" + bn(p)))) {
+            pub.put(p, dest + "/" + bn(p));
+            continue;
+        }
+        struct Snapshot {
+            Str src;
+            struct stat st;
+        };
+        QVector<Snapshot> all;
+        std::function<void(Str, Str, int)> copy = [&](Str src, Str dst, int depth) {
+            check(depth < 256, "limit");
+            struct stat st {};
+            check(!lstat(src.toUtf8(), &st));
+            if (S_ISDIR(st.st_mode)) {
+                check(QFileInfo(src).isReadable() && QDir().mkdir(dst));
+                for (auto name : children(src))
+                    copy(src + "/" + name, dst + "/" + name, depth + 1);
+            } else {
+                check(S_ISREG(st.st_mode), "special");
+                QFile in, out(dst);
+                int fd = ::open(src.toUtf8(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+                check(fd >= 0);
+                if (!in.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
+                    ::close(fd);
+                    check(false);
+                }
+                check(out.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+                qint64 cap = st.st_size;
+                pump(in, out, cap);
+                check(!cap && out.flush() && fsync(out.handle()) == 0, "changed");
+                check(!fchmod(out.handle(), st.st_mode & 0777));
+                out.setFileTime(QFileInfo(src).lastModified(), QFileDevice::FileModificationTime);
+            }
+            all.append({src, st});
+        };
+        auto same = [](const Snapshot &s) {
+            struct stat x {};
+            return !lstat(s.src.toUtf8(), &x) && x.st_dev == s.st.st_dev && x.st_ino == s.st.st_ino &&
+                   x.st_size == s.st.st_size && x.st_ctim.tv_sec == s.st.st_ctim.tv_sec &&
+                   x.st_ctim.tv_nsec == s.st.st_ctim.tv_nsec;
+        };
+        copy(p, tmp, 0);
+        for (auto &s : all)
+            check(same(s), "changed");
+        pub.put(tmp, dest + "/" + bn(p));
+        if (move && skipped == pub.skipped) {
+            for (auto &s : all)
+                check(same(s), "changed");
+            for (auto &s : all) {
+                check(true);
+                if (S_ISDIR(s.st.st_mode))
+                    check(!::rmdir(s.src.toUtf8()));
+                else {
+                    check(same(s), "changed");
+                    check(!::unlink(s.src.toUtf8()));
+                }
+            }
+        }
+    }
+}
+void zcompress(Str src, Str dst, int level) {
+    QFile a(src), b(dst);
+    check(a.open(QIODevice::ReadOnly) && b.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+    std::unique_ptr<ZSTD_CCtx, decltype(&ZSTD_freeCCtx)> c(ZSTD_createCCtx(), ZSTD_freeCCtx);
+    check(c != nullptr);
+    ZSTD_CCtx_setParameter(c.get(), ZSTD_c_compressionLevel, level);
+    ZSTD_CCtx_setPledgedSrcSize(c.get(), a.size());
+    QByteArray out(int(ZSTD_CStreamOutSize()), 0);
+    bool last = false;
+    do {
+        auto bytes = a.read(262144);
+        check(a.error() == QFileDevice::NoError);
+        last = a.atEnd();
+        ZSTD_inBuffer input{bytes.data(), size_t(bytes.size()), 0};
+        size_t left;
+        do {
+            ZSTD_outBuffer o{out.data(), size_t(out.size()), 0};
+            left = ZSTD_compressStream2(c.get(), &o, &input, last ? ZSTD_e_end : ZSTD_e_continue);
+            check(!ZSTD_isError(left) && b.write(out.data(), o.pos) == qint64(o.pos));
+        } while (input.pos < input.size || (last && left));
+    } while (!last);
+    check(b.flush());
+}
+Str codec(Str path) {
+    static const QMap<Str, Str> names = {{"br", "brotli"}, {"lz4", "lz4"}, {"lz", "lzip"}};
+    return names.value(QFileInfo(path).suffix().toLower());
+}
+void filter(Str program, Str file, Str output, int level, qint64 cap) {
+    QFile dst(output);
+    if (!output.isEmpty())
+        check(dst.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+    QProcess p;
+    p.setStandardInputFile(file);
+    p.setStandardErrorFile(QProcess::nullDevice());
+    List flags = {"-c"};
+    if (level < 0)
+        flags << "-d";
+    else
+        flags << Str("-%1").arg(qMax(1, level));
+    p.start(QCoreApplication::applicationDirPath() + "/" + program, flags);
+    check(p.waitForStarted(), "backend");
+    try {
+        do {
+            p.waitForReadyRead(80);
+            auto b = p.readAllStandardOutput();
+            cap -= b.size();
+            check(cap >= 0, "limit");
+            if (!output.isEmpty())
+                check(dst.write(b) == b.size());
+        } while (p.state() != QProcess::NotRunning);
+        check(p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0, "backend");
+        if (!output.isEmpty())
+            check(dst.flush());
+    } catch (...) {
+        p.kill();
+        p.waitForFinished();
+        throw;
+    }
+}
+void create(Obj r, List paths, Str stage, Str pw) {
+    Str name = r["name"].toString();
+    leaf(name);
+    Str ext = QFileInfo(name).suffix().toLower();
+    bool tar = name.toLower().contains(".tar.");
+    QMap<Str, Str> types = {{"7z", "7z"},   {"zip", "zip"}, {"tar", "tar"},   {"wim", "wim"},
+                            {"gz", "gzip"}, {"xz", "xz"},   {"bz2", "bzip2"}, {"zst", "zstd"}};
+    check(types.contains(ext) || !codec(name).isEmpty(), "format");
+    bool stream = List{"gz", "xz", "bz2", "zst"}.contains(ext) || !codec(name).isEmpty();
+    tar = stream && tar;
+    int mx = qBound(0, r["level"].toInt(5), 9), threads = qBound(1, r["threads"].toInt(2), 64),
+        dict = r["dict"].toInt(), volume = r["volume"].toInt();
+    check(pw.isEmpty() || ext == "7z" || ext == "zip", "format");
+    check(!volume || (volume > 0 && volume <= 1048576 && (ext == "7z" || ext == "zip")), "format");
+    List args = {"a", "-snl", "-spd", "-sae", "-bso0", "-bsp0", "-t" + types[ext]};
+    if (ext != "tar" && ext != "wim")
+        args << Str("-mx=%1").arg(mx) << Str("-mmt=%1").arg(threads);
+    if (ext == "7z" && mx) {
+        Str method = r["method"].toString("LZMA2");
+        check(List{"LZMA2", "LZMA", "PPMd", "BZip2"}.contains(method), "format");
+        args << "-m0=" + method;
+        if (dict && dict <= 256 && dict > 0 && method.startsWith("LZMA"))
+            args << Str("-md=%1m").arg(dict);
+    }
+    if (volume)
+        args << Str("-v%1m").arg(volume);
+    if (!pw.isEmpty())
+        args << "-p" << (ext == "zip" ? "-mem=AES256" : "-mhe=on");
+    QTemporaryDir tmp(stage + "/.prep-XXXXXX");
+    check(tmp.isValid());
+    if (tar) {
+        Str t = tmp.filePath(QFileInfo(name).completeBaseName());
+        run(List{"a", "-ttar", "-snl", "-spd", "-sae", "-bso0", "--", t} + paths);
+        paths = List{t};
+    }
+    if (stream)
+        check(paths.size() == 1 && QFileInfo(paths.first()).isFile(), "single");
+    Str out = stage + "/" + name;
+    if (!codec(name).isEmpty())
+        filter(codec(name), paths.first(), out, mx, INT64_MAX);
+    else if (ext == "zst")
+        zcompress(paths.first(), out, mx);
+    else
+        run(args + List{"--", out} + paths, pw);
+    Str first = out + (volume ? ".001" : "");
+    check(QFileInfo(first).isFile());
+    if (!pw.isEmpty()) {
+        Archive a;
+        if (!volume) {
+            a.open(first, pw, 50000);
+            bool enc = false;
+            for (auto e : a.entries)
+                if (!e.folder && e.size) {
+                    check(e.encrypted, "encryption");
+                    enc = true;
+                }
+            check(enc, "encryption");
+        }
+        run({"t", "-bso0", "--", first}, pw);
+    }
+}
+Obj job(Obj r) {
+    List paths = strings(r["paths"]);
+    check(!paths.isEmpty(), "path");
+    Str first = paths.first(), op = r["op"].toString(), pw = r["password"].toString();
+    check(!pw.contains('\n') && !pw.contains('\r') && !pw.contains(QChar(0)) && pw.toUtf8().size() <= 1024,
+          "password");
+    Publish pub;
+    pub.action = r["policy"].toString();
+    for (auto p : paths) {
+        QFileInfo f(p);
+        check(f.isAbsolute() && f.exists() && !p.contains(QChar(0)), "path");
+        pub.sources.insert(f.canonicalFilePath());
+    }
+    // Parser mode is a read-only report. Its text never becomes a filesystem path.
+    if (op == "parser") {
+        check(remember(first),"path");
+        auto text=run({"l","-t#","-slt","-ba","-sccUTF-8","-spd","--",first});
+        verifyInputs();
+        check(text.size()<=4*1024*1024,"limit");
+        return {{"text",Str::fromUtf8(text)}};
+    }
+    if (op == "compare") return compareFiles(paths);
+    if (op == "benchmark")
+        return {{"text", Str::fromUtf8(run({"b"}))}};
+    if (op == "hash") {
+        Str type = r["name"].toString().remove('-');
+        check(List{"CRC32", "MD5", "SHA1", "SHA256"}.contains(type));
+        return {{"text", Str::fromUtf8(run({"h", "-scrc" + type, "-spd", "--", first}))}};
+    }
+    const bool testing = op == "test";
+    if (testing || op == "extract" || op == "list")
+        check(remember(first), "path");
+    QTemporaryDir temp;
+    check(temp.isValid());
+    Str stage, dest;
+    if (op != "list" && !testing) {
+        QFileInfo d(r["dest"].toString());
+        check(d.isAbsolute() && d.isDir() && !d.isSymLink(), "path");
+        dest = d.canonicalFilePath();
+    }
+    QTemporaryDir output((dest.isEmpty() ? temp.path() : dest) + "/.7zip-XXXXXX");
+    check(output.isValid());
+    stage = output.path();
+    if (op == "split" || op == "combine") {
+        check(paths.size()==1,"path");
+        parts(first,dest,stage,r["bytes"].toVariant().toLongLong(),op=="combine");
+    } else if (op == "move" || op == "copy")
+        transfer(paths, dest, stage, pub, op == "move");
+    else if (op == "add") {
+        for (auto p : pub.sources)
+            check(p != "/" && dest != p && !dest.startsWith(p + "/"), "path");
+        create(r, paths, stage, pw);
+        auto files = children(stage);
+        if (files.size() > 1)
+            for (auto f : files)
+                check(!exists(dest + "/" + f), "replace");
+        for (auto f : files)
+            pub.put(stage + "/" + f, dest + "/" + f);
+    } else {
+        check((testing || op == "list" || op == "extract") && QFileInfo(first).isFile(), "path");
+        int count = qBound(1, r["count"].toInt(50000), 50000);
+        qint64 cap = qMin(maxBytes, qint64(r["limit"].toDouble(maxBytes)));
+        check(cap > 0, "limit");
+        if (first.endsWith(".001")) {
+            Str prefix = first.chopped(3);
+            Str joined = temp.filePath(bn(first.chopped(4)));
+            QFile out(joined);
+            check(out.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+            qint64 left = qMin(maxBytes, QStorageInfo(temp.path()).bytesAvailable() - (64LL << 20));
+            for (int i = 1; i <= 50000; i++) {
+                Str file = prefix + Str("%1").arg(i, 3, 10, QChar('0'));
+                if (!exists(file))
+                    break;
+                check(remember(file), "path");
+                QFile in(file);
+                check(!QFileInfo(file).isSymLink() && QFileInfo(file).isFile() &&
+                      in.open(QIODevice::ReadOnly));
+                pub.sources.insert(QFileInfo(file).canonicalFilePath());
+                pump(in, out, left);
+            }
+            check(out.flush());
+            out.close();
+            first = joined;
+        }
+        const bool outer = r["outer"].toBool();
+        bool tarOnly = false;
+        if (!codec(first).isEmpty()) {
+            Str name = QFileInfo(first).completeBaseName();
+            leaf(name);
+            if (!outer && name.endsWith(".tar", Qt::CaseInsensitive)) {
+                Str t = temp.filePath("extra.tar");
+                filter(codec(first), first, t, -1,
+                       qMin(cap, QStorageInfo(temp.path()).bytesAvailable() - (64LL << 20)));
+                first = t;
+                tarOnly = true;
+            } else {
+                if (testing || op == "list") {
+                    filter(codec(first), first, {}, -1, cap);
+                    verifyInputs();
+                    if (testing) return {};
+                    return {{"items", Arr{Obj{{"path", name}, {"folder", false}, {"size", 0}}}}};
+                }
+                auto selected = strings(r["members"]);
+                check(selected.isEmpty() || selected.contains(name), "changed");
+                filter(codec(first), first, stage + "/" + name, -1,
+                       qMin(cap, QStorageInfo(dest).bytesAvailable() - (64LL << 20)));
+                verifyInputs();
+                pub.put(stage + "/" + name, dest + "/" + name);
+                return {{"skipped", pub.skipped}};
+            }
+        }
+        auto inner = std::make_unique<Archive>();
+        inner->open(first, pw, count, tarOnly);
+        if (!outer && QRegularExpression("(\\.tar\\.(gz|xz|bz2|zst)|\\.t(gz|bz2|xz|zst))$",
+                               QRegularExpression::CaseInsensitiveOption)
+                .match(first)
+                .hasMatch()) {
+            check(inner->entries.size() == 1, "listing");
+            Str folder = temp.filePath("layer");
+            check(QDir().mkdir(folder));
+            inner->unpack(pw, folder, {}, qMin(cap, QStorageInfo(folder).bytesAvailable() - (64LL << 20)),
+                          count);
+            Str next = temp.filePath("inner.tar");
+            check(QFile::rename(folder + "/" + inner->entries.first().path, next));
+            inner = std::make_unique<Archive>();
+            inner->open(next, pw, count, true);
+        }
+        if (testing) {
+            inner->unpack(pw, {}, {}, cap, count);
+            verifyInputs();
+            return {};
+        }
+        if (op == "list") {
+            verifyInputs();
+            Arr list;
+            for (const auto &e : inner->entries)
+                list.append(Obj{{"path", e.path},
+                                {"size", qMax(0LL, e.size)},
+                                {"folder", e.folder},
+                                {"encrypted", e.encrypted},
+                                {"modified", e.mtime ? QDateTime::fromSecsSinceEpoch(e.mtime).toString(
+                                                           "yyyy-MM-dd HH:mm:ss")
+                                                     : Str()}});
+            return {{"items", list}};
+        }
+        cap = qMin(cap, QStorageInfo(stage).bytesAvailable() - (64LL << 20));
+        check(cap > 0, "limit");
+        inner->unpack(pw, stage, strings(r["members"]), cap, count);
+        verifyInputs();
+        for (auto f : children(stage))
+            pub.put(stage + "/" + f, dest + "/" + f);
+    }
+    return {{"skipped", pub.skipped}};
+}
+} // namespace fs7
+int main(int argc, char **argv) {
+    QCoreApplication app(argc, argv);
+    umask(0077);
+    prctl(PR_SET_DUMPABLE, 0);
+    signal(SIGTERM, fs7::stop);
+    try {
+        auto out = fs7::job(fs7::receive());
+        out["done"] = true;
+        fs7::send(out);
+    } catch (const char *e) {
+        fs7::send({{"error", e}});
+        return 1;
+    } catch (...) {
+        fs7::send({{"error", "io"}});
+        return 1;
+    }
+    return 0;
+}

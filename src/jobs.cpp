@@ -6,6 +6,9 @@
 #include "progressdlg.h"
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QSpinBox>
+#include <QThread>
 #include <QCloseEvent>
 #include <QDialogButtonBox>
 #include <QFileDialog>
@@ -19,15 +22,14 @@
 #include <QStatusBar>
 #include <QTimer>
 #include <memory>
+#include <sys/xattr.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <cerrno>
+#include <QPlainTextEdit>
 
 namespace {
-QString worker() {
-#ifdef SEZ7_TEST_HOOKS
-    return QCoreApplication::applicationDirPath()+"/worker.py";
-#else
-    return QCoreApplication::applicationDirPath()+"/../share/7zip-gui/worker.py";
-#endif
-}
+QString worker() { return QCoreApplication::applicationDirPath()+"/worker"; }
 void notice(QWidget *parent, const QString &text, bool warning = true) {
     QMessageBox box(warning ? QMessageBox::Warning : QMessageBox::Information,
                     "7-Zip", text, QMessageBox::Ok, parent);
@@ -54,7 +56,8 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli) {
     if (m_jobs && op!="list") { statusBar()->showMessage(tr("Working...")); return; }
     const auto paths = req["paths"].toArray();
     const QString file = paths.at(0).toString();
-    const QString title = op=="add" ? tr("Creating archive") : op=="extract" ? tr("Extracting") :
+    const QString title = op=="split" ? tr("&Split file...") : op=="combine" ? tr("Com&bine files...") :
+        op=="compare" ? tr("Di&ff") : op=="add" ? tr("Creating archive") : op=="extract" ? tr("Extracting") :
         op=="move" ? tr("Move To") : op=="copy" ? tr("Copy To") : op=="list" ? tr("Open") :
         op=="hash" ? tr("Checksum") : op=="benchmark" ? tr("Benchmark") : tr("Testing archive");
     if (target) target->setProperty("pending", file);
@@ -106,11 +109,11 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli) {
         dlg->deleteLater(); proc->deleteLater();
         const QString error = result->value("error").toString();
         const bool ok = code==0 && result->value("done").toBool();
-        if (!ok && error=="backend" && !tried && !cancelled &&
+        if (!ok && error=="password" && !tried && !cancelled &&
             (op=="test" || op=="list" || op=="extract")) {
             bool accepted = false;
             const auto password = QInputDialog::getText(this, "7-Zip",
-                tr("Cannot read archive. If encrypted, enter the password:"),QLineEdit::Password,{},&accepted);
+                tr("Encrypted archive. Enter the password:"),QLineEdit::Password,{},&accepted);
             if (accepted && !password.isEmpty()) {
                 QJsonObject retry = req;
                 retry["password"] = password;
@@ -120,21 +123,34 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli) {
             }
         } else if (!ok && error!="cancel" && !cancelled) {
             const QHash<QString,QString> messages = {
+                {"sequence",tr("Missing or inconsistent parts.")},{"occupied",tr("Output already exists. Choose another folder.")},
+                {"firstPart",tr("Select the first part (.001).")},
                 {"limit",tr("Extraction limit exceeded or insufficient free space.")},
-                {"backend",tr("7-Zip failed. Check the archive, password and installed 7zip package.")},
+                {"backend",tr("Cannot read the archive. Check its integrity, volumes and password.")},
                 {"listing",tr("Cannot list archive")}, {"special",tr("Unsupported archive entry")},
-                {"path",tr("Invalid destination")}, {"format",tr("Use .7z or .zip")},
+                {"path",tr("Invalid destination")}, {"format",tr("Invalid format or options")},{"single",tr("Select one file or use a TAR format.")},
+                {"cross",tr("Use Copy for different filesystems.")},
                 {"replace",tr("Cannot replace a directory, link or source file.")},
                 {"changed",tr("Source changed during operation.")},
                 {"size",tr("Unpacked size mismatch.")}, {"encryption",tr("Encryption verification failed.")}
             };
             notice(this,messages.value(error,tr("Failed")+": "+error+" "+result->value("detail").toString()));
         } else if (ok) {
-            if (target && target->property("pending").toString()==file)
+            if (target && target->property("pending").toString()==file) {
+                target->setProperty("outer",req["outer"].toBool());
                 target->showArchive(file,result->value("items").toArray());
+            }
             if (op=="test") notice(this,tr("OK: %1").arg(QFileInfo(file).fileName()),false);
-            if (result->contains("text")) notice(this,result->value("text").toString(),false);
-            if (op=="add" || op=="extract" || op=="copy" || op=="move") {
+            if(op=="parser"){
+                QDialog dlg(this);dlg.setWindowTitle(tr("Open Inside #"));dlg.resize(720,520);
+                auto *layout=new QVBoxLayout(&dlg);auto *view=new QPlainTextEdit(&dlg);view->setReadOnly(true);
+                view->setPlainText(result->value("text").toString());layout->addWidget(view);dlg.exec();
+            } else if (result->contains("text")) notice(this,result->value("text").toString(),false);
+            if(op=="compare"){
+                auto offset=result->value("offset").toString();
+                notice(this,offset=="-1"?tr("Files are identical."):tr("First differing byte (offset): %1").arg(offset),false);
+            }
+            if (op=="split" || op=="combine" || op=="add" || op=="extract" || op=="copy" || op=="move") {
                 for (Panel *p : {m_left,m_right})
                     if (p->model()->archivePath().isEmpty()) p->model()->refresh();
                 const int skipped = result->value("skipped").toInt();
@@ -150,9 +166,69 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli) {
     connect(proc,&QProcess::errorOccurred,this,[finish](QProcess::ProcessError e){
         if (e==QProcess::FailedToStart) finish(-1);
     });
-    proc->start("/usr/bin/python3",{"-I","-B",worker()});
+    proc->start(worker(), QStringList{});
     proc->write(payload);
     payload.fill(0);
+}
+
+void MainWindow::markFiles(bool select, bool type) {
+    auto *p=activePanel();
+    if(type){p->markMatching(select,true);return;}
+    bool ok=false;
+    auto mask=QInputDialog::getText(this,select?tr("Select..."):tr("Deselect..."),
+        tr("File masks separated by ;"),QLineEdit::Normal,"*",&ok);
+    if(ok)p->markMatching(select,false,mask);
+}
+
+void MainWindow::fileUtility(const QString &op) {
+    auto *p=activePanel();auto paths=p->selectedPaths();
+    if(!p->model()->archivePath().isEmpty()){notice(this,tr("Use Extract to get items out of the archive"));return;}
+    if(op=="compare" && paths.size()==1){
+        auto *other=p==m_left?m_right:m_left;
+        if(other->isVisible() && other->selectedPaths().size()==1) paths+=other->selectedPaths();
+        else {auto f=QFileDialog::getOpenFileName(this,tr("Compare with"),p->currentPath());if(f.isEmpty())return;paths<<f;}
+    }
+    if(paths.size()!=(op=="compare"?2:1)){notice(this,tr("Select a file"));return;}
+    const auto path=paths.first();QFileInfo fi(path);
+    if(fi.isSymLink() || (!fi.isFile() && op!="link")){notice(this,tr("Select a file"));return;}
+    if(op=="parser"){startJob({{"op",op},{"paths",QJsonArray{path}}});return;}
+    if(op=="compare"){startJob({{"op",op},{"paths",QJsonArray::fromStringList(paths)}});return;}
+    if(op=="link"){
+        bool ok=false;auto kind=QInputDialog::getItem(this,tr("&Link..."),tr("Link type:"),
+            {tr("Symbolic link"),tr("Hard link")},0,false,&ok);if(!ok)return;
+        auto dst=QFileDialog::getSaveFileName(this,tr("&Link..."),path+".link",{},nullptr,QFileDialog::DontConfirmOverwrite);
+        if(dst.isEmpty())return;
+        int rc=kind==tr("Hard link") ? ::link(path.toUtf8(),dst.toUtf8()) : ::symlink(path.toUtf8(),dst.toUtf8());
+        if(rc)notice(this,tr("Cannot create link. Check the name and filesystem."));else p->model()->refresh();return;
+    }
+    if(op=="comment"||op=="attributes"){
+        QFile file(path);int fd=::open(path.toUtf8(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
+        if(fd<0){notice(this,tr("Failed"));return;}
+        if(!file.open(fd,QIODevice::ReadOnly,QFileDevice::AutoCloseHandle)){::close(fd);notice(this,tr("Failed"));return;}
+        const char *key="user.comment";
+        QByteArray data(65536,0);
+        if(op=="comment"){
+            auto n=fgetxattr(fd,key,data.data(),data.size());
+            if(n<0 && errno!=ENODATA){notice(this,tr("Attributes unavailable"));return;}
+            data.resize(n<0?0:n);if(QString::fromUtf8(data).toUtf8()!=data || data.contains('\0')){notice(this,tr("Attributes unavailable"));return;}
+            bool ok=false;auto comment=QInputDialog::getMultiLineText(this,tr("Comme&nt..."),fi.fileName(),QString::fromUtf8(data),&ok).toUtf8();
+            if(!ok||comment==data)return;
+            if(comment.isEmpty()?fremovexattr(fd,key):fsetxattr(fd,key,comment.constData(),comment.size(),n<0?XATTR_CREATE:XATTR_REPLACE))notice(this,tr("Attributes unavailable"));
+        }else{
+            auto n=flistxattr(fd,data.data(),data.size());if(n<0){notice(this,tr("Attributes unavailable"));return;}
+            data.resize(n);QStringList lines;
+            for(const auto &k:data.split('\0')) if(k.startsWith("user.")){
+                auto size=fgetxattr(fd,k.constData(),nullptr,0);if(size>=0)lines<<QString::fromUtf8(k)+QString(" — %1 B").arg(size);
+            }
+            notice(this,tr("Linux extended attributes (not NTFS streams)")+"\n"+lines.join('\n'),false);
+        }return;
+    }
+    int size=0;
+    if(op=="split"){
+        bool ok=false;size=QInputDialog::getInt(this,tr("&Split file..."),tr("Part size (MiB):"),100,1,1048576,1,&ok);if(!ok)return;
+    }else if(!path.endsWith(".001")){notice(this,tr("Select the first part (.001)."));return;}
+    auto dest=QFileDialog::getExistingDirectory(this,tr("Extract to"),fi.absolutePath());if(dest.isEmpty())return;
+    startJob({{"op",op},{"paths",QJsonArray{path}},{"bytes",qint64(size)<<20},{"dest",dest}});
 }
 
 void MainWindow::transfer(bool move) {
@@ -168,7 +244,7 @@ void MainWindow::transfer(bool move) {
         QJsonArray members;
         for (const auto &row : src->selectedRows()) members.append(src->model()->entryAt(row.row()).internalPath);
         if (members.isEmpty()) return;
-        startJob({{"op","extract"},{"paths",QJsonArray{src->model()->archivePath()}},{"members",members},{"dest",dest}});
+        startJob({{"op","extract"},{"paths",QJsonArray{src->model()->archivePath()}},{"outer",src->property("outer").toBool()},{"members",members},{"dest",dest}});
     } else startJob({{"op",move ? "move" : "copy"},{"paths",QJsonArray::fromStringList(src->selectedPaths())},{"dest",dest}});
 }
 
@@ -176,7 +252,7 @@ void MainWindow::toolTest() {
     const auto current = activePanel()->model()->archivePath();
     const auto file = current.isEmpty() ? firstSelectedInfo().absoluteFilePath() : current;
     if (file.isEmpty() || !QFileInfo(file).isFile()) { statusBar()->showMessage(tr("Select a file")); return; }
-    startJob({{"op","test"},{"paths",QJsonArray{file}}});
+    startJob({{"op","test"},{"outer",!current.isEmpty()&&activePanel()->property("outer").toBool()},{"paths",QJsonArray{file}}});
 }
 
 void MainWindow::toolExtractHere() {
@@ -189,7 +265,7 @@ void MainWindow::toolExtractHere() {
         for (const auto &row : p->selectedRows()) members.append(p->model()->entryAt(row.row()).internalPath);
         if (members.isEmpty() && !p->model()->prefix().isEmpty()) members.append(p->model()->prefix().chopped(1));
     }
-    startJob({{"op","extract"},{"paths",QJsonArray{file}},{"members",members},{"dest",p->currentPath()}});
+    startJob({{"op","extract"},{"paths",QJsonArray{file}},{"members",members},{"outer",!archive.isEmpty()&&p->property("outer").toBool()},{"dest",p->currentPath()}});
 }
 
 void MainWindow::toolAdd() { addFiles(activePanel()->selectedPaths(),false); }
@@ -202,10 +278,35 @@ void MainWindow::addFiles(const QStringList &paths,bool cli) {
     auto *name = new QLineEdit("archive.7z",&box);
     name->selectAll();
     layout->addRow(tr("Archive name:"),name);
+    auto *format = new QComboBox(&box);
+    format->addItems({"7z","zip","tar","wim","gz","bz2","xz","zst","tar.gz","tar.bz2","tar.xz","tar.zst","lz4","br","lz","tar.lz4","tar.br","tar.lz"});
+    layout->addRow(tr("Format:"),format);
+    auto *level = new QSpinBox(&box);level->setRange(0,9);level->setValue(5);
+    layout->addRow(tr("Compression level:"),level);
+    auto *method = new QComboBox(&box);method->addItems({"LZMA2","LZMA","PPMd","BZip2"});
+    layout->addRow(tr("Method:"),method);
+    auto *dict = new QComboBox(&box);dict->addItems({"0","1","2","4","8","16","32","64","128","256"});
+    layout->addRow(tr("Dictionary (MiB, 0 = auto):"),dict);
+    auto *threads = new QSpinBox(&box);threads->setRange(1,64);threads->setValue(qBound(1,QThread::idealThreadCount(),8));
+    layout->addRow(tr("Threads:"),threads);
+    auto *volume = new QSpinBox(&box);volume->setRange(0,1048576);volume->setSpecialValueText(tr("No split"));
+    layout->addRow(tr("Volume size (MiB):"),volume);
     auto *pw = new QLineEdit(&box), *confirm = new QLineEdit(&box);
     for (auto *field : {pw,confirm}) { field->setEchoMode(QLineEdit::Password); field->setMaxLength(240); }
     layout->addRow(tr("AES-256 password (optional):"),pw);
     layout->addRow(tr("Confirm password:"),confirm);
+    auto update = [&]{
+        auto fmt=format->currentText(); bool seven=fmt=="7z", aes=seven||fmt=="zip";
+        method->setEnabled(seven&&level->value());dict->setEnabled(method->isEnabled()&&method->currentText().startsWith("LZMA"));
+        level->setEnabled(fmt!="tar"&&fmt!="wim");threads->setEnabled(level->isEnabled()&&!fmt.endsWith("zst"));
+        volume->setEnabled(aes);pw->setEnabled(aes);confirm->setEnabled(aes);
+        if(!aes){pw->clear();confirm->clear();volume->setValue(0);}
+    };
+    connect(format,&QComboBox::currentTextChanged,&box,[&,prev=QString("7z")](QString fmt)mutable{
+        auto n=name->text();if(n.endsWith("."+prev,Qt::CaseInsensitive))n.chop(prev.size()+1);
+        name->setText(n+"."+fmt);prev=fmt;update();});
+    connect(method,&QComboBox::currentTextChanged,&box,update);
+    connect(level,QOverload<int>::of(&QSpinBox::valueChanged),&box,update);update();
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&box);
     layout->addRow(buttons);
     connect(buttons,&QDialogButtonBox::rejected,&box,&QDialog::reject);
@@ -216,10 +317,12 @@ void MainWindow::addFiles(const QStringList &paths,bool cli) {
     });
     if (!box.exec()) { if(cli) qApp->exit(2); return; }
     QString filename = name->text().trimmed();
-    if (!filename.contains('.')) filename += ".7z";
+    if(!filename.endsWith("."+format->currentText(),Qt::CaseInsensitive)) filename+="."+format->currentText();
     startJob({{"op","add"},{"paths",QJsonArray::fromStringList(paths)},
               {"dest",cli ? QFileInfo(paths.first()).absolutePath() : activePanel()->currentPath()},
-              {"name",filename},{"password",pw->text()}},nullptr,cli);
+              {"name",filename},{"level",level->value()},{"method",method->currentText()},
+              {"dict",dict->isEnabled()?dict->currentText().toInt():0},{"threads",threads->value()},
+              {"volume",volume->value()},{"password",pw->text()}},nullptr,cli);
     pw->clear(); confirm->clear();
 }
 

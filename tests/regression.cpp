@@ -82,6 +82,14 @@ int main(int argc, char **argv) {
     model.refresh();
     CHECK(model.rowCount() == 3);
     Panel panel;
+    panel.navigateTo(dir.filePath("in"));
+    panel.markMatching(true,false,"*.TXT;*.zip");
+    CHECK(panel.selectedRows().size()==2);
+    panel.markMatching(false,false,"*x*");
+    CHECK(panel.selectedRows().size()==0);
+    panel.markMatching(true,false,"* 1.txt");
+    CHECK(panel.selectedRows().size()==2);
+    panel.deselectAllItems();
     panel.navigateTo(archive);
     panel.model()->refresh();
     panel.selectAllItems();

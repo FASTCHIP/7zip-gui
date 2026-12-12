@@ -1,0 +1,62 @@
+// Bind only the common leading slot of the host's GType provider interface.
+// Host declarations mirror RED OS 8 Caja 2 / Nemo 3 / Nautilus 4 / Thunarx 3.
+#include <gio/gio.h>
+#include <string.h>
+extern GFile *@api@_file_info_get_location(gpointer);
+extern GType @api@_menu_provider_get_type(void);
+extern gpointer @api@_menu_new(void);
+extern gpointer @api@_menu_item_new(const char*,const char*,const char*,const char*);
+extern void @api@_menu_append_item(gpointer,gpointer);
+extern void @api@_menu_item_@setter@(gpointer,gpointer);
+static GType provider_type;
+static void free_args(gpointer data,GClosure *closure){g_strfreev(data);}
+static void launch(gpointer unused,gpointer data){
+    g_spawn_async(NULL,data,NULL,0,NULL,NULL,NULL,NULL);
+}
+static GList *items(gpointer provider, @window@ GList *files){
+    guint n=g_list_length(files); if(!n)return NULL;
+    gchar **paths=g_new0(gchar*,n+1);guint j=0;
+    for(GList *it=files;it;it=it->next){
+        GFile *f=@api@_file_info_get_location(it->data);
+        if(!f){g_strfreev(paths);return NULL;}
+        gchar *path=g_file_has_uri_scheme(f,"file")?g_file_get_path(f):NULL;
+        g_object_unref(f);
+        if(!path||!g_path_is_absolute(path)){g_free(path);g_strfreev(paths);return NULL;}
+        paths[j++]=path;
+    }
+    const char *suffix=strrchr(paths[0],'.');
+    gchar *ext=suffix?g_ascii_strdown(suffix,-1):NULL;
+    gchar *token=ext?g_strconcat(" ",ext," ",NULL):NULL;
+    gboolean archive=n==1&&token&&strstr(" @extensions@ ",token)&&!g_file_test(paths[0],G_FILE_TEST_IS_DIR);
+    g_free(token);g_free(ext);
+    const char *commands[]={"add","extract-here","extract-folder","extract-to","test","open"};
+    const char *en[]={"Add to archive…","Extract here","Extract to subfolder","Extract to…","Test","Open in 7zip-gui"};
+    const char *ru[]={"Добавить к архиву…","Распаковать здесь","Распаковать в подпапку","Распаковать в…","Тестировать","Открыть в 7zip-gui"};
+    const char **labels=g_str_has_prefix(g_get_language_names()[0],"ru")?ru:en;
+    gpointer menu=@api@_menu_new();
+    for(int i=0;i<(archive?6:1);++i){
+        gchar *id=g_strconcat("7zip-gui::",commands[i],NULL);
+        gpointer item=@api@_menu_item_new(id,labels[i],labels[i],"7zip-gui");g_free(id);
+        gchar **argv=g_new0(gchar*,n+3);argv[0]=g_strdup("/usr/bin/7zip-gui");argv[1]=g_strdup(commands[i]);
+        for(j=0;j<n;++j)argv[j+2]=g_strdup(paths[j]);
+        g_signal_connect_data(item,"activate",G_CALLBACK(launch),argv,free_args,0);
+        @api@_menu_append_item(menu,item);g_object_unref(item);
+    }
+    g_strfreev(paths);
+    gpointer top=@api@_menu_item_new("7zip-gui::menu","7-Zip","7-Zip","7zip-gui");
+    @api@_menu_item_@setter@(top,menu);g_object_unref(menu);return g_list_append(NULL,top);
+}
+typedef struct {GTypeInterface parent; GList *(*get_items)(gpointer,@window@ GList*);} Slot;
+static void init_slot(gpointer ptr,gpointer data){((Slot*)ptr)->get_items=items;}
+#if @thunar@
+extern GType thunarx_provider_plugin_register_type(gpointer,GType,const gchar*,const GTypeInfo*,GTypeFlags);
+extern void thunarx_provider_plugin_add_interface(gpointer,GType,GType,const GInterfaceInfo*);
+#endif
+void @prefix@_initialize(gpointer module){
+    static const GTypeInfo type={.class_size=sizeof(GObjectClass),.instance_size=sizeof(GObject)};
+    static const GInterfaceInfo iface={.interface_init=init_slot};
+    provider_type=@register@_register_type(module,G_TYPE_OBJECT,"SevenZipNative@api@",&type,0);
+    @register@_add_interface(module,provider_type,@api@_menu_provider_get_type(),&iface);
+}
+void @prefix@_shutdown(void){}
+void @prefix@_list_types(const GType **types,int *count){*types=&provider_type;*count=1;}

@@ -9,3 +9,8 @@
 *.zip binary
 *.7z binary
 *.qm binary
+*.xz binary
+*.sig binary
+third_party/runtime-x86_64 binary
+analysis/ export-ignore
+resources/ export-ignore

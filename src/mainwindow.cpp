@@ -1,6 +1,7 @@
 #include <QJsonArray>
 #include <QLocale>
 #include "fileops.h"
+#include "i18n.h"
 #include "mainwindow.h"
 
 #include "backend.h"
@@ -33,6 +34,8 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QPushButton>
+#include <QDirIterator>
 #include <QProcess>
 #include <QSpinBox>
 #include <QSplitter>
@@ -147,7 +150,11 @@ void MainWindow::openWithSystem(const QString &path) {
         statusBar()->showMessage(tr("No xdg-open available"));
         return;
     }
-    QProcess::startDetached(opener, QStringList() << path);
+    QProcess child;
+    auto env=QProcessEnvironment::systemEnvironment();
+    for(const auto &key:{"LD_LIBRARY_PATH","QT_PLUGIN_PATH","QT_QPA_PLATFORM_PLUGIN_PATH"})env.remove(key);
+    child.setProcessEnvironment(env);child.setProgram(opener);child.setArguments({path});
+    if(!child.startDetached()){statusBar()->showMessage(tr("Failed"));return;}
     statusBar()->showMessage(tr("Opening %1").arg(QFileInfo(path).fileName()));
 }
 
@@ -186,12 +193,17 @@ void MainWindow::createMenus() {
 
     // --- File ---
     QMenu *file = mb->addMenu(tr("&File"));
-    file->addAction(tr("&System"))->setEnabled(false);
+    auto *system=file->addMenu(tr("&System"));
+    addAction(system,tr("Open in default application"),{},[this]{openSelectedWithSystem();});
+    addAction(system,tr("Open containing folder"),{},[this]{
+        auto *p=activePanel();if(!p->model()->archivePath().isEmpty()) openWithSystem(QFileInfo(p->model()->archivePath()).absolutePath());
+        else openWithSystem(p->currentPath());
+    });
     addAction(file, tr("&Open"), QKeySequence(Qt::Key_Return), [this] { activePanel()->openSelected(); });
     addAction(file, tr("Open &Inside"), QKeySequence(Qt::CTRL + Qt::Key_PageDown),
               [this] { fileOpenInside(); });
-    file->addAction(tr("Open Inside *"))->setEnabled(false);
-    file->addAction(tr("Open Inside #"))->setEnabled(false);
+    addAction(file,tr("Open Inside *"),{},[this]{fileOpenInside(true);});
+    addAction(file,tr("Open Inside #"),{},[this]{fileUtility("parser");});
     addAction(file, tr("Open O&utside"), QKeySequence(Qt::SHIFT + Qt::Key_Return),
               [this] { fileOpenOutside(); });
     file->addSeparator();
@@ -206,23 +218,23 @@ void MainWindow::createMenus() {
     addAction(file, tr("&Move To..."), QKeySequence(Qt::Key_F6), [this]{ transfer(true); });
     addAction(file, tr("&Delete"), QKeySequence(Qt::Key_Delete), [this] { fileDelete(); });
     file->addSeparator();
-    file->addAction(tr("&Split file..."))->setEnabled(false);
-    file->addAction(tr("Com&bine files..."))->setEnabled(false);
+    addAction(file,tr("&Split file..."),{},[this]{ fileUtility("split"); })->setObjectName("splitAction");
+    addAction(file,tr("Com&bine files..."),{},[this]{ fileUtility("combine"); })->setObjectName("combineAction");
     addAction(file, tr("P&roperties"), QKeySequence(Qt::ALT + Qt::Key_Return),
               [this] { fileProperties(); });
-    file->addAction(tr("Comme&nt..."))->setEnabled(false);
+    addAction(file,tr("Comme&nt..."),{},[this]{ fileUtility("comment"); })->setObjectName("commentAction");
     QMenu *checksum = file->addMenu(tr("Calculate checksum"));
     for (const QString &name : {QStringLiteral("CRC-32"), QStringLiteral("MD5"),
                                 QStringLiteral("SHA-1"), QStringLiteral("SHA-256")}) {
         addAction(checksum, name, QKeySequence(), [this, name] { fileChecksum(name); });
     }
-    file->addAction(tr("Di&ff"))->setEnabled(false);
+    addAction(file,tr("Di&ff"),{},[this]{ fileUtility("compare"); })->setObjectName("compareAction");
     file->addSeparator();
     addAction(file, tr("Create Folder"), QKeySequence(Qt::Key_F7), [this] { fileCreateFolder(); });
     addAction(file, tr("Create File"), QKeySequence(Qt::SHIFT + Qt::Key_F4),
               [this] { fileCreateFile(); });
-    file->addAction(tr("&Link..."))->setEnabled(false);
-    file->addAction(tr("&Alternate Streams"))->setEnabled(false);
+    addAction(file,tr("&Link..."),{},[this]{ fileUtility("link"); })->setObjectName("linkAction");
+    addAction(file,tr("Extended attributes"),{},[this]{ fileUtility("attributes"); })->setObjectName("attributesAction");
     file->addSeparator();
     addAction(file, tr("E&xit"), QKeySequence(Qt::ALT + Qt::Key_F4), [this] { close(); });
 
@@ -231,10 +243,10 @@ void MainWindow::createMenus() {
     addAction(edit, tr("Select &All"), QKeySequence(), [this] { editSelectAll(); });
     addAction(edit, tr("Deselect All"), QKeySequence(), [this] { editDeselectAll(); });
     addAction(edit, tr("&Invert Selection"), QKeySequence(), [this] { editInvert(); });
-    edit->addAction(tr("Select..."))->setEnabled(false);
-    edit->addAction(tr("Deselect..."))->setEnabled(false);
-    edit->addAction(tr("Select by Type"))->setEnabled(false);
-    edit->addAction(tr("Deselect by Type"))->setEnabled(false);
+    addAction(edit,tr("Select..."),{},[this]{ markFiles(true,false); });
+    addAction(edit,tr("Deselect..."),{},[this]{ markFiles(false,false); });
+    addAction(edit,tr("Select by Type"),{},[this]{ markFiles(true,true); });
+    addAction(edit,tr("Deselect by Type"),{},[this]{ markFiles(false,true); });
 
     // --- View ---
     QMenu *view = mb->addMenu(tr("&View"));
@@ -424,26 +436,23 @@ void MainWindow::createToolBar() {
 // File menu slots
 // ---------------------------------------------------------------------------
 
-void MainWindow::fileOpenInside() {
+void MainWindow::fileOpenInside(bool outer) {
     if (!activePanel()->model()->archivePath().isEmpty()) { activePanel()->openSelected(); return; }
     Panel *src = activePanel();
     const QModelIndexList rows = src->selectedRows();
     if (rows.isEmpty())
         return;
     const QFileInfo fi = src->model()->infoAt(rows.first().row());
-    if (fi.isDir() || (fi.isFile() && SevenZZ::isArchivePath(fi.filePath())))
-        src->navigateTo(fi.absoluteFilePath());
+    if (fi.isDir()) src->navigateTo(fi.absoluteFilePath());
+    else if (fi.isFile()) startJob({{"op","list"},{"outer",outer},{"paths",QJsonArray{fi.absoluteFilePath()}}},src);
 }
 
 void MainWindow::fileOpenOutside() {
-    Panel *src = activePanel();
-    Panel *dst = (src == m_left) ? m_right : m_left;
-    const QModelIndexList rows = src->selectedRows();
-    if (rows.isEmpty())
-        return;
-    const QFileInfo fi = src->model()->infoAt(rows.first().row());
-    if (fi.isDir() || (fi.isFile() && SevenZZ::isArchivePath(fi.filePath())))
-        dst->navigateTo(fi.absoluteFilePath());
+    const auto paths=activePanel()->selectedPaths();
+    if(paths.size()!=1)return;
+    if(QFileInfo(paths.first()).isDir()||SevenZZ::isArchivePath(paths.first()))
+        QProcess::startDetached(QCoreApplication::applicationFilePath(),QStringList{"open",paths.first()});
+    else openWithSystem(paths.first());
 }
 
 void MainWindow::fileRename() {
@@ -721,15 +730,12 @@ void MainWindow::toolsBenchmark() {
 }
 
 void MainWindow::helpContents() {
-    const QString chm = QCoreApplication::applicationDirPath() + QStringLiteral("/../share/7zip-gui/chm/start.htm");
-    QString opener = QStandardPaths::findExecutable("xdg-open", {"/usr/bin"});
-    if (opener.isEmpty())
-        opener = QStandardPaths::findExecutable("firefox", {"/usr/bin"});
-    if (!opener.isEmpty() && QFile::exists(chm)) {
-        QProcess::startDetached(opener, QStringList() << chm);
-        return;
-    }
-    statusBar()->showMessage(tr("Help: open start.htm from the 7-zip.chm"));
+    const auto base=QCoreApplication::applicationDirPath()+"/../share/7zip-gui/help-";
+    QFile f(base+Sez7::I18n::language()+".txt");
+    if(!f.open(QIODevice::ReadOnly)){statusBar()->showMessage(tr("Failed"));return;}
+    QDialog dlg(this);dlg.setWindowTitle(tr("7-Zip"));dlg.resize(720,520);
+    auto *layout=new QVBoxLayout(&dlg);auto *text=new QPlainTextEdit(&dlg);
+    text->setReadOnly(true);text->setPlainText(QString::fromUtf8(f.readAll()));layout->addWidget(text);dlg.exec();
 }
 
 void MainWindow::helpAbout() {
@@ -746,10 +752,22 @@ void MainWindow::helpAbout() {
     const QString url = QStringLiteral("https://github.com/FASTCHIP/7zip-gui");
     info->setText(QStringLiteral("<h3>7-Zip File Manager</h3>%1<br>%2 <b>FASTCHIP</b>"
                                  "<p>GitHub: <a href=\"%3\">%3</a></p>"
-                                 "<p>%4<br>RED OS 8 · Qt 5.15 · 7zz</p>")
+                                 "<p>%4 · <a href=\"https://www.7-zip.org/\">26.06</a><br>Qt 5.15 · The Qt Company<br>Zstandard 1.6.0 · Meta<br>unRAR · Alexander Roshal<br>LZ4 · Yann Collet · Brotli · Google<br>Lzip · Antonio Diaz Diaz<br>DejaVu Fonts · Google Noto</p>")
                   .arg(tr("Version %1").arg(QStringLiteral(SEZ7_VERSION)),
                        tr("7zip-gui author:"), url, tr("Original 7-Zip: Igor Pavlov")));
     layout->addWidget(info);
+    auto *licenses = new QPushButton(tr("Licenses"), &about);
+    layout->addWidget(licenses);
+    connect(licenses,&QPushButton::clicked,&about,[&]{
+        QDialog dlg(&about); dlg.setWindowTitle(tr("Licenses")); dlg.resize(740,520);
+        auto *v = new QVBoxLayout(&dlg); auto *text = new QPlainTextEdit(&dlg);
+        text->setReadOnly(true); v->addWidget(text);
+        const auto dir = QCoreApplication::applicationDirPath()+"/../share/7zip-gui/licenses/";
+        QDirIterator it(dir,QDir::Files,QDirIterator::Subdirectories);
+        while(it.hasNext()){QFile f(it.next());if(f.open(QIODevice::ReadOnly))
+            text->appendPlainText(f.fileName().mid(dir.size())+"\n"+QString::fromUtf8(f.readAll()));}
+        text->moveCursor(QTextCursor::Start); dlg.exec();
+    });
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok, &about);
     connect(buttons, &QDialogButtonBox::accepted, &about, &QDialog::accept);
     layout->addWidget(buttons);

@@ -17,6 +17,7 @@
 #include <QListView>
 #include <QPersistentModelIndex>
 #include <QSet>
+#include <QRegularExpression>
 #include <QStackedWidget>
 #include <QStyle>
 #include <QToolButton>
@@ -394,6 +395,30 @@ void Panel::invertSelection() {
             inv.select(i, i);
     }
     sm->select(inv, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+}
+
+void Panel::markMatching(bool select, bool type, const QString &mask) {
+    auto *sm=activeView()->selectionModel();
+    if (!sm) return;
+    auto current=sm->currentIndex();
+    if (!current.isValid() && !selectedRows().isEmpty()) current=selectedRows().first();
+    if (type && !current.isValid()) return;
+    const Entry sample=type ? m_model->entryAt(current.row()) : Entry{};
+    const QString suffix=QFileInfo(sample.name).suffix();
+    QVector<QRegularExpression> patterns;
+    if (!type) for(auto part:mask.split(';',Qt::SkipEmptyParts)) {
+        part=part.trimmed(); if(part.isEmpty()) continue;
+        patterns.append(QRegularExpression(QRegularExpression::wildcardToRegularExpression(part),
+                                            QRegularExpression::CaseInsensitiveOption));
+    }
+    QItemSelection matches;
+    for(int r=0;r<m_model->rowCount();++r){
+        const auto e=m_model->entryAt(r);
+        bool match=type && e.isDir==sample.isDir && (e.isDir || QFileInfo(e.name).suffix().compare(suffix,Qt::CaseInsensitive)==0);
+        for(const auto &pattern:patterns) if(pattern.match(e.name).hasMatch()){match=true;break;}
+        if(match)matches.select(m_model->index(r,0),m_model->index(r,0));
+    }
+    sm->select(matches,(select?QItemSelectionModel::Select:QItemSelectionModel::Deselect)|QItemSelectionModel::Rows);
 }
 
 void Panel::renameSelected() {

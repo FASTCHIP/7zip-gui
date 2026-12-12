@@ -1,4 +1,5 @@
 #include <QTimer>
+#include <QCoreApplication>
 #include <QTemporaryDir>
 #include <QDirIterator>
 #include <QFileInfo>
@@ -79,7 +80,7 @@ int parsePercent(const QString &s) {
 } // namespace
 
 QString SevenZZ::exePath() {
-    return QStringLiteral("/usr/bin/7zz");
+    return QCoreApplication::applicationDirPath()+"/7zz";
 }
 
 bool SevenZZ::isAvailable() {
@@ -91,7 +92,7 @@ bool SevenZZ::isArchivePath(const QString &path) {
                                        ".bz2", ".xz", ".zst", ".lzma", ".tbz2",
                                        ".cpio", ".ar", ".deb", ".rpm", ".iso",
                                        ".fat", ".ntfs", ".ext4", ".vhd", ".dmg",
-                                       ".cab", ".nsis", ".chm", ".apm", ".wim"};
+                                       ".cab", ".nsis", ".chm", ".apm", ".wim", ".arj", ".lzh", ".lha", ".z", ".taz", ".txz", ".tzst", ".zstd", ".bzip2", ".gzip", ".msi", ".msp", ".vhdx", ".avhdx", ".vdi", ".vmdk", ".qcow", ".qcow2", ".ext", ".ext2", ".ext3", ".hfs", ".hfsx", ".apfs", ".squashfs", ".cramfs", ".udf", ".xar", ".pkg", ".xip", ".img", ".mbr", ".gpt", ".scap", ".uefif", ".001", ".esd", ".swm", ".ova", ".br", ".lz4", ".lz"};
     const QString lower = path.toLower();
     for (const char *e : exts) {
         if (lower.endsWith(QLatin1String(e)))

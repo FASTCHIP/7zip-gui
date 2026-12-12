@@ -3,3 +3,4 @@ build/
 *.obj
 .cache/
 CMakeUserPresets.json
+/third_party/runtime-x86_64

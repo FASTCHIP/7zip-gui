@@ -1,0 +1,15 @@
+7zip-gui File Manager
+
+F9 toggles the second panel. Tab switches panels. Enter opens an item, Backspace goes up. Ctrl+PgDn opens as archive. Shift+Enter opens folders and archives in a separate window.
+
+Edit → Select accepts semicolon-separated masks, e.g. *.txt;*.md. Select by type matches the current extension or all directories.
+
+F5 copies local items or extracts selected entries. F6 moves local items. Cancellation does not roll back completed operations.
+
+Open Inside * shows the outer compressed TAR layer. Open Inside # shows the parser report, not an extractable tree. Normal testing verifies the inner TAR too.
+
+Split creates raw numbered parts. Combine starts at .001, refuses numbering gaps and never replaces an existing output. A missing last part cannot be detected without a reference. Check with SHA-256 or Compare. Comparison reports the first different byte, counting from zero.
+
+Comments use user.comment on local files. Linux extended attributes are not NTFS streams. Symbolic links use absolute paths. Hard links require the same filesystem.
+
+Disk images and installation packages are opened without mounting or running installers. Some containers require another extraction step. Do not run with elevated privileges on untrusted data.
