@@ -1,6 +1,8 @@
 // Archive operations run outside the GUI. A line of JSON in each direction.
 #include <QtCore>
 #include <sys/stat.h>
+#include <sys/file.h>
+#include <sys/xattr.h>
 #include <sys/prctl.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -176,6 +178,7 @@ class Output final : public ISequentialOutStream, public CMyUnknownImp {
     qint64 *budget = nullptr;
     qint64 remaining = 0;
     bool discard = false;
+    QCryptographicHash *hash = nullptr;
     bool *overflow = nullptr;
     QByteArray *preview = nullptr;
 };
@@ -191,6 +194,7 @@ Z7_COM7F_IMF(Output::Write(const void *data, UInt32 len, UInt32 *written)) {
     if (!discard && f.write(static_cast<const char *>(data), len) != len)
         return E_FAIL;
     if (preview && len) preview->append(static_cast<const char *>(data), int(len));
+    if (hash && len) hash->addData(static_cast<const char *>(data), int(len));
     *budget -= len;
     remaining -= len;
     if (written)
@@ -209,6 +213,9 @@ class Extract final : public IArchiveExtractCallback,
     qint64 budget = maxBytes;
     bool bad = false, overflow = false;
     QByteArray *preview = nullptr;
+    QMap<Str,QByteArray> *hashes = nullptr;
+    QCryptographicHash digest{QCryptographicHash::Sha256};
+    int currentIndex = -1;
     int wanted = -1;
     int last = -1;
     UInt64 total = 0;
@@ -246,6 +253,7 @@ Z7_COM7F_IMF(Extract::GetStream(UInt32 i, ISequentialOutStream **out, Int32 mode
     auto *p = new Output;
     current = p;
     p->preview = preview;
+    if (hashes) { currentIndex=int(i); digest.reset(); p->hash=&digest; }
     p->budget = &budget;
     p->remaining = e.size < 0 ? budget : e.size;
     p->overflow = &overflow;
@@ -263,6 +271,10 @@ Z7_COM7F_IMF(Extract::SetOperationResult(Int32 res)) {
         bad = true;
     if (current) {
         auto *p = static_cast<Output *>((ISequentialOutStream *)current);
+        if (hashes) {
+            if(p->remaining!=0 || currentIndex<0)bad=true;
+            else hashes->insert(entries.at(currentIndex).path,digest.result());
+        }
         if (!p->discard && !p->f.flush())
             bad = true;
         p->f.close();
@@ -371,7 +383,7 @@ struct Archive {
             entries.append(e);
         }
     }
-    void unpack(Str pw, Str base, List members, qint64 cap, int count, QByteArray *preview = nullptr) {
+    void unpack(Str pw, Str base, List members, qint64 cap, int count, QByteArray *preview = nullptr, QMap<Str,QByteArray> *hashes = nullptr) {
         QVector<UInt32> indices;
         QSet<Str> nodes;
         qint64 sum = 0;
@@ -423,6 +435,7 @@ struct Archive {
         out->base = base;
         out->budget = cap;
         out->preview = preview;
+        out->hashes = hashes;
         if (preview) out->wanted=int(indices.first());
         auto rc = a->Extract(indices.constData(), indices.size(), 0, callback);
         check(!out->overflow, "limit");
@@ -442,8 +455,9 @@ struct Archive {
 };
 
 Str engine() { return QCoreApplication::applicationDirPath() + "/7zz"; }
-QByteArray run(List args, Str pw = {}) {
+QByteArray run(List args, Str pw = {}, Str cwd = {}) {
     QProcess p;
+    if (!cwd.isEmpty()) p.setWorkingDirectory(cwd);
     p.setStandardErrorFile(QProcess::nullDevice());
     p.start(engine(), args);
     check(p.waitForStarted(), "backend");
@@ -800,6 +814,8 @@ void create(Obj r, List paths, Str stage, Str pw) {
         run({"t", "-bso0", "--", first}, pw);
     }
 }
+#include "archive_update.inc"
+
 Obj job(Obj r) {
     List paths = strings(r["paths"]);
     check(!paths.isEmpty(), "path");
@@ -812,6 +828,10 @@ Obj job(Obj r) {
         QFileInfo f(p);
         check(f.isAbsolute() && f.exists() && !p.contains(QChar(0)), "path");
         pub.sources.insert(f.canonicalFilePath());
+    }
+    if(op=="update") {
+        check(paths.size()==1 && !r["outer"].toBool() && r["chain"].toArray().isEmpty() && pw.isEmpty(),"readonly");
+        return changeArchive(first,r);
     }
     // Parser mode is a read-only report. Its text never becomes a filesystem path.
     if (op == "parser") {
@@ -835,6 +855,7 @@ Obj job(Obj r) {
     if (viewing) check(paths.size()==1 && r["members"].toArray().size()==1, "single");
     if (viewing || testing || op == "extract" || op == "list")
         check(remember(first), "path");
+    if (r.contains("revision")) check(revision(first)==r["revision"].toString(),"changed");
     QTemporaryDir temp;
     check(temp.isValid());
     Str stage, dest;
@@ -950,16 +971,7 @@ Obj job(Obj r) {
         }
         if (op == "list") {
             verifyInputs();
-            Arr list;
-            for (const auto &e : inner->entries)
-                list.append(Obj{{"path", e.path},
-                                {"size", qMax(0LL, e.size)},
-                                {"folder", e.folder},
-                                {"encrypted", e.encrypted},
-                                {"modified", e.mtime ? QDateTime::fromSecsSinceEpoch(e.mtime).toString(
-                                                           "yyyy-MM-dd HH:mm:ss")
-                                                     : Str()}});
-            return {{"items", list}};
+            return {{"items",archiveItems(*inner)},{"revision",revision(paths.first())}};
         }
         cap = qMin(cap, QStorageInfo(stage).bytesAvailable() - (64LL << 20));
         check(cap > 0, "limit");
