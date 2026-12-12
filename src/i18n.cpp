@@ -103,14 +103,9 @@ const QHash<QString, QString> &ruSimple() {
          QStringLiteral("Справка: откройте start.htm из 7-zip.chm")},
         {QStringLiteral("About 7-Zip File Manager"),
          QStringLiteral("О программе 7-Zip File Manager")},
-        {QStringLiteral("<b>7-Zip File Manager</b> (GUI replica)<br>"
-                        "Version 0.2.3<br><br>"
-                        "Interface resources extracted from 7-Zip 19.00 (c) Igor Pavlov.<br>"
-                        "Built for RED OS 8 with Qt 5.15. Backend: 7zz (7zip package)."),
-         QStringLiteral("<b>7-Zip File Manager</b> (GUI-реплика)<br>"
-                        "Версия 0.2.3<br><br>"
-                        "Ресурсы интерфейса извлечены из 7-Zip 19.00 (c) Igor Pavlov.<br>"
-                        "Собрано для RED OS 8 на Qt 5.15. Бэкенд: 7zz (пакет 7zip).")},
+        {QStringLiteral("Version %1"), QStringLiteral("Версия %1")},
+        {QStringLiteral("7zip-gui author:"), QStringLiteral("Автор 7zip-gui:")},
+        {QStringLiteral("Original 7-Zip: Igor Pavlov"), QStringLiteral("Автор оригинального 7-Zip: Игорь Павлов")},
         // --- toolbar / status ---
         {QStringLiteral("Main"), QStringLiteral("Главная")},
         {QStringLiteral("Add"), QStringLiteral("Добавить")},

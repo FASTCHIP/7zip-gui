@@ -1,3 +1,7 @@
+#include "i18n.h"
+#include <QDialog>
+#include <QLabel>
+#include <QTimer>
 #include "mainwindow.h"
 #include <QAction>
 #include <cstdio>
@@ -100,5 +104,27 @@ int main(int argc, char **argv) {
     CHECK(right->model()->archivePath().isEmpty());
     toggle->trigger();
     CHECK(right->isHidden());
+    for (const auto &lang : {QByteArray("ru"), QByteArray("en")}) {
+        qputenv("SEZ7_LANG", lang);
+        Sez7::I18n::install();
+        MainWindow localized;
+        auto *action = localized.findChild<QAction *>("aboutAction");
+        CHECK(action);
+        bool verified = false;
+        QTimer::singleShot(100, [&] {
+            auto *dlg = qobject_cast<QDialog *>(app.activeModalWidget());
+            if (!dlg) return;
+            auto *info = dlg->findChild<QLabel *>("aboutInfo");
+            verified = info && info->openExternalLinks() &&
+                info->text().contains("href=\"https://github.com/FASTCHIP/7zip-gui\"") &&
+                info->text().contains("<b>FASTCHIP</b>") && info->text().contains(SEZ7_VERSION) &&
+                info->text().contains(lang == "ru" ? "Автор 7zip-gui:" : "7zip-gui author:");
+            if (qEnvironmentVariableIsSet("ABOUT_SHOT_DIR"))
+                dlg->grab().save(qEnvironmentVariable("ABOUT_SHOT_DIR") + "/about-" + lang + ".png");
+            dlg->accept();
+        });
+        action->trigger();
+        CHECK(verified);
+    }
     fprintf(stdout, "%d checks passed\n", checks);
 }

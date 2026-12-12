@@ -8,7 +8,7 @@ Version:        0.2.3
 Release:        1%{?dist}
 Summary:        GUI replica of the 7-Zip File Manager for RED OS 8
 License:        GPL-3.0-or-later
-URL:            https://www.7-zip.org/
+URL:            https://github.com/FASTCHIP/7zip-gui
 Source0:        %{name}-%{version}.tar.gz
 
 # 7zip provides /usr/bin/7zz — the archive backend (dependency from the repo).
@@ -58,6 +58,7 @@ install -m 644 %{_builddir}/%{name}-%{version}/packaging/context-menu/7zip-gui.p
 
 %changelog
 * Sat Dec 12 2026 Hermes <hermes@localhost> - 0.2.3-1
+- Credit FASTCHIP and link the project in About
 - Protect local files and archive operations; remove selection logging
 
 * Sat Dec 12 2026 Hermes <hermes@localhost> - 0.2.2-1

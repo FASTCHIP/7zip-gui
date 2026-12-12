@@ -103,7 +103,7 @@ int main(int argc, char *argv[]) {
 
     // Bundled fonts: the app must not depend on the system font set.
     const QString fontDir = findFontDir();
-    const int loadedFonts = fontDir.isEmpty() ? 0 : Sez7::Fonts::loadFromDirectory(fontDir);
+    [[maybe_unused]] const int loadedFonts = fontDir.isEmpty() ? 0 : Sez7::Fonts::loadFromDirectory(fontDir);
 
     // Application font: prefer a bundled family; apply the user font size.
     QFont font(app.font());

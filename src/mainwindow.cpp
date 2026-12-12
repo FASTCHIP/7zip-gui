@@ -357,7 +357,7 @@ void MainWindow::createMenus() {
     // --- Help ---
     QMenu *help = mb->addMenu(tr("&Help"));
     addAction(help, tr("&Contents"), QKeySequence(Qt::Key_F1), [this] { helpContents(); });
-    addAction(help, tr("&About 7-Zip..."), QKeySequence(), [this] { helpAbout(); });
+    addAction(help, tr("&About 7-Zip..."), QKeySequence(), [this] { helpAbout(); })->setObjectName("aboutAction");
 
     // --- panel switching / address bar shortcuts (not shown in menus) ---
     auto *switchPanels = new QAction(this);
@@ -745,12 +745,27 @@ void MainWindow::helpContents() {
 }
 
 void MainWindow::helpAbout() {
-    QMessageBox::about(
-        this, tr("About 7-Zip File Manager"),
-        tr("<b>7-Zip File Manager</b> (GUI replica)<br>"
-           "Version 0.2.3<br><br>"
-           "Interface resources extracted from 7-Zip 19.00 (c) Igor Pavlov.<br>"
-           "Built for RED OS 8 with Qt 5.15. Backend: 7zz (7zip package)."));
+    QDialog about(this);
+    about.setWindowTitle(tr("About 7-Zip File Manager"));
+    auto *layout = new QVBoxLayout(&about);
+    layout->setContentsMargins(22, 18, 22, 16);
+    layout->setSpacing(12);
+    auto *info = new QLabel(&about);
+    info->setObjectName("aboutInfo");
+    info->setTextFormat(Qt::RichText);
+    info->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    info->setOpenExternalLinks(true);
+    const QString url = QStringLiteral("https://github.com/FASTCHIP/7zip-gui");
+    info->setText(QStringLiteral("<h3>7-Zip File Manager</h3>%1<br>%2 <b>FASTCHIP</b>"
+                                 "<p>GitHub: <a href=\"%3\">%3</a></p>"
+                                 "<p>%4<br>RED OS 8 · Qt 5.15 · 7zz</p>")
+                  .arg(tr("Version %1").arg(QStringLiteral(SEZ7_VERSION)),
+                       tr("7zip-gui author:"), url, tr("Original 7-Zip: Igor Pavlov")));
+    layout->addWidget(info);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok, &about);
+    connect(buttons, &QDialogButtonBox::accepted, &about, &QDialog::accept);
+    layout->addWidget(buttons);
+    about.exec();
 }
 
 // ---------------------------------------------------------------------------
