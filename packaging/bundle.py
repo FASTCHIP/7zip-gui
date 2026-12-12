@@ -79,7 +79,7 @@ for binary in sorted([*lib.glob('libQt5*.so.5'),*files[2:]]):
     rel=binary.relative_to(prefix)
     original=sha(qt/rel)
     if original!=sha(binary): raise SystemExit(f'Qt mismatch: {rel}')
-    subprocess.run(['strip','--strip-unneeded',binary],check=True)
+    subprocess.run(['strip','--strip-unneeded','-R','.comment',binary],check=True)
     manifest.append(f'{original} {sha(binary)} {rel}')
 (licenses/'sources.txt').write_text('\n'.join(manifest)+'\n')
 shutil.copyfile(source/'THIRD_PARTY_NOTICES.md',licenses/'credits.txt')
@@ -107,6 +107,6 @@ if portable:
         raise SystemExit('Unexpected AppImage runtime digest')
     image=root.parent/'7zip-gui-1.0.0-rc4-x86_64.AppImage'
     image.write_bytes(runtime)
-    subprocess.run(['mksquashfs',str(root),str(image),'-offset',str(len(runtime)),'-noappend','-comp','xz','-b','1M','-processors','2','-all-root','-no-progress'],check=True)
+    subprocess.run(['mksquashfs',str(root),str(image),'-offset',str(len(runtime)),'-noappend','-comp','zstd','-Xcompression-level','19','-b','1M','-processors','2','-all-root','-no-progress'],check=True)
     with image.open("r+b") as f: f.write(runtime)
     image.chmod(0o755)
