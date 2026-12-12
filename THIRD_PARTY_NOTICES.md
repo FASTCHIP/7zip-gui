@@ -7,6 +7,6 @@ Brotli 1.2.0, Google, MIT. https://github.com/google/brotli/tree/v1.2.0
 LZ4 1.10.0, Yann Collet, CLI GPL, library BSD. https://github.com/lz4/lz4/tree/v1.10.0
 Lzip 1.25, Antonio Diaz Diaz, GPL. https://download.savannah.gnu.org/releases/lzip/lzip-1.25.tar.gz
 AppImage only: type2-runtime, MIT, https://github.com/AppImage/type2-runtime/commit/fedfad51acc2860b2916a1eef32ba4a500ff31ef
-Qt 5.15, The Qt Company and contributors. Dynamically loaded LGPL libraries; see qt5-* license directories and sources.txt for exact RED OS source RPMs. These components may be replaced by compatible builds in lib/ and plugins/. No restriction on reverse engineering for debugging such changes.
+Qt 5.15.18, The Qt Company and contributors. Dynamically loaded libraries from qtbase, qtsvg and qtwayland. See their license directories, including bundled third-party notices, and sources.txt for upstream commits and checksums. The source kit contains third_party/qt/*.tar.gz and packaging/qt.py. These components may be replaced by compatible builds in lib/ and plugins/. No restriction on reverse engineering for debugging such changes.
 Fonts: DejaVu, Google Noto CJK and Noto Color Emoji. See individual license directories.
 This is an independent project. Original work and brands remain with their respective owners.

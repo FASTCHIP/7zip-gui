@@ -4,3 +4,6 @@ build/
 .cache/
 CMakeUserPresets.json
 /third_party/runtime-x86_64
+/third_party/qt/
+/qt-build/
+__pycache__/

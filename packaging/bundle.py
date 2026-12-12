@@ -1,9 +1,15 @@
 """Build-time only: stage relocatable private Qt runtime and optional host menus."""
 from pathlib import Path
-import shutil, subprocess, sys, os, hashlib
+import shutil, subprocess, sys, os, hashlib, tarfile
+from qt import inputs, MODULES, FLAGS, sha, VERSION
 build,root=map(lambda p:Path(p).resolve(),sys.argv[1:3])
 source=Path(__file__).resolve().parents[1]
 portable='--appimage' in sys.argv
+if 'BUILD_TESTING:BOOL=OFF' not in (build/'CMakeCache.txt').read_text().splitlines():
+    raise SystemExit('Bundle requires -DBUILD_TESTING=OFF')
+qt=Path((build/'private-qt.txt').read_text()).resolve(strict=True)
+archives=source/'third_party/qt'
+inputs(archives)
 prefix=root/'usr/libexec/7zip-gui'
 if prefix.exists(): raise SystemExit('Use an empty staging directory')
 subprocess.run(['cmake','--install',str(build),'--prefix',str(prefix)],check=True)
@@ -17,30 +23,64 @@ if (prefix/'lib64').exists():
     if not portable:shutil.copytree(prefix/'lib64',root/'usr/lib64',dirs_exist_ok=True)
     shutil.rmtree(prefix/'lib64')
 lib=prefix/'lib';lib.mkdir(exist_ok=True)
-plugins=Path('/usr/lib64/qt5/plugins')
-for pat in ['platforms/libqxcb.so','platforms/libqwayland-generic.so','platforms/libqwayland-egl.so','platforms/libqoffscreen.so','wayland-shell-integration/*.so','wayland-decoration-client/*.so','wayland-graphics-integration-client/libqt-plugin-wayland-egl.so','xcbglintegrations/*.so','imageformats/*.so','iconengines/libqsvgicon.so']:
-    for plugin in plugins.glob(pat):
-        target=prefix/'plugins'/plugin.relative_to(plugins)
-        target.parent.mkdir(exist_ok=True,parents=True)
-        shutil.copy2(plugin,target)
-files=[prefix/'bin/7zip-gui',*list((prefix/'plugins').rglob('*.so'))]
-libs=subprocess.check_output(['ldd',*files],text=True)
-assert 'not found' not in libs
-for line in libs.splitlines():
-    words=line.split()
-    if len(words)>2 and words[1]=='=>' and words[0].startswith('libQt5'):
-        if Path(words[2]).resolve() != (lib/words[0]).resolve(): shutil.copy2(words[2],lib/words[0])
-for package in ['qt5-qtbase','qt5-qtwayland','qt5-qtsvg','dejavu-sans-fonts','dejavu-sans-mono-fonts','google-noto-cjk-fonts-common','google-noto-color-emoji-fonts']:
+plugins=qt/'plugins'
+for rel in [
+        'platforms/libqxcb.so','platforms/libqwayland-generic.so','platforms/libqoffscreen.so',
+        'wayland-shell-integration/libxdg-shell.so','wayland-shell-integration/libwl-shell.so',
+        'wayland-decoration-client/libbradient.so','iconengines/libqsvgicon.so',
+        'platforminputcontexts/libcomposeplatforminputcontextplugin.so',
+        'platforminputcontexts/libibusplatforminputcontextplugin.so',
+        'imageformats/libqjpeg.so','imageformats/libqgif.so','imageformats/libqsvg.so',
+        'imageformats/libqico.so']:
+    src=(plugins/rel).resolve(strict=True)
+    if not src.is_relative_to(qt): raise SystemExit(f'Plugin escapes SDK: {rel}')
+    target=prefix/'plugins'/rel
+    target.parent.mkdir(exist_ok=True,parents=True)
+    shutil.copy2(src,target)
+files=[prefix/'bin/7zip-gui',prefix/'bin/worker',*sorted((prefix/'plugins').rglob('*.so'))]
+
+def dependencies(directory):
+    env={'LC_ALL':'C','PATH':'/usr/bin:/bin','LD_LIBRARY_PATH':str(directory)}
+    libs=subprocess.check_output(['ldd',*files],text=True,env=env)
+    if 'not found' in libs: raise SystemExit(libs)
+    found=set()
+    for line in libs.splitlines():
+        words=line.split()
+        if len(words)>2 and words[1]=='=>' and words[0].startswith('libQt5'):
+            if not Path(words[2]).resolve(strict=True).is_relative_to(directory.resolve()):
+                raise SystemExit(f'Host Qt dependency: {line}')
+            found.add(words[0])
+    if not {'libQt5Core.so.5','libQt5Widgets.so.5','libQt5WaylandClient.so.5','libQt5XcbQpa.so.5'}<=found:
+        raise SystemExit('Incomplete Qt closure')
+    return found
+
+needed=dependencies(qt/'lib')
+for name in sorted(needed): shutil.copy2(qt/'lib'/name,lib/name)
+if dependencies(lib)!=needed: raise SystemExit('Staged Qt dependency mismatch')
+for package in ['dejavu-sans-fonts','dejavu-sans-mono-fonts','google-noto-cjk-fonts-common','google-noto-color-emoji-fonts']:
     shutil.copytree('/usr/share/licenses/'+package,licenses/package,dirs_exist_ok=True)
-# Track actual providers: do not infer module ownership from a generic Qt package list.
-manifest=[]
-for base,origin in [(lib,Path('/usr/lib64')),(prefix/'plugins',plugins)]:
-    for binary in sorted(base.rglob('*.so*')):
-        src=(origin/binary.relative_to(base)).resolve(strict=True)
-        digest=hashlib.sha256(src.read_bytes()).hexdigest()
-        if hashlib.sha256(binary.read_bytes()).hexdigest()!=digest:raise SystemExit(f'Qt mismatch: {src}')
-        owner=subprocess.check_output(['rpm','-qf','--qf','%{SOURCERPM}',str(src)],text=True)
-        manifest.append(f'{owner} {digest} {binary.relative_to(prefix)}')
+manifest=[f'Qt {VERSION}', 'configure: '+' '.join(FLAGS)]
+for mod,(rev,digest) in MODULES.items():
+    manifest.append(f'https://codeload.github.com/qt/{mod}/tar.gz/{rev} sha256={digest}')
+    with tarfile.open(archives/(mod+'.tar.gz'),'r:gz') as archive:
+        for member in archive:
+            parts=Path(member.name).parts[1:]
+            if not member.isfile() or not parts or '..' in parts: continue
+            leaf=parts[-1].lower()
+            if not (leaf.startswith(('license','copying','copyright','notice','licence')) or leaf=='qt_attribution.json'): continue
+            dest=licenses/mod/Path(*parts)
+            dest.parent.mkdir(parents=True,exist_ok=True)
+            stream=archive.extractfile(member)
+            if stream is None: raise SystemExit(f"Empty notice: {member.name}")
+            with stream: dest.write_bytes(stream.read())
+    if not (licenses/mod/'LICENSE.LGPL3').is_file(): raise SystemExit('Missing Qt license: '+mod)
+manifest.append('SDK SHA256 | staged SHA256 | relative path')
+for binary in sorted([*lib.glob('libQt5*.so.5'),*files[2:]]):
+    rel=binary.relative_to(prefix)
+    original=sha(qt/rel)
+    if original!=sha(binary): raise SystemExit(f'Qt mismatch: {rel}')
+    subprocess.run(['strip','--strip-unneeded',binary],check=True)
+    manifest.append(f'{original} {sha(binary)} {rel}')
 (licenses/'sources.txt').write_text('\n'.join(manifest)+'\n')
 shutil.copyfile(source/'THIRD_PARTY_NOTICES.md',licenses/'credits.txt')
 (prefix/'bin/qt.conf').write_text('[Paths]\nPrefix=..\nPlugins=plugins\nLibraries=lib\n')
@@ -65,8 +105,8 @@ if portable:
     runtime=(source/'third_party/runtime-x86_64').read_bytes()
     if hashlib.sha256(runtime).hexdigest()!='617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46':
         raise SystemExit('Unexpected AppImage runtime digest')
-    image=root.parent/'7zip-gui-1.0.0-rc3.1-x86_64.AppImage'
+    image=root.parent/'7zip-gui-1.0.0-rc4-x86_64.AppImage'
     image.write_bytes(runtime)
-    subprocess.run(['mksquashfs',str(root),str(image),'-offset',str(len(runtime)),'-noappend','-comp','gzip','-all-root','-no-progress'],check=True)
+    subprocess.run(['mksquashfs',str(root),str(image),'-offset',str(len(runtime)),'-noappend','-comp','xz','-b','1M','-processors','2','-all-root','-no-progress'],check=True)
     with image.open("r+b") as f: f.write(runtime)
     image.chmod(0o755)

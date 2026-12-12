@@ -774,7 +774,7 @@ void MainWindow::helpAbout() {
     const QString url = QStringLiteral("https://github.com/FASTCHIP/7zip-gui");
     info->setText(QStringLiteral("<h3>7-Zip File Manager</h3>%1<br>%2 <b>FASTCHIP</b>"
                                  "<p>GitHub: <a href=\"%3\">%3</a></p>"
-                                 "<p>%4 · <a href=\"https://www.7-zip.org/\">26.06</a><br>Qt 5.15 · The Qt Company<br>Zstandard 1.6.0 · Meta<br>unRAR · Alexander Roshal<br>LZ4 · Yann Collet · Brotli · Google<br>Lzip · Antonio Diaz Diaz<br>DejaVu Fonts · Google Noto</p>")
+                                 "<p>%4 · <a href=\"https://www.7-zip.org/\">26.06</a><br>Qt 5.15.18 · The Qt Company<br>Zstandard 1.6.0 · Meta<br>unRAR · Alexander Roshal<br>LZ4 · Yann Collet · Brotli · Google<br>Lzip · Antonio Diaz Diaz<br>DejaVu Fonts · Google Noto</p>")
                   .arg(tr("Version %1").arg(QStringLiteral(SEZ7_VERSION)),
                        tr("7zip-gui author:"), url, tr("Original 7-Zip: Igor Pavlov")));
     layout->addWidget(info);
