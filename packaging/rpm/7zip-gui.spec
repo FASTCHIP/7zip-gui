@@ -6,7 +6,7 @@
 %global __brp_check_rpaths %{nil}
 Name: 7zip-gui
 Version: 1.0.0
-Release: 0.5.rc5%{?dist}
+Release: 0.6.rc6%{?dist}
 Summary: Standalone archive manager for RED OS 8
 License: GPL-3.0-or-later AND LGPL-2.1-or-later AND LGPL-3.0-only AND GPL-2.0-or-later AND BSD-3-Clause AND BSD-2-Clause AND MIT AND LicenseRef-unRAR AND OFL-1.1 AND Bitstream-Vera
 URL: https://github.com/FASTCHIP/7zip-gui
@@ -43,6 +43,8 @@ python3 packaging/bundle.py release %{buildroot}
 %{_libdir}/nautilus/extensions-4/lib7zip-gui-nautilus.so
 %{_libdir}/thunarx-3/lib7zip-gui-thunarx.so
 %changelog
+* Sat Dec 12 2026 FASTCHIP - 1.0.0-0.6.rc6
+- Compression profiles, process control, bounded image viewer, archive metadata and external editor
 * Sat Dec 12 2026 FASTCHIP - 1.0.0-0.5.rc5
 - Edit and verify single-volume archives, browse nested images and copy via drag and drop
 * Sat Dec 12 2026 FASTCHIP - 1.0.0-0.4.rc4

@@ -229,7 +229,7 @@ Obj changeArchive(const Str &file, const Obj &r) {
             legalMember(key);
             auto encoded = r["body"].toString().toLatin1();
             auto bytes = QByteArray::fromBase64(encoded);
-            check(bytes.size() <= (1 << 20) && bytes.toBase64() == encoded, "limit");
+            check(bytes.size() <= (r["external"].toBool() ? (4 << 20) : (1 << 20)) && bytes.toBase64() == encoded, "limit");
             if (op != "edit")
                 check(bytes.isEmpty(), "path");
             const bool folder = op == "mkdir";

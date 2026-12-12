@@ -53,6 +53,7 @@ private:
     void previewMember(Panel *panel,const QString &member);
     void archiveAction(Panel *panel,const QString &action,QStringList sources={});
     void editText(QJsonObject request,QByteArray bytes);
+    void editExternal(QJsonObject request,const QByteArray &bytes);
     void dragSelection(Panel *panel,QWidget *source);
     void exportDrag(QJsonObject request);
     QList<std::shared_ptr<QTemporaryDir>> m_exports;

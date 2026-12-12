@@ -927,7 +927,7 @@ Obj job(Obj r) {
     const bool testing = op == "test";
     const bool viewing = op == "preview";
     const bool raster=viewing&&r["raster"].toBool();
-    const qint64 previewCap = raster ? (8LL<<20) : (1LL<<20);
+    const qint64 previewCap = raster ? (8LL<<20) : r["external"].toBool() ? (4LL<<20) : (1LL<<20);
     if (viewing) check(paths.size()==1 && r["members"].toArray().size()==1, "single");
     if (viewing || testing || op == "extract" || op == "list")
         check(remember(first), "path");

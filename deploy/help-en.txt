@@ -21,3 +21,11 @@ Inside plain local single-volume 7z and ZIP archives use F4 to edit UTF-8 text u
 Enter opens a nested archive. Ctrl+PgDn attempts to open a container even without a recognized extension. Backspace returns one level. Nested containers are read-only, up to 8 steps, with intermediate data on temporary storage, never mounted.
 
 Drag and drop copies only. Hold the mouse until preparation completes. Exported temporary copies remain available until the window closes (128 MiB per operation; 256 MiB and 32 exports per window). Use F5 for larger or encrypted archives. Keep the application open until the receiving file manager finishes.
+
+Compression profiles save format, level, method, dictionary, threads and volume size, never passwords or file names. Separate defaults are retained for split archives and plain file splitting.
+
+Ctrl+J opens Operations. Pause/resume includes subprocesses; cancel also works while paused. Up to 16 tests, hashes and benchmarks can wait in a queue. Rates and estimates refer to the current stage if progress is available. The ≈ symbol indicates a rate estimated from percentages. No recovery after restart. Desktop menu jobs run in separate processes.
+
+View → Toolbars controls individual buttons, labels and size. File → Recent archives keeps up to 20 recent paths in memory; disk history is opt-in. Alt+Enter shows available archive properties. F3/Enter previews PNG, JPEG, GIF (first frame) or BMP up to 8 MiB, 16 million pixels and 8192 per side.
+
+Ctrl+Shift+E explicitly opens a temporary copy (up to 4 MiB) in a supported, installed editor. Only open trusted documents. Save and close in the external editor, then click Save to archive. Closing the dialog removes the temporary file. Copy it elsewhere before closing if the archive cannot be updated.

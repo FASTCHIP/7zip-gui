@@ -156,7 +156,10 @@ void MainWindow::buildCentral() {
                     item(tr("&Open")+"\tEnter","open");
                     if(!entry.isDir){
                         item(tr("&View","viewer")+"\tF3","preview");
-                        if(writable)item(tr("&Edit","editor")+"\tF4","edit");
+                        if(writable){
+                            item(tr("&Edit","editor")+"\tF4","edit");
+                            item(tr("Edit externally…")+"\tCtrl+Shift+E","external");
+                        }
                     }
                 }
                 item(tr("&Copy To...")+"\tF5","copy");
@@ -307,6 +310,10 @@ void MainWindow::createMenus() {
                   if(panel->model()->archivePath().isEmpty())openSelectedWithSystem();
                   else archiveAction(panel,"edit");
               })->setObjectName("fileEditAction");
+    addAction(file,tr("Edit externally…"),QKeySequence(Qt::CTRL+Qt::SHIFT+Qt::Key_E),[this]{
+        if(!activePanel()->model()->archivePath().isEmpty())archiveAction(activePanel(),"external");
+        else statusBar()->showMessage(tr("Select a file inside an archive."));
+    });
     addAction(file, tr("Rena&me"), QKeySequence(Qt::Key_F2), [this] { fileRename(); });
     addAction(file, tr("&Copy To..."), QKeySequence(Qt::Key_F5), [this]{ transfer(false); });
     addAction(file, tr("&Move To..."), QKeySequence(Qt::Key_F6), [this]{ transfer(true); });

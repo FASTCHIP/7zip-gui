@@ -21,10 +21,10 @@ with tempfile.TemporaryDirectory(dir=shot) as work:
             time.sleep(.8);w=x('search','--onlyvisible','--pid',proc.pid).splitlines()[-1]
             x('windowmove',w,0,0,'windowfocus',w);time.sleep(.25)
             run('import','-window',w,shot/'panels.png')
-            x('mousemove',60,141,'click',3);time.sleep(.25)
+            x('mousemove',60,158,'click',3);time.sleep(.25)
             run('import','-window','root',shot/'archive-menu.png')
             x('key','Escape');time.sleep(.15)
-            x('mousemove',60,141,'click',1,'key','F4');time.sleep(.45)
+            x('mousemove',60,158,'click',1,'key','F4');time.sleep(.45)
             editor=x('search','--onlyvisible','--pid',proc.pid).splitlines()[-1]
             assert editor!=w and 'Редактирование' in x('getwindowname',editor)
             x('windowfocus',editor,'key','ctrl+a');x('type','archived');time.sleep(.2)
@@ -32,10 +32,10 @@ with tempfile.TemporaryDirectory(dir=shot) as work:
             x('key','ctrl+s');time.sleep(.8)
             with zipfile.ZipFile(a) as z:assert z.read(name)==b'archived'
             print('F4 Ctrl+S OK')
-            def drag(x1,x2):
-                x('windowfocus',w,'mousemove',x1,141,'mousedown',1)
-                time.sleep(.15);x('mousemove',x1+25,142);time.sleep(.45)
-                for i in range(1,11):x('mousemove',x1+(x2-x1)*i//10,142+11*i);time.sleep(.04)
+            def drag(x1,x2,y=158):
+                x('windowfocus',w,'mousemove',x1,y,'mousedown',1)
+                time.sleep(.15);x('mousemove',x1+25,y+1);time.sleep(.45)
+                for i in range(1,11):x('mousemove',x1+(x2-x1)*i//10,y+1+11*i);time.sleep(.04)
                 time.sleep(.25);x('mouseup',1);time.sleep(.85)
                 run('import','-window','root',shot/'after-drag.png')
             drag(65,770)
@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory(dir=shot) as work:
                     run('import','-window','root',shot/'caja-after.png')
                     assert (desktop/'add.txt').read_text()=='external'
                     print('archive -> Caja OK')
-                    drag(1025,225)
+                    drag(1025,225,141)
                     with zipfile.ZipFile(a) as z:assert z.read('other.txt')==b'caja'
                     assert (desktop/'other.txt').read_text()=='caja'
                     print('Caja -> archive OK')

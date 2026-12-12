@@ -24,6 +24,7 @@
 #include <QTimer>
 #include <memory>
 #include <sys/xattr.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <cerrno>
@@ -135,10 +136,10 @@ void MainWindow::archiveAction(Panel *p,const QString &action,QStringList source
     QJsonObject req{{"op","update"},{"action",action},{"paths",QJsonArray{file}},
                     {"prefix",prefix},{"revision",rev}};
     QJsonArray members;
-    if(action=="rename" || action=="edit" || action=="delete") {
+    if(action=="rename" || action=="edit" || action=="external" || action=="delete") {
         for(const auto &row:p->selectedRows()){
             auto e=p->model()->entryAt(row.row());
-            if(e.archivePath!=file||e.internalPath.isEmpty()||(action=="edit"&&e.isDir))return;
+            if(e.archivePath!=file||e.internalPath.isEmpty()||((action=="edit"||action=="external")&&e.isDir))return;
             members.append(e.internalPath);
         }
         if(members.isEmpty() || (action!="delete" && members.size()!=1)) {
@@ -146,7 +147,9 @@ void MainWindow::archiveAction(Panel *p,const QString &action,QStringList source
         }
         req["members"]=members;
     }
-    if(action=="edit")req["op"]="preview";
+    if(action=="external") {
+        req["op"]="preview";req["external"]=true;
+    }else if(action=="edit")req["op"]="preview";
     else if(action=="delete") {
         auto message=tr("Remove the selected items from %1?").arg(QFileInfo(file).fileName());
         for(int i=0;i<qMin(6,members.size());++i)message+="\n"+members.at(i).toString();
@@ -177,15 +180,86 @@ class MemberEditor final : public QDialog {
 public:
     using QDialog::QDialog;
     QPlainTextEdit *view=nullptr;
-    bool saving=false;
+    bool saving=false,external=false;
     void reject() override {
         if(saving)return;
-        if(view->document()->isModified() && QMessageBox::question(this,"7-Zip",QObject::tr("Discard unsaved changes?"),
+        if((external || (view&&view->document()->isModified())) && QMessageBox::question(this,"7-Zip",QObject::tr("Discard unsaved changes?"),
              QMessageBox::Discard|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Discard)return;
         QDialog::reject();
     }
 };
 }
+void MainWindow::editExternal(QJsonObject req,const QByteArray &bytes){
+    const auto member=req["members"].toArray().at(0).toString();
+    const auto ext=QFileInfo(member).suffix().toLower();
+    const QStringList plain{"txt","csv","tsv","md","ini","log","json","xml","yaml","yml"};
+    const QStringList office{"odt","ods","odp","docx","xlsx","pptx"};
+    QStringList editors;
+    if(plain.contains(ext) && !bytes.contains('\0'))editors=QStringList{"pluma","xed","mousepad","gedit","kwrite","kate"};
+    if(office.contains(ext) && bytes.startsWith("PK\003\004"))editors=QStringList{"libreoffice","soffice"};
+    QString program;
+    for(auto app:editors){
+        auto path="/usr/bin/"+app;
+        QFileInfo info(path);
+        if(info.isFile()&&info.isExecutable()&&info.ownerId()==0){program=path;break;}
+    }
+    if(program.isEmpty()){notice(this,tr("Unsupported document or no suitable editor installed. Use F5 to extract it."));return;}
+    QMessageBox question(QMessageBox::Question,tr("External editor"),
+        tr("Open a temporary copy of %1 with %2? Only open documents you trust.").arg(member,program),
+        QMessageBox::Yes|QMessageBox::No,this);
+    question.setTextFormat(Qt::PlainText);question.setDefaultButton(QMessageBox::No);
+    if(question.exec()!=QMessageBox::Yes)return;
+    auto temp=std::make_shared<QTemporaryDir>(QDir::tempPath()+"/7zip-edit-XXXXXX");
+    if(!temp->isValid()){notice(this,tr("Failed"));return;}
+    auto path=temp->filePath("document."+ext);
+    QFile copy(path);
+    if(!copy.open(QIODevice::NewOnly|QIODevice::WriteOnly)||!copy.setPermissions(QFile::ReadOwner|QFile::WriteOwner)||
+       copy.write(bytes)!=bytes.size()||!copy.flush()){notice(this,tr("Failed"));return;}
+    copy.close();
+    QProcess launcher;
+    auto env=QProcessEnvironment::systemEnvironment();
+    for(const auto *key:{"LD_LIBRARY_PATH","QT_PLUGIN_PATH","QT_QPA_PLATFORM_PLUGIN_PATH","QT_QPA_PLATFORM","QML2_IMPORT_PATH","APPDIR","APPIMAGE"})env.remove(key);
+    launcher.setProcessEnvironment(env);launcher.setWorkingDirectory(temp->path());
+    launcher.setProgram(program);launcher.setArguments({path});
+    if(!launcher.startDetached()){notice(this,tr("Could not start the editor."));return;}
+    auto *dlg=new MemberEditor(this);dlg->setAttribute(Qt::WA_DeleteOnClose);dlg->external=true;
+    dlg->setWindowModality(Qt::WindowModal);dlg->setWindowTitle(tr("External editor"));dlg->setMinimumWidth(495);
+    auto *layout=new QVBoxLayout(dlg);
+    auto *label=new QLabel(tr("Save and close the document in the editor. Then click Save to archive. Closing this dialog deletes the temporary copy."),dlg);
+    label->setWordWrap(true);layout->addWidget(label);
+    auto *location=new QLabel(path,dlg);location->setTextFormat(Qt::PlainText);location->setTextInteractionFlags(Qt::TextSelectableByMouse);location->setWordWrap(true);layout->addWidget(location);
+    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel,dlg);layout->addWidget(buttons);
+    auto *save=buttons->button(QDialogButtonBox::Save);save->setText(tr("Save to archive"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(tr("Cancel"));
+    connect(new QShortcut(QKeySequence::Save,dlg),&QShortcut::activated,save,&QPushButton::click);
+    connect(buttons,&QDialogButtonBox::rejected,dlg,&MemberEditor::reject);
+    connect(buttons,&QDialogButtonBox::accepted,dlg,[this,req,dlg,buttons,bytes,path,temp]() mutable {
+        if(m_jobs||dlg->saving||!temp->isValid())return;
+        QFile file;
+        const int fd=::open(path.toUtf8(),O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);
+        if(fd<0||!file.open(fd,QIODevice::ReadOnly,QFileDevice::AutoCloseHandle)){
+            if(fd>=0)::close(fd);
+            notice(dlg,tr("Cannot read the temporary copy."));return;
+        }
+        struct stat st{},after{};
+        if(fstat(fd,&st)||!S_ISREG(st.st_mode)||st.st_nlink!=1||st.st_uid!=geteuid()){
+            notice(dlg,tr("Cannot read the temporary copy."));return;
+        }
+        if(st.st_size>(4<<20)){notice(dlg,tr("External editing limit: 4 MiB."));return;}
+        auto body=file.read((4<<20)+1);
+        if(body.size()!=st.st_size||file.error()!=QFile::NoError||lstat(path.toUtf8(),&after)||
+           after.st_ino!=st.st_ino||after.st_dev!=st.st_dev||after.st_ctim.tv_sec!=st.st_ctim.tv_sec||
+           after.st_ctim.tv_nsec!=st.st_ctim.tv_nsec){notice(dlg,tr("Source changed during operation."));return;}
+        if(body==bytes){notice(dlg,tr("No changes saved by the editor yet."),false);return;}
+        req["op"]="update";req["action"]="edit";req["body"]=QString::fromLatin1(body.toBase64());
+        dlg->saving=true;buttons->setEnabled(false);startJob(req);
+    });
+    connect(this,&MainWindow::editFinished,dlg,[=](bool ok){
+        if(ok)dlg->accept();else{dlg->saving=false;buttons->setEnabled(true);}
+    });
+    dlg->show();
+}
+
 void MainWindow::editText(QJsonObject req,QByteArray bytes) {
     const QByteArray bom=QByteArray::fromHex("efbbbf");
     const bool marked=bytes.startsWith(bom);
@@ -350,7 +424,7 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
                 {"sequence",tr("Missing or inconsistent parts.")},{"occupied",tr("Output already exists. Choose another folder.")},
                 {"firstPart",tr("Select the first part (.001).")},
                 {"image",tr("Invalid or oversized image. Extract the file to open it.")},
-                {"limit",req["raster"].toBool()?tr("Image preview limit: 8 MiB."):op=="preview"?tr("Preview limit: 1 MiB. Extract the file to open it."):tr("Extraction limit exceeded or insufficient free space.")},
+                {"limit",req["external"].toBool()?tr("External editing limit: 4 MiB."):req["raster"].toBool()?tr("Image preview limit: 8 MiB."):op=="preview"?tr("Preview limit: 1 MiB. Extract the file to open it."):tr("Extraction limit exceeded or insufficient free space.")},
                 {"backend",tr("Cannot read the archive. Check its integrity, volumes and password.")},
                 {"listing",tr("Cannot list archive")}, {"special",tr("Unsupported archive entry")},
                 {"path",tr("Invalid destination")}, {"format",tr("Invalid format or options")},{"single",tr("Select one file or use a TAR format.")},
@@ -384,6 +458,7 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
             if (op=="test" && cli) notice(this,tr("OK: %1").arg(QFileInfo(file).fileName()),false);
             if(op=="preview"){
                 const auto bytes=QByteArray::fromBase64(result->take("preview").toString().toLatin1());
+                if(req["action"]=="external") {jobEnded();editExternal(req,bytes);return;}
                 if(req["action"]=="edit") {jobEnded();editText(req,bytes);return;}
                 QDialog dlg(this);dlg.resize(800,560);
                 dlg.setWindowTitle(tr("Preview")+" — "+req["members"].toArray().at(0).toString());
