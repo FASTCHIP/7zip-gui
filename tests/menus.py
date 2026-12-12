@@ -9,6 +9,7 @@ for api in ['caja','nautilus','nemo','thunarx']:
     assert 'Py_Initialize' not in symbols
     data=module.read_bytes()
     assert b'menu.ini' in data, 'menu preferences missing'
+    assert 'g_string_free_and_steal' not in symbols, 'Use the GLib 2.74-compatible entry point'
     for verb in (b'add-7z',b'add-zip',b'add-volume',b'split',b'combine'):
         assert verb+b'\0' in data,verb
 plugin=Path(sys.argv[1])/'7zip-gui-kio.so'

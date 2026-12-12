@@ -1119,6 +1119,7 @@ Obj job(Obj r) {
 }
 } // namespace fs7
 int main(int argc, char **argv) {
+    QTextCodec::setCodecForLocale(QTextCodec::codecForName("UTF-8"));
     QCoreApplication app(argc, argv);
     umask(0077);
     prctl(PR_SET_DUMPABLE, 0);

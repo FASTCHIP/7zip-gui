@@ -41,7 +41,8 @@ static gchar *display(const char *s){
         if(g_unichar_iscntrl(c)||g_unichar_type(c)==G_UNICODE_FORMAT)c=' ';
         g_string_append_unichar(text,c);
     }
-    return g_string_free(text,FALSE);
+    // Call the ABI symbol rather than a macro requiring a newer GLib.
+    return (g_string_free)(text,FALSE);
 }
 unsigned sz_actions(const char *const *paths,unsigned n,const char *dest,int russian,sz_item emit_item,void *ctx){
     if(!n||n>4096||!paths||!emit_item)return 0;

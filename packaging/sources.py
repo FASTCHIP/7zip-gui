@@ -15,12 +15,19 @@ def git(*args):
 if git('status','--porcelain','--untracked-files=no'):
     raise SystemExit('Commit tracked edits before packaging')
 commit=git('rev-parse','HEAD')
+def public_metadata(info):
+    info.uid=info.gid=0
+    info.uname=info.gname='root'
+    info.mtime=stamp
+    return info
+
+stamp=int(git('show','-s','--format=%ct',commit))
 with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
     tar=Path(tmp)/'tree.tar'
     git('archive','--format=tar','--prefix='+prefix,'-o',str(tar),commit)
     with tarfile.open(tar,'a') as package:
         for mod in MODULES:
             name=mod+'.tar.gz'
-            package.add(folder/name,arcname=prefix+'third_party/qt/'+name,recursive=False)
+            package.add(folder/name,arcname=prefix+'third_party/qt/'+name,recursive=False,filter=public_metadata)
     with output.open('xb') as f: subprocess.run(['gzip','-n','-c',tar],check=True,stdout=f)
 print(commit,sha(output),output)

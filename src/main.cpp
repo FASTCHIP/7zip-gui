@@ -9,6 +9,7 @@
 #include "theme.h"
 
 #include <QApplication>
+#include <QTextCodec>
 #include <QDir>
 #include <QFont>
 #include <QIcon>
@@ -100,6 +101,9 @@ int main(int argc, char *argv[]) {
         !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") &&
         qgetenv("XDG_SESSION_TYPE") != "x11")
         qputenv("QT_QPA_PLATFORM", "wayland;xcb");
+    // A minimal host can lack even the C.UTF-8 locale. Never let a local
+    // 8-bit codec silently erase non-ASCII path components.
+    QTextCodec::setCodecForLocale(QTextCodec::codecForName("UTF-8"));
     QApplication app(argc, argv);
     app.setDesktopFileName("7zip-gui");
     app.setApplicationName(QStringLiteral("7zip-gui"));
@@ -136,12 +140,16 @@ int main(int argc, char *argv[]) {
     QString cliVerb;
     QStringList cliArgs;
     if (argc > 1) {
-        cliVerb = QString::fromLocal8Bit(argv[1]);
+        // Do not operate on a different file if an invalid byte sequence
+        // would be replaced with U+FFFD during conversion.
+        for (int i=1;i<argc;++i)
+            if (QString::fromUtf8(argv[i]).toUtf8()!=QByteArray(argv[i])) return 2;
+        cliVerb = QString::fromUtf8(argv[1]);
         if(argc==2 && QFileInfo::exists(cliVerb) && !QStringList{"open","add","add-7z","add-zip","add-volume","split","combine","test","extract-folder","extract-to","extract-here"}.contains(cliVerb)) {
             cliArgs << QFileInfo(cliVerb).absoluteFilePath(); cliVerb="open";
         }
         for (int i = 2; i < argc; ++i)
-            cliArgs << QString::fromLocal8Bit(argv[i]);
+            cliArgs << QString::fromUtf8(argv[i]);
     }
 
     gWindow = new MainWindow;
