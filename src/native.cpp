@@ -289,7 +289,7 @@ struct Archive {
         if (a)
             a->Close();
     }
-    void open(Str file, Str pw, int count, bool tarOnly = false) {
+    void open(Str file, Str pw, int count, bool tarOnly = false, bool nested = false) {
         auto *in = new Input;
         CMyComPtr<IInStream> input = in;
         in->f.setFileName(file);
@@ -311,7 +311,8 @@ struct Archive {
             if (formats.contains(ext) && !ext.isEmpty())
                 order.prepend(i);
             else if (formats.contains("7z") || formats.contains("zip") || formats.contains("rar") ||
-                     formats.contains("tar"))
+                     formats.contains("tar") || (nested && (formats.contains("ext4") || formats.contains("fat") ||
+                     formats.contains("ntfs") || formats.contains("gpt") || formats.contains("mbr") || formats.contains("cpio"))))
                 order.append(i);
         }
         for (auto i : order) {
@@ -908,23 +909,37 @@ Obj job(Obj r) {
             out.close();
             first = joined;
         }
-        const bool outer = r["outer"].toBool();
+        const List chain=strings(r["chain"]);
+        check(chain.size()<=8,"limit");
+        std::unique_ptr<Archive> inner;
+        qint64 layerBudget=maxBytes;
+        for (int depth=0;depth<=chain.size();++depth) {
+        const bool outer = depth==0 && r["outer"].toBool();
+        Str scratch=temp.filePath(Str("level-%1").arg(depth));
+        check(QDir().mkdir(scratch));
+        auto available=[&]{return qMin(qMin(cap,layerBudget),QStorageInfo(scratch).bytesAvailable()-(64LL<<20));};
         bool tarOnly = false;
         if (!codec(first).isEmpty()) {
             Str name = QFileInfo(first).completeBaseName();
             leaf(name);
             if (!outer && name.endsWith(".tar", Qt::CaseInsensitive)) {
-                Str t = temp.filePath("extra.tar");
-                filter(codec(first), first, t, -1,
-                       qMin(cap, QStorageInfo(temp.path()).bytesAvailable() - (64LL << 20)));
+                Str t = scratch+"/extra.tar";
+                filter(codec(first), first, t, -1,available());
+                layerBudget-=QFileInfo(t).size();
                 first = t;
                 tarOnly = true;
             } else {
+                if(depth<chain.size()){
+                    check(chain.at(depth)==name,"changed");
+                    const Str next=scratch+"/"+name;
+                    filter(codec(first),first,next,-1,available());
+                    layerBudget-=QFileInfo(next).size();first=next;continue;
+                }
                 if (testing || op == "list") {
                     filter(codec(first), first, {}, -1, cap);
                     verifyInputs();
                     if (testing) return {};
-                    return {{"items", Arr{Obj{{"path", name}, {"folder", false}, {"size", 0}}}}};
+                    return {{"items", Arr{Obj{{"path", name}, {"folder", false}, {"size", 0}}}}, {"revision",revision(paths.first())}};
                 }
                 auto selected = strings(r["members"]);
                 if (viewing) {
@@ -942,21 +957,34 @@ Obj job(Obj r) {
                 return {{"skipped", pub.skipped}};
             }
         }
-        auto inner = std::make_unique<Archive>();
-        inner->open(first, pw, count, tarOnly);
+        inner = std::make_unique<Archive>();
+        inner->open(first, pw, count, tarOnly, depth>0);
         if (!outer && QRegularExpression("(\\.tar\\.(gz|xz|bz2|zst)|\\.t(gz|bz2|xz|zst))$",
                                QRegularExpression::CaseInsensitiveOption)
                 .match(first)
                 .hasMatch()) {
             check(inner->entries.size() == 1, "listing");
-            Str folder = temp.filePath("layer");
+            Str folder = scratch+"/layer";
             check(QDir().mkdir(folder));
-            inner->unpack(pw, folder, {}, qMin(cap, QStorageInfo(folder).bytesAvailable() - (64LL << 20)),
-                          count);
-            Str next = temp.filePath("inner.tar");
+            inner->unpack(pw,folder,{},available(),count);
+            Str next = scratch+"/inner.tar";
             check(QFile::rename(folder + "/" + inner->entries.first().path, next));
             inner = std::make_unique<Archive>();
+            layerBudget-=QFileInfo(next).size();
             inner->open(next, pw, count, true);
+        }
+        if(depth==chain.size())break;
+        const Str member=chain.at(depth);
+        legalMember(member);
+        auto it=std::find_if(inner->entries.cbegin(),inner->entries.cend(),[&](const auto &e){return e.path==member&&!e.folder;});
+        check(it!=inner->entries.cend(),"changed");
+        const Str folder=scratch+"/member";
+        check(QDir().mkdir(folder));
+        inner->unpack(pw,folder,List{member},available(),count);
+        first=folder+"/"+member;
+        check(QFileInfo(first).isFile()&&!QFileInfo(first).isSymLink(),"path");
+        layerBudget-=QFileInfo(first).size();
+        verifyInputs();
         }
         if (viewing) {
             QByteArray bytes;

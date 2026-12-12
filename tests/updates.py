@@ -59,6 +59,12 @@ with tempfile.TemporaryDirectory() as tmp:
         update('add',prefix='Папка/',sources=[str(plus)])
         assert content(a,'Папка/more.txt')==b'add'
         update('add','occupied',prefix='Папка/',sources=[str(plus)])
+        extra=root/'bundle';extra.mkdir(exist_ok=True)
+        (extra/'empty').mkdir(exist_ok=True);(extra/'doc.txt').write_bytes(b'data')
+        update('add',prefix='Папка/',sources=[str(extra)])
+        assert content(a,'Папка/bundle/doc.txt')==b'data'
+        update('add','changed',sources=[str(plus)],hook=lambda:plus.write_bytes(b'changed'))
+        plus.write_bytes(b'add')
         update('add','path special',sources=[str(a)])
         update('mkdir','path',name='../escape')
         update('rename','occupied',members=['in/новый.txt'],name=sentinel.name)
@@ -85,4 +91,28 @@ with tempfile.TemporaryDirectory() as tmp:
     call(link,'update',revision=call(target)['revision'],action='mkdir',name='no',err='path readonly changed')
     call(target,'update',revision=call(target)['revision'],action='add',sources=[str(link)],err='special path')
     assert content(target,'folder/a.txt')==b'unchanged'
-    print('READ-ONLY OK: encryption, symlinks')
+    call(target,'update',revision=call(target)['revision'],action='rename',members=['folder'],name='dir')
+    assert content(target,'dir/a.txt')==b'unchanged'
+    call(target,'update',revision=call(target)['revision'],action='rename',members=['dir'],name='folder')
+    damaged=root/'damaged.zip'
+    damaged.write_bytes(target.read_bytes().replace(b'unchanged',b'corrupted'))
+    before=damaged.read_bytes()
+    call(damaged,'update',revision=call(damaged)['revision'],action='delete',members=['folder'],err='backend')
+    assert damaged.read_bytes()==before
+    print('READ-ONLY OK: encryption, symlinks, damaged archive')
+    outer=root/'outer.7z'
+    other=root/'nested.tar.gz'
+    import tarfile
+    with tarfile.open(other,'w:gz') as tar:tar.add(target,arcname='sub/inner.zip')
+    sp.run([cli,'a','-bso0','--',str(outer),other.name],check=True)
+    chain=[other.name,'sub/inner.zip']
+    assert call(outer,chain=chain)['items'][0]['path']=='folder/a.txt'
+    assert call(outer,'preview',chain=chain,members=['folder/a.txt'])['preview']==data(b'unchanged')
+    call(outer,'test',chain=chain)
+    call(outer,'extract',chain=chain,dest=tmp,members=['folder/a.txt'])
+    assert (root/'folder/a.txt').read_bytes()==b'unchanged'
+    call(outer,chain=['not found'],err='changed')
+    call(outer,chain=['x']*9,err='limit')
+    call(outer,chain=chain,limit=1,err='limit')
+    call(outer,'update',chain=chain,action='delete',members=['folder/a.txt'],err='readonly')
+    print('NESTED OK: 7z -> tar.gz -> zip, preview, test, extract, limits')

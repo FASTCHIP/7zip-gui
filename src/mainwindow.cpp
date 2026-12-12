@@ -118,12 +118,69 @@ void MainWindow::buildCentral() {
     });
     for (Panel *panel : {m_left, m_right}) {
         connect(panel, &Panel::activeChanged, this, [this](Panel *p) { m_active = p; });
+        connect(panel,&Panel::dragRequested,this,[this,panel](QWidget *source){dragSelection(panel,source);});
+        connect(panel,&Panel::filesDropped,this,[this,panel](const QStringList &paths,bool &accepted){
+            if(m_jobs || paths.isEmpty())return;
+            for(const auto &path:paths){
+                QFileInfo info(path);
+                if(!info.exists()||info.isSymLink()||(!info.isFile()&&!info.isDir()))return;
+            }
+            if(!panel->model()->archivePath().isEmpty())archiveAction(panel,"add",paths);
+            else startJob({{"op","copy"},{"paths",QJsonArray::fromStringList(paths)},{"dest",panel->currentPath()}});
+            accepted=m_jobs!=0;
+        });
+        connect(panel,&Panel::nestedRequested,this,[this,panel](const QJsonArray &chain,const QString &prefix){
+            const auto file=panel->model()->archivePath();
+            if(file.isEmpty())return;
+            startJob({{"op","list"},{"paths",QJsonArray{file}},{"chain",chain},{"prefix",prefix},
+                      {"outer",panel->property("outer").toBool()},{"revision",panel->property("revision").toString()}},panel);
+        });
         connect(panel,&Panel::previewRequested,this,[this,panel](const QString &member){
             previewMember(panel,member);
         });
         connect(panel,&Panel::compressionMenu,this,[this,panel](const QPoint &pos){
+            const auto archive=panel->model()->archivePath();
+            if(!archive.isEmpty()){
+                auto rows=panel->selectedRows();
+                if(rows.isEmpty())return;
+                const auto entry=panel->model()->entryAt(rows.first().row());
+                auto rev=panel->property("revision");
+                auto chain=panel->property("chain").toJsonArray();
+                const auto ext=QFileInfo(archive).suffix().toLower();
+                bool writable=chain.isEmpty()&&!panel->property("encrypted").toBool()&&
+                              !panel->property("outer").toBool()&&(ext=="7z"||ext=="zip");
+                QMenu menu(this);
+                auto item=[&](QString label,QString verb){menu.addAction(label)->setData(verb);};
+                if(rows.size()==1){
+                    item(tr("&Open")+"\tEnter","open");
+                    if(!entry.isDir){
+                        item(tr("&View","viewer")+"\tF3","preview");
+                        if(writable)item(tr("&Edit","editor")+"\tF4","edit");
+                    }
+                }
+                item(tr("&Copy To...")+"\tF5","copy");
+                if(writable){
+                    menu.addSeparator();
+                    item(tr("Add files to archive"),"add");
+                    item(tr("Create Folder")+"\tF7","mkdir");
+                    item(tr("Create File")+"\tShift+F4","create");
+                    if(rows.size()==1)item(tr("Rena&me")+"\tF2","rename");
+                    item(tr("&Delete")+"\tDel","delete");
+                }
+                const auto *selected=menu.exec(pos);
+                if(!selected||panel->model()->archivePath()!=archive||rev!=panel->property("revision")||
+                   panel->property("chain").toJsonArray()!=chain||rows!=panel->selectedRows()||
+                   panel->model()->entryAt(rows.first().row()).internalPath!=entry.internalPath)return;
+                const auto verb=selected->data().toString();
+                m_active=panel;
+                if(verb=="open")panel->openSelected();
+                else if(verb=="preview")previewMember(panel,entry.internalPath);
+                else if(verb=="copy")transfer(false);
+                else archiveAction(panel,verb);
+                return;
+            }
             auto paths=panel->selectedPaths();
-            if(paths.isEmpty()||!panel->model()->archivePath().isEmpty())return;
+            if(paths.isEmpty())return;
             QMenu menu(this);
             auto add=[&](QString label,QString verb){menu.addAction(label)->setData(verb);};
             add(tr("Add to archive…"),"add");
@@ -244,7 +301,11 @@ void MainWindow::createMenus() {
                   if(!entry.isDir)previewMember(panel,entry.internalPath);
               })->setObjectName("fileViewAction");
     addAction(file, tr("&Edit", "editor"), QKeySequence(Qt::Key_F4),
-              [this] { openSelectedWithSystem(); });
+              [this] {
+                  auto *panel=activePanel();
+                  if(panel->model()->archivePath().isEmpty())openSelectedWithSystem();
+                  else archiveAction(panel,"edit");
+              })->setObjectName("fileEditAction");
     addAction(file, tr("Rena&me"), QKeySequence(Qt::Key_F2), [this] { fileRename(); });
     addAction(file, tr("&Copy To..."), QKeySequence(Qt::Key_F5), [this]{ transfer(false); });
     addAction(file, tr("&Move To..."), QKeySequence(Qt::Key_F6), [this]{ transfer(true); });
@@ -469,7 +530,14 @@ void MainWindow::createToolBar() {
 // ---------------------------------------------------------------------------
 
 void MainWindow::fileOpenInside(bool outer) {
-    if (!activePanel()->model()->archivePath().isEmpty()) { activePanel()->openSelected(); return; }
+    if (!activePanel()->model()->archivePath().isEmpty()) {
+        auto *panel=activePanel();auto rows=panel->selectedRows();
+        if(rows.size()!=1)return;
+        auto e=panel->model()->entryAt(rows.first().row());
+        if(e.isDir){panel->openSelected();return;}
+        auto chain=panel->property("chain").toJsonArray();chain.append(e.internalPath);
+        emit panel->nestedRequested(chain,{});return;
+    }
     Panel *src = activePanel();
     const QModelIndexList rows = src->selectedRows();
     if (rows.isEmpty())
@@ -488,13 +556,14 @@ void MainWindow::fileOpenOutside() {
 }
 
 void MainWindow::fileRename() {
-    activePanel()->renameSelected();
+    if(activePanel()->model()->archivePath().isEmpty())activePanel()->renameSelected();
+    else archiveAction(activePanel(),"rename");
 }
 
 void MainWindow::fileDelete() {
     Panel *p = activePanel();
     if (!p->model()->archivePath().isEmpty()) {
-        statusBar()->showMessage(tr("Use Extract to get items out of the archive"));
+        archiveAction(p,"delete");
         return;
     }
     const QStringList paths = p->selectedPaths();
@@ -558,7 +627,7 @@ void MainWindow::fileProperties() {
 void MainWindow::fileCreateFolder() {
     Panel *p = activePanel();
     if (!p->model()->archivePath().isEmpty()) {
-        statusBar()->showMessage(tr("Use Extract to get items out of the archive"));
+        archiveAction(p,"mkdir");
         return;
     }
     bool ok = false;
@@ -584,7 +653,7 @@ void MainWindow::fileCreateFolder() {
 void MainWindow::fileCreateFile() {
     Panel *p = activePanel();
     if (!p->model()->archivePath().isEmpty()) {
-        statusBar()->showMessage(tr("Use Extract to get items out of the archive"));
+        archiveAction(p,"create");
         return;
     }
     bool ok = false;
@@ -642,8 +711,12 @@ void MainWindow::viewUpOneLevel() {
 }
 
 void MainWindow::viewRefresh() {
-    for (Panel *p : {m_left, m_right})
-        p->model()->refresh();
+    for (Panel *p : {m_left, m_right}) {
+        if(p->model()->archivePath().isEmpty())p->model()->refresh();
+        else startJob({{"op","list"},{"paths",QJsonArray{p->model()->archivePath()}},
+                       {"chain",p->property("chain").toJsonArray()},{"outer",p->property("outer").toBool()},
+                       {"prefix",p->model()->prefix()}},p);
+    }
     statusBar()->showMessage(tr("Refreshed"));
 }
 
@@ -742,8 +815,12 @@ void MainWindow::toolsOptions() {
         font.setPointSizeF(double(settings.fontSizePt()));
         qApp->setFont(font);
     }
-    for (Panel *p : {m_left, m_right})
-        p->model()->refresh();
+    for (Panel *p : {m_left, m_right}) {
+        if(p->model()->archivePath().isEmpty())p->model()->refresh();
+        else startJob({{"op","list"},{"paths",QJsonArray{p->model()->archivePath()}},
+                       {"chain",p->property("chain").toJsonArray()},{"outer",p->property("outer").toBool()},
+                       {"prefix",p->model()->prefix()}},p);
+    }
 
     const QString newLang = langCombo->currentData().toString();
     if (newLang != settings.language()) {

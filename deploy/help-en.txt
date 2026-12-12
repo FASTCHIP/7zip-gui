@@ -15,3 +15,9 @@ Split creates raw numbered parts. Combine starts at .001, refuses numbering gaps
 Comments use user.comment on local files. Linux extended attributes are not NTFS streams. Symbolic links use absolute paths. Hard links require the same filesystem.
 
 Disk images and installation packages are opened without mounting or running installers. Some containers require another extraction step. Do not run with elevated privileges on untrusted data.
+
+Inside plain local single-volume 7z and ZIP archives use F4 to edit UTF-8 text up to 1 MiB and Ctrl+S to commit. F2 renames, F7 creates a folder, Shift+F4 creates a file, Delete asks before removal. Add and drops insert files into the current folder. Duplicate names are rejected. Changes are verified on a private sibling copy; keep free space on the archive filesystem and do not modify it with another program during updates.
+
+Enter opens a nested archive. Ctrl+PgDn attempts to open a container even without a recognized extension. Backspace returns one level. Nested containers are read-only, up to 8 steps, with intermediate data on temporary storage, never mounted.
+
+Drag and drop copies only. Hold the mouse until preparation completes. Exported temporary copies remain available until the window closes (128 MiB per operation; 256 MiB and 32 exports per window). Use F5 for larger or encrypted archives. Keep the application open until the receiving file manager finishes.

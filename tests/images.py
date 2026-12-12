@@ -32,7 +32,13 @@ with tempfile.TemporaryDirectory(dir='.') as tmp:
             items=worker('list',path,dest);assert items
             print(path.suffix,[i['path'] for i in items[:4]],flush=True)
             worker('test',path,dest);worker('extract',path,dest)
-            if path.suffix[1:] in disks:assert any(same(f,root/'linux.ext4') for f in dest.iterdir() if f.is_file())
+            if path.suffix[1:] in disks:
+                assert any(same(f,root/'linux.ext4') for f in dest.iterdir() if f.is_file())
+                chain=[items[0]['path']]
+                assert any(item['path']==ref.name for item in worker('list',path,dest,chain=chain))
+                worker('extract',path,dest,chain=chain,members=[ref.name])
+                assert same(dest/ref.name,ref)
+                print('NESTED EXT4',path.suffix)
             elif path.suffix=='.deb':
                 assert same(dest/'data.tar.gz',root/'data.tar.gz');worker('extract',dest/'data.tar.gz',dest);assert same(dest/ref.name,ref)
             elif path.suffix=='.rpm':

@@ -4,7 +4,7 @@ project(7zip-gui VERSION 1.0.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
-add_compile_definitions(SEZ7_VERSION="${PROJECT_VERSION}-rc5-dev")
+add_compile_definitions(SEZ7_VERSION="${PROJECT_VERSION}-rc5")
 
 set(SEZ7_QT_ROOT "" CACHE PATH "Private Qt 5.15.18 SDK from packaging/qt.py")
 if(NOT SEZ7_QT_ROOT OR NOT EXISTS "${SEZ7_QT_ROOT}/lib/cmake/Qt5/Qt5Config.cmake")

@@ -1,4 +1,6 @@
 #include <QJsonObject>
+#include <QTemporaryDir>
+#include <memory>
 #include <QProcess>
 #pragma once
 
@@ -28,6 +30,7 @@ public:
     void cliRun(const QString &verb, const QStringList &args);
 
 signals:
+    void editFinished(bool saved);
     void languageChanged();
 
 private slots:
@@ -45,6 +48,12 @@ private:
     void openWithSystem(const QString &path);
     void openSelectedWithSystem();
     void previewMember(Panel *panel,const QString &member);
+    void archiveAction(Panel *panel,const QString &action,QStringList sources={});
+    void editText(QJsonObject request,QByteArray bytes);
+    void dragSelection(Panel *panel,QWidget *source);
+    void exportDrag(QJsonObject request);
+    QList<std::shared_ptr<QTemporaryDir>> m_exports;
+    qint64 m_exported=0;
 
     // File
     void fileOpenInside(bool outer=false);

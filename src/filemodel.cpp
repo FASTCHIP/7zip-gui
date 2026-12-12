@@ -399,7 +399,7 @@ QVariant DirModel::headerData(int section, Qt::Orientation orientation, int role
 Qt::ItemFlags DirModel::flags(const QModelIndex &index) const {
     if (!index.isValid())
         return Qt::NoItemFlags;
-    Qt::ItemFlags f = Qt::ItemIsSelectable | Qt::ItemIsEnabled;
+    Qt::ItemFlags f = Qt::ItemIsSelectable | Qt::ItemIsEnabled | Qt::ItemIsDragEnabled;
     if (m_archive.isEmpty() && index.column() == ColName)
         f |= Qt::ItemIsEditable;
     return f;

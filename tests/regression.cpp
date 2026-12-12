@@ -2,6 +2,11 @@
 #include "i18n.h"
 #include <QDialog>
 #include <QPlainTextEdit>
+#include <QPushButton>
+#include <QMimeData>
+#include <QDropEvent>
+#include <QTreeView>
+#include <QListView>
 #include <QLabel>
 #include <QTimer>
 #include "mainwindow.h"
@@ -130,6 +135,69 @@ int main(int argc, char **argv) {
         while(!viewed && wait.elapsed()<3000)app.processEvents(QEventLoop::AllEvents,25);
         CHECK(viewed && read(archive)==original && read(file)=="hello");
     }
+    auto *editAction=window.findChild<QAction*>("fileEditAction");
+    CHECK(editAction);
+    bool saved=false;
+    QTimer editorPoll;
+    QObject::connect(&editorPoll,&QTimer::timeout,&window,[&]{
+        auto *d=qobject_cast<QDialog*>(app.activeModalWidget());
+        if(!d)return;
+        auto *text=d->findChild<QPlainTextEdit*>("archiveEditor");
+        auto *save=d->findChild<QPushButton*>("saveMember");
+        if(!saved && text && save && !text->isReadOnly() && text->toPlainText()=="hello"){
+            text->setPlainText(QString::fromUtf8("Новая строка"));
+            if(qEnvironmentVariableIsSet("ABOUT_SHOT_DIR"))
+                d->grab().save(qEnvironmentVariable("ABOUT_SHOT_DIR")+"/editor.png");
+            saved=true;editorPoll.stop();save->click();
+        }else if(!text && !d->findChild<QPlainTextEdit*>()) d->reject();
+    });
+    editorPoll.start(40);editAction->trigger();wait.restart();
+    while((!saved||app.activeModalWidget()||read(archive)==original) && wait.elapsed()<6500)
+        app.processEvents(QEventLoop::AllEvents,25);
+    editorPoll.stop();
+    CHECK(saved && !app.activeModalWidget() && read(archive)!=original && read(file)=="hello");
+    CHECK(dir.mkdir("edited"));
+    CHECK(SevenZZ::extract(archive,dir.filePath("edited"),{},&err));
+    CHECK(read(dir.filePath("edited/Тест * 1.txt"))==QString::fromUtf8("Новая строка").toUtf8());
+    auto waitUntil=[&](const std::function<bool()> &ok){
+        wait.restart();
+        while(!ok()&&wait.elapsed()<4500)app.processEvents(QEventLoop::AllEvents,25);
+        return ok();
+    };
+    const auto outer=dir.filePath("nested.zip");
+    CHECK(SevenZZ::createArchive(outer, {archive}, {}, {}, &err));
+    right->navigateTo(outer);
+    CHECK(waitUntil([&]{return right->model()->archivePath()==outer;}));
+    right->selectAllItems();right->openSelected();
+    CHECK(waitUntil([&]{return right->property("chain").toJsonArray().size()==1;}));
+    CHECK(right->model()->entryAt(0).name==QFileInfo(file).fileName());
+    right->goUp();
+    CHECK(waitUntil([&]{return right->property("chain").toJsonArray().isEmpty();}));
+    CHECK(right->model()->entryAt(0).name=="test.7z");
+    auto drop=[&](QAbstractItemView *view,const QUrl &url){
+        QMimeData mime;mime.setUrls({url});
+        QDragEnterEvent enter(QPoint(4,4),Qt::CopyAction,&mime,Qt::LeftButton,Qt::NoModifier);
+        QApplication::sendEvent(view->viewport(),&enter);
+        if(!enter.isAccepted())return false;
+        QDropEvent event(QPointF(4,4),Qt::CopyAction,&mime,Qt::LeftButton,Qt::NoModifier);
+        QApplication::sendEvent(view->viewport(),&event);
+        return event.isAccepted()&&event.dropAction()==Qt::CopyAction;
+    };
+    right->setViewMode(Panel::Details);
+    auto *tree=right->findChild<QTreeView*>();
+    CHECK(tree && !drop(tree,QUrl("https://example.invalid/remote")));
+    CHECK(!drop(tree,QUrl("file://remote/path")));
+    CHECK(drop(tree,QUrl::fromLocalFile(file)));
+    CHECK(waitUntil([&]{return right->model()->rowCount()==2;}));
+    CHECK(read(file)=="hello");
+    CHECK(dir.mkdir("drag"));
+    right->navigateTo(dir.filePath("drag"));right->setViewMode(Panel::LargeIcons);
+    app.processEvents();
+    QListView *list=nullptr;
+    for(auto *child:right->findChildren<QListView*>())if(child->model()==right->model())list=child;
+    CHECK(list && drop(list,QUrl::fromLocalFile(file)));
+    CHECK(waitUntil([&]{return read(dir.filePath("drag/Тест * 1.txt"))=="hello";}));
+    right->setViewMode(Panel::Details);
     right->showArchive(archive, QJsonArray{QJsonObject{{"path","dir/sub/sample.txt"},{"size",5}}});
     right->selectAllItems(); right->openSelected();
     CHECK(right->model()->prefix()=="dir/");

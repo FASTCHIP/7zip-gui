@@ -105,7 +105,7 @@ if portable:
     runtime=(source/'third_party/runtime-x86_64').read_bytes()
     if hashlib.sha256(runtime).hexdigest()!='617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46':
         raise SystemExit('Unexpected AppImage runtime digest')
-    image=root.parent/'7zip-gui-1.0.0-rc4-x86_64.AppImage'
+    image=root.parent/'7zip-gui-1.0.0-rc5-x86_64.AppImage'
     image.write_bytes(runtime)
     subprocess.run(['mksquashfs',str(root),str(image),'-offset',str(len(runtime)),'-noappend','-comp','zstd','-Xcompression-level','19','-b','1M','-processors','2','-all-root','-no-progress'],check=True)
     with image.open("r+b") as f: f.write(runtime)

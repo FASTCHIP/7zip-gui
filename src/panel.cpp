@@ -4,6 +4,9 @@
 #include "filemodel.h"
 
 #include <QApplication>
+#include <QDropEvent>
+#include <QMimeData>
+#include <QUrl>
 #include <QComboBox>
 #include <QDir>
 #include <QFileInfo>
@@ -12,6 +15,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QIcon>
+#include <QJsonObject>
 #include <QItemSelectionModel>
 #include <QLineEdit>
 #include <QListView>
@@ -25,6 +29,52 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+
+namespace {
+// Do not let Qt's default model drop logic insert rows or delete the source.
+QStringList localDrop(const QDropEvent *event,QWidget *view) {
+    if(!(event->possibleActions()&Qt::CopyAction)||event->source()==view)return {};
+    const auto *mime=event->mimeData();
+    if(!mime || !mime->hasUrls())return {};
+    QStringList paths;
+    auto urls=mime->urls();
+    if(urls.size()>4096)return {};
+    for(const auto &url:urls){
+        if(!url.isValid()||!url.isLocalFile()||!url.authority().isEmpty()||url.hasQuery()||url.hasFragment())return {};
+        const QString path=url.toLocalFile();
+        if(path.isEmpty()||!QDir::isAbsolutePath(path)||path.contains(QChar(0))||path=="/")return {};
+        paths<<path;
+    }
+    return paths;
+}
+template<class View> class CopyView final : public View {
+public:
+    Panel *panel;
+    explicit CopyView(Panel *p):View(p),panel(p){}
+protected:
+    void startDrag(Qt::DropActions) override {emit panel->dragRequested(this);}
+    void dragEnterEvent(QDragEnterEvent *event) override {allow(event);}
+    void dragMoveEvent(QDragMoveEvent *event) override {allow(event);}
+    void allow(QDropEvent *event){
+        if(localDrop(event,this).isEmpty()){event->ignore();return;}
+        event->setDropAction(Qt::CopyAction);event->accept();
+    }
+    void dropEvent(QDropEvent *event) override {
+        const auto paths=localDrop(event,this);
+        if(paths.isEmpty()){event->ignore();return;}
+        bool accepted=false;
+        emit panel->filesDropped(paths,accepted);
+        if(!accepted){event->ignore();return;}
+        event->setDropAction(Qt::CopyAction);event->accept();
+    }
+};
+void enableCopies(QAbstractItemView *view){
+    view->setDragDropMode(QAbstractItemView::DragDrop);
+    view->setDragEnabled(true);view->setAcceptDrops(true);
+    view->viewport()->setAcceptDrops(true);view->setDefaultDropAction(Qt::CopyAction);
+    view->setDropIndicatorShown(false);
+}
+}
 
 Panel::Panel(QWidget *parent) : QWidget(parent) {
     setupUi();
@@ -60,7 +110,7 @@ void Panel::setupUi() {
     m_model = new DirModel(this);
 
     // --- Details view (tree with columns) ---
-    m_tree = new QTreeView;
+    m_tree = new CopyView<QTreeView>(this);
     m_tree->setModel(m_model);
     m_tree->setRootIsDecorated(false);
     m_tree->setIndentation(0);
@@ -75,7 +125,7 @@ void Panel::setupUi() {
     m_tree->header()->setSortIndicator(DirModel::ColName, Qt::AscendingOrder);
 
     // --- List / Icons view ---
-    m_list = new QListView;
+    m_list = new CopyView<QListView>(this);
     m_list->setModel(m_model);
     m_list->setViewMode(QListView::ListMode);
     m_list->setIconSize(QSize(16, 16));
@@ -94,10 +144,11 @@ void Panel::setupUi() {
     m_watcher = new QFileSystemWatcher(this);
 
     for(auto *view : QList<QAbstractItemView*>{m_tree,m_list}) {
+        enableCopies(view);
         view->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(view,&QWidget::customContextMenuRequested,this,[this,view](const QPoint &pos){
             const auto idx=view->indexAt(pos);
-            if(!idx.isValid()||!m_model->archivePath().isEmpty())return;
+            if(!idx.isValid())return;
             if(!view->selectionModel()->isSelected(idx))
                 view->selectionModel()->setCurrentIndex(idx,QItemSelectionModel::ClearAndSelect|QItemSelectionModel::Rows);
             emit activeChanged(this);
@@ -149,13 +200,33 @@ void Panel::pushHistory(const QString &path) {
         m_history.removeFirst();
 }
 
-void Panel::showArchive(const QString &archive, const QJsonArray &items) {
+QString Panel::archiveLabel() const {
+    QString name=m_model->archivePath();
+    const auto chain=property("chain").toJsonArray();
+    for(auto part:chain)name+="/"+part.toString();
+    return name;
+}
+void Panel::showArchive(const QString &archive, const QJsonArray &items, const QString &revision,
+                        const QJsonArray &chain,QString prefix) {
+    setProperty("revision",revision);setProperty("chain",chain);
     pushHistory(archive);
     m_path = QFileInfo(archive).absolutePath();
     const auto old = m_watcher->directories();
     if (!old.isEmpty()) m_watcher->removePaths(old);
-    m_pathEdit->lineEdit()->setText(archive);
     m_model->setContents(archive, items);
+    if(!prefix.isEmpty()) {
+        QSet<QString> folders;
+        for(const auto &item:items){
+            auto obj=item.toObject();auto path=obj["path"].toString();
+            if(obj["folder"].toBool())folders.insert(path+"/");
+            for(int i=path.indexOf('/');i>=0;i=path.indexOf('/',i+1))folders.insert(path.left(i+1));
+        }
+        while(!prefix.isEmpty()&&!folders.contains(prefix)){
+            prefix.chop(1);prefix.truncate(prefix.lastIndexOf('/')+1);
+        }
+        if(!prefix.isEmpty())m_model->setPrefix(prefix);
+    }
+    m_pathEdit->lineEdit()->setText(archiveLabel()+(prefix.isEmpty()?QString():"/"+prefix));
 }
 
 void Panel::navigateTo(const QString &path) {
@@ -211,7 +282,13 @@ void Panel::goUp() {
             prefix.chop(1);
             prefix.truncate(prefix.lastIndexOf('/') + 1);
             m_model->setPrefix(prefix);
-            m_pathEdit->lineEdit()->setText(arch + "/" + prefix);
+            m_pathEdit->lineEdit()->setText(archiveLabel() + "/" + prefix);
+            return;
+        }
+        auto chain=property("chain").toJsonArray();
+        if(!chain.isEmpty()){
+            auto last=chain.takeAt(chain.size()-1).toString();
+            emit nestedRequested(chain,last.left(last.lastIndexOf('/')+1));
             return;
         }
         navigateTo(QFileInfo(arch).absolutePath());
@@ -224,7 +301,7 @@ void Panel::goUp() {
 }
 
 void Panel::goBack() {
-    if (!m_model->prefix().isEmpty()) { goUp(); return; }
+    if (!m_model->prefix().isEmpty() || (!m_model->archivePath().isEmpty()&&!property("chain").toJsonArray().isEmpty())) { goUp(); return; }
     if (m_history.size() < 2)
         return;
     m_history.removeLast();
@@ -250,7 +327,7 @@ void Panel::onActivated(const QModelIndex &index) {
     if (e.isDir) {
         if (!e.archivePath.isEmpty()) {
             m_model->setPrefix(e.internalPath + "/");
-            m_pathEdit->lineEdit()->setText(e.archivePath + "/" + m_model->prefix());
+            m_pathEdit->lineEdit()->setText(archiveLabel() + "/" + m_model->prefix());
             return;
         }
         navigateTo(e.fsPath);
@@ -263,8 +340,13 @@ void Panel::onActivated(const QModelIndex &index) {
             emit openRequested(e.fsPath);
         return;
     }
-    if(!e.archivePath.isEmpty() && e.archivePath==m_model->archivePath())
-        emit previewRequested(e.internalPath);
+    if(!e.archivePath.isEmpty() && e.archivePath==m_model->archivePath()) {
+        const bool disk=e.name=="disk" && QStringList{"vhd","vhdx","vmdk","vdi","qcow2","qcow"}.contains(QFileInfo(e.archivePath).suffix().toLower());
+        if(disk||Sez7::SevenZZ::isArchivePath(e.name)){
+            auto chain=property("chain").toJsonArray();chain.append(e.internalPath);
+            emit nestedRequested(chain,{});
+        }else emit previewRequested(e.internalPath);
+    }
 }
 
 void Panel::onDirChanged(const QString &) {
@@ -315,6 +397,7 @@ void Panel::setViewMode(ViewMode mode) {
         break;
     }
 
+    enableCopies(activeView());
     QItemSelectionModel *newSm = activeView()->selectionModel();
     if (newSm) newSm->clearSelection();
     if (newSm && !selected.isEmpty()) {

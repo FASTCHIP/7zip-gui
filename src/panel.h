@@ -23,7 +23,9 @@ public:
     DirModel *model() const { return m_model; }
 
     QString currentPath() const { return m_path; }
-    void showArchive(const QString &archive, const QJsonArray &items);
+    void showArchive(const QString &archive, const QJsonArray &items, const QString &revision={},
+                     const QJsonArray &chain={},QString prefix={});
+    QString archiveLabel() const;
     void navigateTo(const QString &path);
     void goUp();
     void goBack();
@@ -53,6 +55,9 @@ public:
 
 signals:
     void previewRequested(const QString &member);
+    void filesDropped(const QStringList &paths,bool &accepted);
+    void dragRequested(QWidget *source);
+    void nestedRequested(const QJsonArray &chain,const QString &prefix);
     void compressionMenu(const QPoint &globalPos);
     void archiveRequested(const QString &path);
     void activeChanged(Panel *panel);
