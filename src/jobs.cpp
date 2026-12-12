@@ -223,12 +223,56 @@ void MainWindow::fileUtility(const QString &op) {
             notice(this,tr("Linux extended attributes (not NTFS streams)")+"\n"+lines.join('\n'),false);
         }return;
     }
-    int size=0;
+    fileParts(op,path,false);
+}
+
+static QSpinBox *partSize(QFormLayout *layout,QWidget *box,bool optional,QComboBox **selector=nullptr) {
+    auto *row=new QHBoxLayout;
+    auto *size=new QSpinBox(box);
+    size->setRange(optional?0:1,1048576);
+    if(optional) size->setSpecialValueText(QObject::tr("No split"));
+    size->setValue(optional?0:100);
+    size->setObjectName("volumeMiB");
+    auto *presets=new QComboBox(box);
+    if(selector)*selector=presets;
+    presets->addItem(QObject::tr("Custom"),-1);
+    if(optional) presets->addItem(QObject::tr("No split"),0);
+    for(int n:{1,10,50,100,200,500,700,1024,2048,4095,4096,4480,8192})
+        presets->addItem(QString::number(n)+QObject::tr(" MiB"),n);
+    presets->setCurrentIndex(presets->findData(size->value()));
+    QObject::connect(presets,QOverload<int>::of(&QComboBox::activated),box,[=](int i){
+        if(i>0)size->setValue(presets->itemData(i).toInt());
+        else {size->setFocus(); size->selectAll();}
+    });
+    QObject::connect(size,QOverload<int>::of(&QSpinBox::valueChanged),box,[=](int n){
+        presets->setCurrentIndex(qMax(0,presets->findData(n)));
+    });
+    row->addWidget(size);row->addWidget(presets);
+    layout->addRow(selector?QObject::tr("Split into volumes (MiB):"):QObject::tr("Part size (MiB):"),row);
+    return size;
+}
+
+void MainWindow::fileParts(const QString &op,const QString &path,bool cli) {
+    const QFileInfo fi(path);
+    auto cancel=[cli]{if(cli)qApp->exit(2);};
+    if(!fi.isFile()||fi.isSymLink()){cancel();return;}
+    if(op=="combine"&&!path.endsWith(".001")){
+        notice(this,tr("Select the first part (.001)."));cancel();return;
+    }
+    qint64 bytes=0;
     if(op=="split"){
-        bool ok=false;size=QInputDialog::getInt(this,tr("&Split file..."),tr("Part size (MiB):"),100,1,1048576,1,&ok);if(!ok)return;
-    }else if(!path.endsWith(".001")){notice(this,tr("Select the first part (.001)."));return;}
-    auto dest=QFileDialog::getExistingDirectory(this,tr("Extract to"),fi.absolutePath());if(dest.isEmpty())return;
-    startJob({{"op",op},{"paths",QJsonArray{path}},{"bytes",qint64(size)<<20},{"dest",dest}});
+        QDialog dlg(this);dlg.setWindowTitle(tr("Split file without compression…"));
+        auto *layout=new QFormLayout(&dlg);auto *size=partSize(layout,&dlg,false);
+        auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&dlg);
+        layout->addRow(buttons);
+        connect(buttons,&QDialogButtonBox::accepted,&dlg,&QDialog::accept);
+        connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
+        if(!dlg.exec()){cancel();return;}
+        bytes=qint64(size->value())<<20;
+    }
+    auto dest=QFileDialog::getExistingDirectory(this,tr("Output folder"),fi.absolutePath());
+    if(dest.isEmpty()){cancel();return;}
+    startJob({{"op",op},{"paths",QJsonArray{path}},{"bytes",bytes},{"dest",dest}},nullptr,cli);
 }
 
 void MainWindow::transfer(bool move) {
@@ -270,18 +314,41 @@ void MainWindow::toolExtractHere() {
 
 void MainWindow::toolAdd() { addFiles(activePanel()->selectedPaths(),false); }
 
-void MainWindow::addFiles(const QStringList &paths,bool cli) {
+void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb) {
     if (paths.isEmpty()) { statusBar()->showMessage(tr("Select files to add")); if(cli) qApp->exit(2); return; }
-    QDialog box(this);
-    box.setWindowTitle(tr("Add to archive"));
+    const QFileInfo first(paths.first());
+    QString stem=paths.size()>1?first.dir().dirName():(first.isDir()?first.fileName():first.completeBaseName());
+    if(!validLeaf(stem))stem="archive";
+    const QString dest=cli?first.absolutePath():activePanel()->currentPath();
+    auto suggest=[&](const QString &ext){
+        QString name=stem+"."+ext;
+        for(int n=2;paths.contains(QDir(dest).filePath(name));++n)
+            name=stem+QString(" (%1).").arg(n)+ext;
+        return name;
+    };
+    if(verb=="add-7z"||verb=="add-zip"){
+        QString name=suggest(verb.mid(4));
+        if(validLeaf(name)){
+            startJob({{"op","add"},{"paths",QJsonArray::fromStringList(paths)},
+                      {"dest",dest},{"name",name},{"level",5}},nullptr,cli);
+            return;
+        }
+    }
+    bool multi=verb=="add-volume";
+    QDialog box(this);box.setMinimumWidth(495);
+    box.setWindowTitle(multi?tr("Split archive into volumes…"):tr("Add to archive"));
     auto *layout = new QFormLayout(&box);
-    auto *name = new QLineEdit("archive.7z",&box);
+    auto *name = new QLineEdit(suggest(verb=="add-zip"?"zip":"7z"),&box);
     name->selectAll();
     layout->addRow(tr("Archive name:"),name);
     auto *format = new QComboBox(&box);
     format->addItems({"7z","zip","tar","wim","gz","bz2","xz","zst","tar.gz","tar.bz2","tar.xz","tar.zst","lz4","br","lz","tar.lz4","tar.br","tar.lz"});
+    if(multi)while(format->count()>2)format->removeItem(2);
+    if(verb=="add-zip")format->setCurrentText("zip");
     layout->addRow(tr("Format:"),format);
-    auto *level = new QSpinBox(&box);level->setRange(0,9);level->setValue(5);
+    auto *level = new QComboBox(&box);
+    level->addItems({tr("0 — Store"),tr("1 — Fastest"),"2",tr("3 — Fast"),"4",tr("5 — Normal"),"6",tr("7 — Maximum"),"8",tr("9 — Ultra")});
+    level->setCurrentIndex(5);
     layout->addRow(tr("Compression level:"),level);
     auto *method = new QComboBox(&box);method->addItems({"LZMA2","LZMA","PPMd","BZip2"});
     layout->addRow(tr("Method:"),method);
@@ -289,24 +356,25 @@ void MainWindow::addFiles(const QStringList &paths,bool cli) {
     layout->addRow(tr("Dictionary (MiB, 0 = auto):"),dict);
     auto *threads = new QSpinBox(&box);threads->setRange(1,64);threads->setValue(qBound(1,QThread::idealThreadCount(),8));
     layout->addRow(tr("Threads:"),threads);
-    auto *volume = new QSpinBox(&box);volume->setRange(0,1048576);volume->setSpecialValueText(tr("No split"));
-    layout->addRow(tr("Volume size (MiB):"),volume);
+    QComboBox *preset=nullptr;
+    auto *volume=partSize(layout,&box,!multi,&preset);
+    if(multi){volume->setFocus();volume->selectAll();}
     auto *pw = new QLineEdit(&box), *confirm = new QLineEdit(&box);
     for (auto *field : {pw,confirm}) { field->setEchoMode(QLineEdit::Password); field->setMaxLength(240); }
     layout->addRow(tr("AES-256 password (optional):"),pw);
     layout->addRow(tr("Confirm password:"),confirm);
     auto update = [&]{
         auto fmt=format->currentText(); bool seven=fmt=="7z", aes=seven||fmt=="zip";
-        method->setEnabled(seven&&level->value());dict->setEnabled(method->isEnabled()&&method->currentText().startsWith("LZMA"));
+        method->setEnabled(seven&&level->currentIndex());dict->setEnabled(method->isEnabled()&&method->currentText().startsWith("LZMA"));
         level->setEnabled(fmt!="tar"&&fmt!="wim");threads->setEnabled(level->isEnabled()&&!fmt.endsWith("zst"));
-        volume->setEnabled(aes);pw->setEnabled(aes);confirm->setEnabled(aes);
+        volume->setEnabled(aes);preset->setEnabled(aes);pw->setEnabled(aes);confirm->setEnabled(aes);
         if(!aes){pw->clear();confirm->clear();volume->setValue(0);}
     };
-    connect(format,&QComboBox::currentTextChanged,&box,[&,prev=QString("7z")](QString fmt)mutable{
+    connect(format,&QComboBox::currentTextChanged,&box,[&,prev=format->currentText()](QString fmt)mutable{
         auto n=name->text();if(n.endsWith("."+prev,Qt::CaseInsensitive))n.chop(prev.size()+1);
         name->setText(n+"."+fmt);prev=fmt;update();});
     connect(method,&QComboBox::currentTextChanged,&box,update);
-    connect(level,QOverload<int>::of(&QSpinBox::valueChanged),&box,update);update();
+    connect(level,QOverload<int>::of(&QComboBox::currentIndexChanged),&box,update);update();
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&box);
     layout->addRow(buttons);
     connect(buttons,&QDialogButtonBox::rejected,&box,&QDialog::reject);
@@ -320,7 +388,7 @@ void MainWindow::addFiles(const QStringList &paths,bool cli) {
     if(!filename.endsWith("."+format->currentText(),Qt::CaseInsensitive)) filename+="."+format->currentText();
     startJob({{"op","add"},{"paths",QJsonArray::fromStringList(paths)},
               {"dest",cli ? QFileInfo(paths.first()).absolutePath() : activePanel()->currentPath()},
-              {"name",filename},{"level",level->value()},{"method",method->currentText()},
+              {"name",filename},{"level",level->currentIndex()},{"method",method->currentText()},
               {"dict",dict->isEnabled()?dict->currentText().toInt():0},{"threads",threads->value()},
               {"volume",volume->value()},{"password",pw->text()}},nullptr,cli);
     pw->clear(); confirm->clear();
@@ -334,7 +402,8 @@ void MainWindow::fileChecksum(const QString &type) {
 
 void MainWindow::cliRun(const QString &verb,const QStringList &args) {
     if (verb=="open" && args.isEmpty()) return;
-    if (args.isEmpty() || (verb!="add" && args.size()!=1)) { qApp->exit(2); return; }
+    bool adding=QStringList{"add","add-7z","add-zip","add-volume"}.contains(verb);
+    if (args.isEmpty() || (!adding && args.size()!=1)) { qApp->exit(2); return; }
     QStringList paths;
     for (const auto &arg : args) {
         if (arg.isEmpty() || !QFileInfo::exists(arg)) { qApp->exit(2); return; }
@@ -346,7 +415,8 @@ void MainWindow::cliRun(const QString &verb,const QStringList &args) {
         else startJob({{"op","list"},{"paths",QJsonArray{paths.first()}}},m_left);
         return;
     }
-    if (verb=="add") { addFiles(paths,true); return; }
+    if (adding) { addFiles(paths,true,verb); return; }
+    if(verb=="split"||verb=="combine"){fileParts(verb,paths.first(),true);return;}
     if (!fi.isFile()) { qApp->exit(2); return; }
     QString dest = fi.absolutePath();
     if (verb=="extract-folder") {

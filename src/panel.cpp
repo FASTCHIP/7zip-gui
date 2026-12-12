@@ -93,6 +93,17 @@ void Panel::setupUi() {
 
     m_watcher = new QFileSystemWatcher(this);
 
+    for(auto *view : QList<QAbstractItemView*>{m_tree,m_list}) {
+        view->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(view,&QWidget::customContextMenuRequested,this,[this,view](const QPoint &pos){
+            const auto idx=view->indexAt(pos);
+            if(!idx.isValid()||!m_model->archivePath().isEmpty())return;
+            if(!view->selectionModel()->isSelected(idx))
+                view->selectionModel()->setCurrentIndex(idx,QItemSelectionModel::ClearAndSelect|QItemSelectionModel::Rows);
+            emit activeChanged(this);
+            emit compressionMenu(view->viewport()->mapToGlobal(pos));
+        });
+    }
     // --- connections ---
     connect(m_tree, &QTreeView::activated, this, &Panel::onActivated);
     connect(m_list, &QListView::activated, this, &Panel::onActivated);

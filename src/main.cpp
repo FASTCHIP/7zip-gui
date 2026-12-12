@@ -137,7 +137,7 @@ int main(int argc, char *argv[]) {
     QStringList cliArgs;
     if (argc > 1) {
         cliVerb = QString::fromLocal8Bit(argv[1]);
-        if(argc==2 && QFileInfo::exists(cliVerb) && !QStringList{"open","add","test","extract-folder","extract-to","extract-here"}.contains(cliVerb)) {
+        if(argc==2 && QFileInfo::exists(cliVerb) && !QStringList{"open","add","add-7z","add-zip","add-volume","split","combine","test","extract-folder","extract-to","extract-here"}.contains(cliVerb)) {
             cliArgs << QFileInfo(cliVerb).absoluteFilePath(); cliVerb="open";
         }
         for (int i = 2; i < argc; ++i)

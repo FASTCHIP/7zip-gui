@@ -7,3 +7,12 @@ for api in ['caja','nautilus','nemo','thunarx']:
         prefix='thunar_extension' if api=='thunarx' else api+'_module'
         assert ' T '+prefix+'_'+entry in symbols
     assert 'Py_Initialize' not in symbols
+    data=module.read_bytes()
+    for verb in (b'add-7z',b'add-zip',b'add-volume',b'split',b'combine'):
+        assert verb+b'\0' in data,verb
+root=Path(__file__).resolve().parents[1]/'packaging'/'context-menu'
+for group, verbs, arg in [('add',['add','add-7z','add-zip','add-volume'],'%F'),('parts',['split','combine'],'%f')]:
+    text=(root/f'7zip-{group}.desktop').read_text().splitlines()
+    for verb in verbs:
+        assert f'Exec=/usr/bin/7zip-gui {verb} {arg}' in text
+        assert f'[Desktop Action {verb}]' in text

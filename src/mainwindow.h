@@ -59,7 +59,8 @@ private:
     QFileInfo firstSelectedInfo();
     void startJob(QJsonObject request, Panel *target = nullptr, bool cli = false);
     void transfer(bool move);
-    void addFiles(const QStringList &paths, bool cli);
+    void addFiles(const QStringList &paths, bool cli, const QString &verb="add");
+    void fileParts(const QString &op, const QString &path, bool cli);
     void closeEvent(QCloseEvent *event) override;
     int m_jobs = 0;
     void toolAdd();

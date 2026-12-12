@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Service
+MimeType=all/allfiles;
+X-KDE-RequiredNumberOfUrls=1
+Actions=split;combine;
+Icon=7zip-gui
+X-KDE-Submenu=7-Zip
+X-KDE-Priority=TopLevel
+X-KDE-Protocol=file
+
+[Desktop Action split]
+Name=Split file without compression…
+Name[ru]=Разделить файл без сжатия…
+Icon=7zip-gui
+Exec=/usr/bin/7zip-gui split %f
+
+[Desktop Action combine]
+Name=Combine parts (.001)…
+Name[ru]=Объединить части (.001)…
+Icon=7zip-gui
+Exec=/usr/bin/7zip-gui combine %f

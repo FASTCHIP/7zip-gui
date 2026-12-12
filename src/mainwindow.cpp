@@ -118,6 +118,28 @@ void MainWindow::buildCentral() {
     });
     for (Panel *panel : {m_left, m_right}) {
         connect(panel, &Panel::activeChanged, this, [this](Panel *p) { m_active = p; });
+        connect(panel,&Panel::compressionMenu,this,[this,panel](const QPoint &pos){
+            auto paths=panel->selectedPaths();
+            if(paths.isEmpty()||!panel->model()->archivePath().isEmpty())return;
+            QMenu menu(this);
+            auto add=[&](QString label,QString verb){menu.addAction(label)->setData(verb);};
+            add(tr("Add to archive…"),"add");
+            add(tr("Quick compress to 7z"),"add-7z");
+            add(tr("Quick compress to ZIP"),"add-zip");
+            add(tr("Split archive into volumes…"),"add-volume");
+            QFileInfo info(paths.first());
+            if(paths.size()==1&&info.isFile()&&!info.isSymLink()){
+                menu.addSeparator();
+                add(tr("Split file without compression…"),"split");
+                if(paths.first().endsWith(".001"))add(tr("Combine parts (.001)…"),"combine");
+            }
+            auto *choice=menu.exec(pos);
+            if(!choice||paths!=panel->selectedPaths())return;
+            m_active=panel;
+            QString verb=choice->data().toString();
+            if(verb.startsWith("add"))addFiles(paths,false,verb);
+            else fileParts(verb,paths.first(),false);
+        });
         connect(panel, &Panel::archiveRequested, this, [this,panel](const QString &file) {
             startJob({{"op", "list"}, {"paths", QJsonArray{file}}}, panel);
         });

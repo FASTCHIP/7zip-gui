@@ -4,7 +4,7 @@ project(7zip-gui VERSION 1.0.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
-add_compile_definitions(SEZ7_VERSION="${PROJECT_VERSION}-rc3")
+add_compile_definitions(SEZ7_VERSION="${PROJECT_VERSION}-rc3.1")
 
 find_package(Qt5 REQUIRED COMPONENTS Widgets)
 
@@ -72,7 +72,7 @@ menu(nemo nemo/extensions-3.0)
 menu(nautilus nautilus/extensions-4)
 menu(thunarx thunarx-3)
 endif()
-install(FILES packaging/context-menu/7zip-add.desktop packaging/context-menu/7zip-archive.desktop
+install(FILES packaging/context-menu/7zip-parts.desktop packaging/context-menu/7zip-add.desktop packaging/context-menu/7zip-archive.desktop
         DESTINATION share/kio/servicemenus)
 
 option(BUILD_TESTING "Build regression tests" OFF)
