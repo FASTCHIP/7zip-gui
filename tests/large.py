@@ -20,7 +20,10 @@ with tempfile.TemporaryDirectory(dir='.') as tmp:
         assert proc.stdin and proc.stdout
         proc.stdin.write(request('extract'));proc.stdin.flush()
         for line in proc.stdout:
-            if 1<=json.loads(line).get('progress',0)<95:break
+            event=json.loads(line)
+            if 1<=event.get('progress',0)<95:
+                assert 0<event['processed']<=event['total'] and event['total']==size,event
+                break
         else: raise AssertionError('no progress')
         proc.terminate();data,_=proc.communicate(timeout=20)
         assert json.loads(data.splitlines()[-1])['error']=='cancel' and not list(out.iterdir()),data

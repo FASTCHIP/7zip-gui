@@ -53,9 +53,9 @@ QByteArray line(const QJsonObject &obj) {
 }
 
 void MainWindow::closeEvent(QCloseEvent *event) {
-    if (m_jobs) {
+    if (m_jobs||!m_pending.isEmpty()) {
         event->ignore();
-        for (auto *dlg : findChildren<ProgressDlg *>()) dlg->raise();
+        m_manager->display(true);
         statusBar()->showMessage(tr("Wait for the operation or cancel it first."));
         return;
     }
@@ -243,9 +243,16 @@ static QString previewText(const QByteArray &bytes) {
     return hex;
 }
 
-void MainWindow::startJob(QJsonObject req, Panel *target, bool cli) {
+void MainWindow::jobEnded(){
+    --m_jobs;
+    if(!m_jobs&&!m_pending.isEmpty())QTimer::singleShot(0,this,[this]{
+        if(m_jobs||m_pending.isEmpty())return;
+        auto next=m_pending.takeFirst();startJob(next.req,nullptr,false,next.row);
+    });
+}
+void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queued) {
     const auto op = req["op"].toString();
-    if (m_jobs && op!="list") { statusBar()->showMessage(tr("Working...")); return; }
+
     const auto paths = req["paths"].toArray();
     const QString file = paths.at(0).toString();
     const QString title = op=="update" ? tr("Updating archive") : op=="preview" ? tr("Preview") : op=="split" ? tr("&Split file...") : op=="combine" ? tr("Com&bine files...") :
@@ -254,25 +261,39 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli) {
         op=="hash" ? tr("Checksum") : op=="benchmark" ? tr("Benchmark") : tr("Testing archive");
     const auto token=QUuid::createUuid().toString();
     if (target) target->setProperty("pending", token);
-    auto *proc = new QProcess(this);
-    auto *dlg = new ProgressDlg(title,op=="update"&&QApplication::activeModalWidget()?QApplication::activeModalWidget():this);
-    dlg->setModal(false);
-    dlg->setProgress(-1);
-    dlg->setLabel(title+" — "+QFileInfo(file).fileName());
+    const auto label=QString(title).remove('&')+" — "+QFileInfo(file).fileName();
+    if(m_jobs && op!="list"){
+        if(!cli&&!target&&!queued&&!req.contains("password")&&!req.contains("drag")&&
+           (op=="test"||op=="hash"||op=="benchmark") && m_pending.size()<16){
+            auto *row=m_manager->append(label);
+            m_pending.append(Pending{req,row});
+            connect(row,&JobRow::removeQueued,this,[this,row]{
+                for(int i=0;i<m_pending.size();++i)if(m_pending[i].row==row){m_pending.removeAt(i);break;}
+                m_manager->recount();
+            });
+            m_manager->recount();m_manager->display(true);
+        }else statusBar()->showMessage(tr("Wait for the operation or cancel it first."));
+        return;
+    }
+    auto *proc = new JobProcess(this);
+    const bool single=cli || (op=="update"&&QApplication::activeModalWidget());
+    auto *manager=single?new ProgressDlg(cli?this:QApplication::activeModalWidget(),true):m_manager;
+    auto *dlg=queued?queued:manager->append(label);
     ++m_jobs;
-    auto *watch = new QTimer(proc);
-    connect(watch,&QTimer::timeout,proc,[proc,dlg,watch]{
-        if (dlg->isCancelled()) { watch->stop(); proc->terminate(); }
+    dlg->begin(proc);manager->recount();
+    QTimer::singleShot(300,proc,[manager,proc]{
+        if(proc->state()==QProcess::Running&&!manager->isVisible())manager->display();
     });
-    watch->start(100);
-    QTimer::singleShot(240,dlg,[dlg,proc]{ if (proc->state()!=QProcess::NotRunning) dlg->show(); });
     auto result = std::make_shared<QJsonObject>();
     auto drain = [this,proc,dlg,result]{
         while (proc->canReadLine()) {
             const auto obj = QJsonDocument::fromJson(proc->readLine()).object();
-            if (obj.contains("progress")) dlg->setProgress(obj["progress"].toInt());
-            else if (obj.value("ready").toBool()) proc->write(line({{"commit",!dlg->isCancelled()}}));
+            if (obj.contains("progress")) dlg->report(obj);
+            else if (obj.value("ready").toBool()) {
+                dlg->setPendingInput(true);proc->write(line({{"commit",!dlg->isCancelled()}}));
+            }
             else if (obj.contains("conflict")) {
+                dlg->setPendingInput(true);
                 QMessageBox box(QMessageBox::Question,tr("Name conflict"),
                     tr("File already exists: %1").arg(obj["conflict"].toString()),QMessageBox::Cancel,dlg);
                 box.setTextFormat(Qt::PlainText);
@@ -285,6 +306,7 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli) {
                 box.exec();
                 const auto clicked = box.clickedButton();
                 const QString answer = clicked==replace ? "replace" : clicked==skip ? "skip" : clicked==rename ? "rename" : "cancel";
+                dlg->setPendingInput(false);
                 proc->write(line({{"action",answer},{"all",all->isChecked()}}));
             } else *result = obj;
         }
@@ -296,15 +318,15 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli) {
     auto finish = [=](int code) {
         if (proc->property("finishedOnce").toBool()) return;
         proc->setProperty("finishedOnce",true);
-        watch->stop();
         drain();
-        dlg->hide();
         const bool cancelled = dlg->isCancelled();
-        dlg->deleteLater(); proc->deleteLater();
+        proc->deleteLater();
         const QString error = result->value("error").toString();
         const bool ok = code==0 && result->value("done").toBool();
+        dlg->end(ok);manager->recount();
+        if(single)manager->deleteLater();
         if(req.contains("drag")){
-            --m_jobs;
+            jobEnded();
             if(!ok || cancelled){m_exports.removeLast();statusBar()->showMessage(tr("Use F5 to extract these files."));}
             else exportDrag(req);
             return;
@@ -317,7 +339,7 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli) {
             if (accepted && !password.isEmpty()) {
                 QJsonObject retry = req;
                 retry["password"] = password;
-                --m_jobs;
+                jobEnded();
                 startJob(retry,target,cli);
                 return;
             }
@@ -359,10 +381,10 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli) {
                     }else if(p->model()->archivePath().isEmpty())p->model()->refresh();
                 }
             }
-            if (op=="test") notice(this,tr("OK: %1").arg(QFileInfo(file).fileName()),false);
+            if (op=="test" && cli) notice(this,tr("OK: %1").arg(QFileInfo(file).fileName()),false);
             if(op=="preview"){
                 const auto bytes=QByteArray::fromBase64(result->take("preview").toString().toLatin1());
-                if(req["action"]=="edit") {--m_jobs;editText(req,bytes);return;}
+                if(req["action"]=="edit") {jobEnded();editText(req,bytes);return;}
                 QDialog dlg(this);dlg.resize(800,560);
                 dlg.setWindowTitle(tr("Preview")+" — "+req["members"].toArray().at(0).toString());
                 auto *layout=new QVBoxLayout(&dlg);
@@ -399,9 +421,9 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli) {
                 if (skipped) notice(this,tr("Skipped: %1").arg(skipped),false);
             }
         }
-        --m_jobs;
+        jobEnded();
         if(op=="update" && req["action"]=="edit")emit editFinished(ok);
-        statusBar()->showMessage(ok ? tr("Ready") : tr("Operation not completed"));
+        statusBar()->showMessage(ok ? (op=="test"?tr("OK: %1").arg(QFileInfo(file).fileName()):tr("Ready")) : tr("Operation not completed"));
         if (cli) qApp->exit(ok ? 0 : 1);
     };
     connect(proc,QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),this,
@@ -477,6 +499,7 @@ static QSpinBox *partSize(QFormLayout *layout,QWidget *box,bool optional,QComboB
     size->setValue(optional?0:100);
     size->setObjectName("volumeMiB");
     auto *presets=new QComboBox(box);
+    presets->setMinimumContentsLength(12);
     if(selector)*selector=presets;
     presets->addItem(QObject::tr("Custom"),-1);
     if(optional) presets->addItem(QObject::tr("No split"),0);
@@ -568,6 +591,7 @@ void MainWindow::toolAdd() {
 }
 
 void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb) {
+    if(m_jobs){statusBar()->showMessage(tr("Wait for the operation or cancel it first."));return;}
     if (paths.isEmpty()) { statusBar()->showMessage(tr("Select files to add")); if(cli) qApp->exit(2); return; }
     const QFileInfo first(paths.first());
     QString stem=paths.size()>1?first.dir().dirName():(first.isDir()?first.fileName():first.completeBaseName());
@@ -588,7 +612,7 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
         }
     }
     bool multi=verb=="add-volume";
-    QDialog box(this);box.setMinimumWidth(495);
+    QDialog box(this);box.setMinimumWidth(655);
     box.setWindowTitle(multi?tr("Split archive into volumes…"):tr("Add to archive"));
     auto *layout = new QFormLayout(&box);
     auto &settings=Sez7::Settings::instance();
@@ -597,8 +621,12 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
     auto *removeProfile=new QPushButton(tr("Remove"),&box);removeProfile->setObjectName("removeProfile");
     saveProfile->setAutoDefault(false);removeProfile->setAutoDefault(false);
     auto *row=new QHBoxLayout;
+    profiles->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    profiles->setMinimumContentsLength(18);
+    for(auto *button:{saveProfile,removeProfile})button->setMinimumWidth(button->sizeHint().width());
+    row->addWidget(new QLabel(tr("Profile:"),&box));
     row->addWidget(profiles,1);row->addWidget(saveProfile);row->addWidget(removeProfile);
-    layout->addRow(tr("Profile:"),row);
+    layout->addRow(row);
     auto *name = new QLineEdit(suggest(verb=="add-zip"?"zip":"7z"),&box);
     name->selectAll();
     layout->addRow(tr("Archive name:"),name);
@@ -692,6 +720,7 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
         auto all=settings.profiles();all.remove(id);settings.setProfiles(all);reload({});apply(last);
     });
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&box);
+    buttons->button(QDialogButtonBox::Cancel)->setText(tr("Cancel"));
     layout->addRow(buttons);
     connect(buttons,&QDialogButtonBox::rejected,&box,&QDialog::reject);
     connect(buttons,&QDialogButtonBox::accepted,&box,[&]{

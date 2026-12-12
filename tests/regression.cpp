@@ -38,6 +38,7 @@ int main(int argc, char **argv) {
     if (!tmp.isValid()) return 2;
     qputenv("XDG_CONFIG_HOME", tmp.path().toUtf8());
     QApplication app(argc, argv);
+    qputenv("SEZ7_LANG","ru");Sez7::I18n::install();
     QString err;
     int checks = 0;
     QDir dir(tmp.path());
@@ -120,6 +121,10 @@ int main(int argc, char **argv) {
     while (right->model()->archivePath().isEmpty() && wait.elapsed()<5000)
         app.processEvents(QEventLoop::AllEvents, 25);
     CHECK(right->model()->archivePath()==archive && right->model()->rowCount()==1);
+    auto *operations=window.findChild<QAction*>("operationsAction");
+    CHECK(operations);operations->trigger();app.processEvents();
+    auto *manager=window.findChild<QDialog*>("operationManager");
+    CHECK(manager && manager->isVisible());manager->hide();
     auto *recent=window.findChild<QMenu*>("recentArchives");
     CHECK(recent);recent->aboutToShow();
     CHECK(recent->actions().first()->data()==archive);
@@ -133,6 +138,17 @@ int main(int argc, char **argv) {
     large->setChecked(false);
     auto *forget=window.findChild<QAction*>("clearArchives");
     CHECK(forget);forget->trigger();recent->aboutToShow();CHECK(recent->actions().first()->data()!=archive);
+    window.activateWindow();app.processEvents();right->focusView();app.processEvents();
+    auto *testAction=window.findChild<QAction*>("checkArchive");CHECK(testAction);
+    testAction->trigger();testAction->trigger();testAction->trigger();
+    CHECK(manager->property("queuedCount").toInt()==2);
+    auto *cancelQueued=manager->findChild<QPushButton*>("cancelQueued");CHECK(cancelQueued);cancelQueued->click();
+    CHECK(manager->property("queuedCount").toInt()==1);
+    wait.restart();
+    while((manager->property("queuedCount").toInt()||manager->property("activeCount").toInt())&&wait.elapsed()<5000)
+        app.processEvents(QEventLoop::AllEvents,25);
+    CHECK(manager->property("queuedCount").toInt()==0 && manager->property("activeCount").toInt()==0);
+    manager->hide();window.activateWindow();app.processEvents();
     auto *properties=window.findChild<QAction*>("archivePropertiesAction");
     CHECK(properties);right->focusView();app.processEvents();bool propOK=false;
     QTimer::singleShot(75,[&]{
@@ -287,6 +303,25 @@ int main(int argc, char **argv) {
     bar->actions().first()->trigger();CHECK(profileOK);
     QSettings ini(QSettings::IniFormat,QSettings::UserScope,"7zip-gui","7zip-gui");ini.sync();
     CHECK(!read(ini.fileName()).contains("notstored-123")&&!read(ini.fileName()).contains(archive.toUtf8()));
+    auto &config=Sez7::Settings::instance();
+    config.setCompression(false,{{"format","zip"},{"level",3},{"threads",2},{"volume",11},{"password","never-persist"},{"name","secret-file"}});
+    config.setCompression(true,{{"format","7z"},{"volume",123}});config.setSplitSize(321);
+    CHECK(config.compression(false)["volume"].toInt()==11 && config.compression(true)["volume"].toInt()==123);
+    CHECK(config.splitSize()==321 && !config.compression(false).contains("password")&&!config.compression(false).contains("name"));
+    bool restored=false;
+    QTimer::singleShot(75,[&]{
+        auto *d=qobject_cast<QDialog*>(app.activeModalWidget());if(!d)return;
+        auto *v=d->findChild<QSpinBox*>("volumeMiB");auto *fmt=d->findChild<QComboBox*>("archiveFormat");
+        auto *level=d->findChild<QComboBox*>("compressionLevel");
+        restored=v&&fmt&&level&&v->value()==11&&level->currentIndex()==3&&fmt->currentText()=="zip";
+        d->reject();
+    });
+    bar->actions().first()->trigger();CHECK(restored);
+    config.setRememberArchives(true);config.trackArchive(archive);ini.sync();
+    CHECK(ini.value("history/paths").toStringList().first()==archive);
+    config.setRememberArchives(false);ini.sync();CHECK(!ini.contains("history/paths"));
+    config.clearArchives();CHECK(config.recentArchives().isEmpty());
+    CHECK(!read(ini.fileName()).contains("never-persist")&&!read(ini.fileName()).contains("secret-file"));
     for (const auto &lang : {QByteArray("ru"), QByteArray("en")}) {
         qputenv("SEZ7_LANG", lang);
         Sez7::I18n::install();

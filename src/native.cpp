@@ -232,7 +232,7 @@ Z7_COM7F_IMF(Extract::SetCompleted(const UInt64 *n)) {
     if (n && total && *n <= total) {
         int pct = int(100.0 * (*n) / total);
         if (last != pct) {
-            send({{"progress", pct}});
+            send({{"progress",pct},{"processed",double(*n)},{"total",double(total)}});
             last = pct;
         }
     }
@@ -467,7 +467,7 @@ struct Archive {
 };
 
 Str engine() { return QCoreApplication::applicationDirPath() + "/7zz"; }
-QByteArray run(List args, Str pw = {}, Str cwd = {}) {
+QByteArray run(List args, Str pw = {}, Str cwd = {}, qint64 total = -1) {
     QProcess p;
     if (!cwd.isEmpty()) p.setWorkingDirectory(cwd);
     p.setStandardErrorFile(QProcess::nullDevice());
@@ -477,7 +477,26 @@ QByteArray run(List args, Str pw = {}, Str cwd = {}) {
         p.write(pw.toUtf8() + "\n");
     p.closeWriteChannel();
     QByteArray data;
+    int last=-1;
+    // Handle the bundled CLI's backspace-delimited records. Never forward file names.
+    auto progress=[&]{
+        if(total<0)return;
+        data+=p.readAllStandardOutput();
+        int end=0;
+        while((end=data.indexOf('\b'))>=0){
+            const auto part=data.left(end).trimmed();data.remove(0,end+1);
+            int sep=part.indexOf('%');
+            if(sep<1||sep>3)continue;
+            bool ok=false;int pct=part.left(sep).toInt(&ok);
+            if(!ok||pct<=last||pct>100)continue;
+            last=pct;Obj record{{"progress",pct},{"estimated",true}};
+            if(total>0){record["processed"]=double(total)*pct/100;record["total"]=total;}
+            send(record);
+        }
+        if(data.size()>4096)data.clear();
+    };
     while (!p.waitForFinished(100) && p.state() != QProcess::NotRunning) {
+        progress();
         if (stopped || p.bytesAvailable() > 16000000) {
             p.kill();
             p.waitForFinished();
@@ -485,7 +504,8 @@ QByteArray run(List args, Str pw = {}, Str cwd = {}) {
         }
     }
     check(p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0, "backend");
-    return p.readAllStandardOutput();
+    progress();
+    return total<0?p.readAllStandardOutput():QByteArray{};
 }
 List children(Str dir) {
     return QDir(dir).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
@@ -537,13 +557,24 @@ struct Publish {
         check(renameat2(AT_FDCWD, src.toUtf8(), AT_FDCWD, dst.toUtf8(), RENAME_NOREPLACE) == 0);
     }
 };
+struct Meter {
+    qint64 total;
+    int last=-1;
+    void update(qint64 bytes) {
+        if(total<=0||bytes<0||bytes>total)return;
+        int pct=int(100.0*bytes/total);
+        if(pct!=last){send({{"progress",pct},{"processed",bytes},{"total",total}});last=pct;}
+    }
+};
 void pump(QFile &from, QFile &to, qint64 &cap) {
+    Meter meter{from.size()};
     while (!from.atEnd()) {
         auto b = from.read(262144);
         check(!b.isEmpty());
         check(b.size() <= cap, "limit");
         cap -= b.size();
         check(to.write(b) == b.size());
+        meter.update(from.pos());
     }
 }
 // Raw split parts are not archives. Never overwrite or merge with an old sequence.
@@ -599,7 +630,7 @@ void parts(const Str &source, const Str &dest, const Str &stage, qint64 unit, bo
         while(remaining){
             auto bytes=input.read(qMin(remaining,262144LL));check(!bytes.isEmpty(),"changed");
             check(output.write(bytes)==bytes.size());remaining-=bytes.size();done+=bytes.size();
-            const int pct=int(100.0*done/total);if(last!=pct){send({{"progress",pct}});last=pct;}
+            const int pct=int(100.0*done/total);if(last!=pct){send({{"progress",pct},{"processed",done},{"total",total}});last=pct;}
         }
         if(join) input.close();else {check(output.flush());output.close();}
     }
@@ -620,7 +651,7 @@ Obj compareFiles(List paths){
         const auto n=qMin(262144LL,length-pos);auto x=a.read(n),y=b.read(n);
         check(x.size()==n && y.size()==n,"changed");
         if(x!=y){int j=0;while(j<x.size()&&x[j]==y[j])++j;pos+=j;break;}
-        pos+=n;int pct=int(100.0*pos/length);if(pct!=last){last=pct;send({{"progress",pct}});}
+        pos+=n;int pct=int(100.0*pos/length);if(pct!=last){last=pct;send({{"progress",pct},{"processed",pos},{"total",length}});}
     }
     verifyInputs();return {{"offset",Str::number(pos==length && a.size()==b.size()?-1:pos)}};
 }
@@ -712,6 +743,7 @@ void zcompress(Str src, Str dst, int level) {
     check(c != nullptr);
     ZSTD_CCtx_setParameter(c.get(), ZSTD_c_compressionLevel, level);
     ZSTD_CCtx_setPledgedSrcSize(c.get(), a.size());
+    Meter meter{a.size()};
     QByteArray out(int(ZSTD_CStreamOutSize()), 0);
     bool last = false;
     do {
@@ -725,6 +757,7 @@ void zcompress(Str src, Str dst, int level) {
             left = ZSTD_compressStream2(c.get(), &o, &input, last ? ZSTD_e_end : ZSTD_e_continue);
             check(!ZSTD_isError(left) && b.write(out.data(), o.pos) == qint64(o.pos));
         } while (input.pos < input.size || (last && left));
+        meter.update(a.pos());
     } while (!last);
     check(b.flush());
 }
@@ -779,7 +812,7 @@ void create(Obj r, List paths, Str stage, Str pw) {
         dict = r["dict"].toInt(), volume = r["volume"].toInt();
     check(pw.isEmpty() || ext == "7z" || ext == "zip", "format");
     check(!volume || (volume > 0 && volume <= 1048576 && (ext == "7z" || ext == "zip")), "format");
-    List args = {"a", "-snl", "-spd", "-sae", "-bso0", "-bsp0", "-t" + types[ext]};
+    List args = {"a", "-snl", "-spd", "-sae", "-bso0", "-bsp1", "-t" + types[ext]};
     if (ext != "tar" && ext != "wim")
         args << Str("-mx=%1").arg(mx) << Str("-mmt=%1").arg(threads);
     if (ext == "7z" && mx) {
@@ -807,8 +840,15 @@ void create(Obj r, List paths, Str stage, Str pw) {
         filter(codec(name), paths.first(), out, mx, INT64_MAX);
     else if (ext == "zst")
         zcompress(paths.first(), out, mx);
-    else
-        run(args + List{"--", out} + paths, pw);
+    else {
+        qint64 total=0;
+        for(const auto &path:paths){
+            QFileInfo info(path);
+            if(!info.isFile()||info.isSymLink()||info.size()>INT64_MAX-total){total=0;break;}
+            total+=info.size();
+        }
+        run(args + List{"--", out} + paths,pw,{},total);
+    }
     Str first = out + (volume ? ".001" : "");
     check(QFileInfo(first).isFile());
     if (!pw.isEmpty()) {

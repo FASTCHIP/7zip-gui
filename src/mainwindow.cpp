@@ -65,6 +65,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     setWindowTitle(QStringLiteral("7-Zip File Manager"));
     resize(1024, 640);
 
+    m_manager=new ProgressDlg(this);
     buildCentral();
     createMenus();
     createToolBar();
@@ -476,6 +477,8 @@ void MainWindow::createMenus() {
 
     // --- Tools ---
     QMenu *tools = mb->addMenu(tr("&Tools"));
+    addAction(tools,tr("Operations"),QKeySequence(Qt::CTRL+Qt::Key_J),[this]{m_manager->display(true);})->setObjectName("operationsAction");
+    tools->addSeparator();
     addAction(tools, tr("&Options..."), QKeySequence(), [this] { toolsOptions(); });
     addAction(tools, tr("&Benchmark"), QKeySequence(), [this] { toolsBenchmark(); });
 
@@ -538,7 +541,8 @@ void MainWindow::createToolBar() {
     addTool(QStringLiteral("edit-delete"), QStyle::SP_TrashIcon, tr("Delete"),
             [this] { fileDelete(); });
     addTool(QStringLiteral("media-playback-start"), QStyle::SP_MediaPlay, tr("Test"),
-            [this] { toolTest(); });
+            [this] { toolTest(); })->setObjectName("checkArchive");
+    addTool("view-task",QStyle::SP_ComputerIcon,tr("Operations"),[this]{m_manager->display(true);});
     m_archiveBar=addToolBar(tr("Archive Toolbar"));m_archiveBar->setObjectName("archiveToolBar");
     m_archiveBar->setMovable(false);
     auto addArchive=[&](auto icon,QString text,QString verb){
@@ -651,7 +655,7 @@ void MainWindow::fileProperties() {
     Panel *p = activePanel();
     if (!p->model()->archivePath().isEmpty()) {
         const auto info=p->property("summary").toJsonObject();
-        QDialog dlg(this);dlg.setWindowTitle(tr("Archive properties"));dlg.setMinimumWidth(440);
+        QDialog dlg(this);dlg.setWindowTitle(tr("Archive properties"));dlg.setMinimumWidth(565);
         auto *layout=new QFormLayout(&dlg);
         auto add=[&](const QString &title,QString value){
             auto *label=new QLabel(value.isEmpty()?QStringLiteral("—"):value,&dlg);
@@ -687,7 +691,8 @@ void MainWindow::fileProperties() {
     auto *nameLabel = new QLabel(fi.fileName(), &dialog);
     nameLabel->setTextFormat(Qt::PlainText);
     layout->addRow(tr("Name:"), nameLabel);
-    layout->addRow(tr("Full path:"), new QLabel(fi.absoluteFilePath(), &dialog));
+    auto *location=new QLabel(fi.absoluteFilePath(),&dialog);location->setTextFormat(Qt::PlainText);
+    layout->addRow(tr("Full path:"),location);
     layout->addRow(tr("Size:"),
                    new QLabel(fi.isDir() ? tr("<directory>") : humanSize(fi.size()), &dialog));
     layout->addRow(tr("Created:"),
@@ -825,7 +830,7 @@ void MainWindow::gotoBookmark(int slot) {
 // ---------------------------------------------------------------------------
 
 void MainWindow::toolsOptions() {
-    if (m_jobs) { statusBar()->showMessage(tr("Working...")); return; }
+    if (m_jobs||!m_pending.isEmpty()) {m_manager->display(true);return;}
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Options"));
     dialog.setMinimumWidth(440);

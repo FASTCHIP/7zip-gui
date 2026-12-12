@@ -11,6 +11,8 @@ class QActionGroup;
 class QFileInfo;
 class QMenu;
 class Panel;
+class ProgressDlg;
+class JobRow;
 class QSplitter;
 class QToolBar;
 
@@ -68,7 +70,11 @@ private:
     void markFiles(bool select, bool type);
     // 7zz backend operations
     QFileInfo firstSelectedInfo();
-    void startJob(QJsonObject request, Panel *target = nullptr, bool cli = false);
+    void startJob(QJsonObject request, Panel *target = nullptr, bool cli = false, JobRow *queued = nullptr);
+    void jobEnded();
+    ProgressDlg *m_manager = nullptr;
+    struct Pending { QJsonObject req; JobRow *row; };
+    QList<Pending> m_pending;
     void transfer(bool move);
     void addFiles(const QStringList &paths, bool cli, const QString &verb="add");
     void fileParts(const QString &op, const QString &path, bool cli);

@@ -98,6 +98,9 @@ with tempfile.TemporaryDirectory() as tmp:
     pixels=run('preview',[viewarc],members=['two.png'],raster=True)
     assert pixels['width']==2 and pixels['height']==1 and base64.b64decode(pixels['rgba'])==bytes.fromhex('ff0000ff00ff00ff')
     for key in ['bomb.png','fake.jpg']:fails(lambda:run('preview',[viewarc],members=[key],raster=True))
+    for name in ['broken.png','misleading.gif','bad.bmp']:
+        with zipfile.ZipFile(viewarc,'w') as z:z.writestr(name,b'BM\x00\x00\x00')
+        fails(lambda:run('preview',[viewarc],members=[name],raster=True))
     print('bounded raster preview and archive summary OK')
     print('jobs OK',exe)
 
