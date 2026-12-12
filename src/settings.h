@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QString>
+#include <QJsonObject>
+#include <QStringList>
 
 namespace Sez7 {
 
@@ -27,10 +29,24 @@ public:
     bool showHiddenFiles() const;
     void setShowHiddenFiles(bool on);
 
+    QJsonObject profiles() const;
+    void setProfiles(const QJsonObject &profiles);
+    QJsonObject compression(bool multi) const;
+    void setCompression(bool multi,const QJsonObject &options);
+    int splitSize() const;
+    void setSplitSize(int mib);
+    bool toolbar(const QString &key,bool fallback=true) const;
+    void setToolbar(const QString &key,bool value);
+    QStringList recentArchives() const;
+    bool rememberArchives() const;
+    void setRememberArchives(bool on);
+    void trackArchive(const QString &path);
+    void clearArchives();
     QString language() const; // "ru" (default) or "en"
     void setLanguage(const QString &lang);
 
 private:
+    QStringList m_recent;
     Settings();
 };
 

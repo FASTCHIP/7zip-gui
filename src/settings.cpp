@@ -1,6 +1,8 @@
 #include "settings.h"
 
 #include <QSettings>
+#include <QJsonDocument>
+#include <QFileInfo>
 
 #include <algorithm>
 
@@ -18,7 +20,51 @@ Settings &Settings::instance() {
     return s;
 }
 
-Settings::Settings() = default;
+Settings::Settings() {
+    if(rememberArchives())m_recent=cs().value("history/paths").toStringList().mid(0,20);
+}
+
+static QJsonObject tuning(const QJsonObject &value) {
+    // Never serialize the job, input names, destination or credentials.
+    QJsonObject result;
+    for(auto key:{"level","threads","dict","volume"})
+        if(value[key].isDouble())result[key]=value[key].toInt();
+    for(auto key:{"format","method"})
+        if(value[key].isString())result[key]=value[key].toString().left(16);
+    return result;
+}
+QJsonObject Settings::profiles() const {
+    return QJsonDocument::fromJson(cs().value("compression/profiles").toByteArray()).object();
+}
+void Settings::setProfiles(const QJsonObject &profiles) {
+    QJsonObject safe;
+    for(auto it=profiles.begin();it!=profiles.end();++it)
+        if(it.key().size()<=60 && it.value().isObject())safe[it.key()]=tuning(it.value().toObject());
+    cs().setValue("compression/profiles",QJsonDocument(safe).toJson(QJsonDocument::Compact));
+}
+QJsonObject Settings::compression(bool multi) const {
+    return tuning(QJsonDocument::fromJson(cs().value(multi?"compression/multi":"compression/last").toByteArray()).object());
+}
+void Settings::setCompression(bool multi,const QJsonObject &options) {
+    cs().setValue(multi?"compression/multi":"compression/last",QJsonDocument(tuning(options)).toJson(QJsonDocument::Compact));
+}
+int Settings::splitSize() const {return qBound(1,cs().value("compression/splitMiB",100).toInt(),1048576);}
+void Settings::setSplitSize(int mib){cs().setValue("compression/splitMiB",mib);}
+bool Settings::toolbar(const QString &key,bool fallback) const {return cs().value("toolbar/"+key,fallback).toBool();}
+void Settings::setToolbar(const QString &key,bool value){cs().setValue("toolbar/"+key,value);}
+QStringList Settings::recentArchives() const {return m_recent;}
+bool Settings::rememberArchives() const {return cs().value("history/persist",false).toBool();}
+void Settings::setRememberArchives(bool on){
+    cs().setValue("history/persist",on);
+    if(on)cs().setValue("history/paths",m_recent);else cs().remove("history/paths");
+}
+void Settings::trackArchive(const QString &path){
+    if(path.isEmpty()||!QFileInfo(path).isAbsolute())return;
+    m_recent.removeAll(path);m_recent.prepend(path);
+    while(m_recent.size()>20)m_recent.removeLast();
+    if(rememberArchives())cs().setValue("history/paths",m_recent);
+}
+void Settings::clearArchives(){m_recent.clear();cs().remove("history/paths");}
 
 ThemeMode Settings::themeMode() const {
     return static_cast<ThemeMode>(cs().value(QStringLiteral("appearance/theme"), 0).toInt());

@@ -42,6 +42,7 @@ private:
     void buildCentral();
     void createMenus();
     void createToolBar();
+    void applyToolbar();
     void createStatusBar();
 
     Panel *activePanel() const;
@@ -99,6 +100,8 @@ private:
 
     QSplitter *m_splitter = nullptr;
     QToolBar *m_toolBar = nullptr;
+    QToolBar *m_archiveBar = nullptr;
+    QMenu *m_buttonMenu = nullptr;
     Panel *m_left = nullptr;
     Panel *m_right = nullptr;
     Panel *m_active = nullptr;

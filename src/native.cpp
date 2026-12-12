@@ -1,5 +1,7 @@
 // Archive operations run outside the GUI. A line of JSON in each direction.
 #include <QtCore>
+#include <QImageReader>
+#include <QImage>
 #include <sys/stat.h>
 #include <sys/file.h>
 #include <sys/xattr.h>
@@ -283,6 +285,8 @@ Z7_COM7F_IMF(Extract::SetOperationResult(Int32 res)) {
     return bad ? E_FAIL : S_OK;
 }
 struct Archive {
+    Str format;
+    QSet<Str> methods;
     CMyComPtr<IInArchive> a;
     QVector<Entry> entries;
     ~Archive() {
@@ -329,8 +333,11 @@ struct Archive {
             check(in->f.seek(0));
             UInt64 scan = 1 << 22;
             auto result = a->Open(input, &scan, callback);
-            if (result == S_OK)
+            if (result == S_OK) {
+                Prop kind;
+                if(GetHandlerProperty2(i,NArchive::NHandlerPropID::kName,&kind)==S_OK)format=kind.text().left(40);
                 break;
+            }
             a->Close();
             a.Release();
             if (result == E_ABORT)
@@ -345,6 +352,10 @@ struct Archive {
             Entry e;
             auto get = [&](PROPID k, Prop &v) { check(a->GetProperty(i, k, &v) == S_OK, "listing"); };
             Prop path, dir, size, sy, hard, anti, enc, mtime, mode;
+            if(methods.size()<32){
+                Prop method;
+                if(a->GetProperty(i,kpidMethod,&method)==S_OK&&!method.text().isEmpty())methods.insert(method.text().left(120));
+            }
             get(kpidPath, path);
             get(kpidIsDir, dir);
             get(kpidSize, size);
@@ -815,6 +826,29 @@ void create(Obj r, List paths, Str stage, Str pw) {
         run({"t", "-bso0", "--", first}, pw);
     }
 }
+Obj rasterPreview(const QByteArray &bytes) {
+    QBuffer buffer;
+    buffer.setData(bytes);check(buffer.open(QIODevice::ReadOnly));
+    QByteArray fmt;
+    if(bytes.startsWith(QByteArray::fromHex("89504e470d0a1a0a")))fmt="png";
+    else if(bytes.startsWith(QByteArray::fromHex("ffd8ff")))fmt="jpeg";
+    else if(bytes.startsWith("GIF87a") || bytes.startsWith("GIF89a"))fmt="gif";
+    else if(bytes.startsWith("BM"))fmt="bmp";
+    else check(false,"image");
+    QImageReader reader(&buffer,fmt);reader.setAutoDetectImageFormat(false);
+    const QSize source=reader.size();
+    check(source.width()>0&&source.height()>0&&source.width()<=8192&&source.height()<=8192&&
+          qint64(source.width())*source.height()<=16000000,"image");
+    QImage img=reader.read();
+    check(!img.isNull() && img.size()==source,"image");
+    if(img.width()>1280 || img.height()>960)
+        img=img.scaled(1280,960,Qt::KeepAspectRatio,Qt::SmoothTransformation);
+    img=img.convertToFormat(QImage::Format_RGBA8888);
+    check(!img.isNull()&&img.bytesPerLine()==img.width()*4,"image");
+    const auto data=QByteArray::fromRawData(reinterpret_cast<const char*>(img.constBits()),int(img.sizeInBytes()));
+    return {{"rgba",Str::fromLatin1(data.toBase64())},{"width",img.width()},{"height",img.height()},
+            {"originalWidth",source.width()},{"originalHeight",source.height()}};
+}
 #include "archive_update.inc"
 
 Obj job(Obj r) {
@@ -852,7 +886,8 @@ Obj job(Obj r) {
     }
     const bool testing = op == "test";
     const bool viewing = op == "preview";
-    constexpr qint64 previewCap = 1LL << 20;
+    const bool raster=viewing&&r["raster"].toBool();
+    const qint64 previewCap = raster ? (8LL<<20) : (1LL<<20);
     if (viewing) check(paths.size()==1 && r["members"].toArray().size()==1, "single");
     if (viewing || testing || op == "extract" || op == "list")
         check(remember(first), "path");
@@ -947,7 +982,7 @@ Obj job(Obj r) {
                     QByteArray bytes;
                     filter(codec(first),first,{},-1,qMin(cap,previewCap),&bytes);
                     verifyInputs();
-                    return {{"preview",Str::fromLatin1(bytes.toBase64())}};
+                    return raster?rasterPreview(bytes):Obj{{"preview",Str::fromLatin1(bytes.toBase64())}};
                 }
                 check(selected.isEmpty() || selected.contains(name), "changed");
                 filter(codec(first), first, stage + "/" + name, -1,
@@ -990,7 +1025,7 @@ Obj job(Obj r) {
             QByteArray bytes;
             inner->unpack(pw,{},strings(r["members"]),qMin(cap,previewCap),count,&bytes);
             verifyInputs();
-            return {{"preview",Str::fromLatin1(bytes.toBase64())}};
+            return raster?rasterPreview(bytes):Obj{{"preview",Str::fromLatin1(bytes.toBase64())}};
         }
         if (testing) {
             inner->unpack(pw, {}, {}, cap, count);
@@ -999,7 +1034,16 @@ Obj job(Obj r) {
         }
         if (op == "list") {
             verifyInputs();
-            return {{"items",archiveItems(*inner)},{"revision",revision(paths.first())}};
+            qint64 packed=0;int volumes=0;
+            if(chain.isEmpty()){
+                for(const auto &input:inputs){
+                    const auto size=input.value.st_size;
+                    if(size>=0 && packed<=INT64_MAX-size)packed+=size;
+                    ++volumes;
+                }
+            }else {packed=QFileInfo(first).size();volumes=1;}
+            return {{"items",archiveItems(*inner)},{"revision",revision(paths.first())},
+                    {"summary",archiveSummary(*inner,packed,volumes)}};
         }
         cap = qMin(cap, QStorageInfo(stage).bytesAvailable() - (64LL << 20));
         check(cap > 0, "limit");

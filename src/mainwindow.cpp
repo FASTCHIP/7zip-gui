@@ -314,7 +314,7 @@ void MainWindow::createMenus() {
     addAction(file,tr("&Split file..."),{},[this]{ fileUtility("split"); })->setObjectName("splitAction");
     addAction(file,tr("Com&bine files..."),{},[this]{ fileUtility("combine"); })->setObjectName("combineAction");
     addAction(file, tr("P&roperties"), QKeySequence(Qt::ALT + Qt::Key_Return),
-              [this] { fileProperties(); });
+              [this] { fileProperties(); })->setObjectName("archivePropertiesAction");
     addAction(file,tr("Comme&nt..."),{},[this]{ fileUtility("comment"); })->setObjectName("commentAction");
     QMenu *checksum = file->addMenu(tr("Calculate checksum"));
     for (const QString &name : {QStringLiteral("CRC-32"), QStringLiteral("MD5"),
@@ -399,21 +399,18 @@ void MainWindow::createMenus() {
     });
 
     QMenu *toolbars = view->addMenu(tr("Toolbars"));
-    auto addToolbarToggle = [&](const QString &text, bool active) {
-        QAction *a = toolbars->addAction(text);
-        a->setCheckable(true);
-        a->setChecked(active);
-        if (text == tr("Standard Toolbar"))
-            connect(a, &QAction::toggled, this, [this](bool on) {
-                if (m_toolBar)
-                    m_toolBar->setVisible(on);
-            });
-        return a;
+    auto toggleBar=[this,toolbars](QString key,QString title,bool fallback){
+        auto *action=toolbars->addAction(title);action->setObjectName(key);action->setCheckable(true);
+        action->setChecked(Settings::instance().toolbar(key,fallback));
+        connect(action,&QAction::toggled,this,[this,key](bool on){
+            Settings::instance().setToolbar(key,on);applyToolbar();
+        });
     };
-    addToolbarToggle(tr("Archive Toolbar"), false);
-    addToolbarToggle(tr("Standard Toolbar"), true);
-    addToolbarToggle(tr("Large Buttons"), false);
-    addToolbarToggle(tr("Show Buttons Text"), false);
+    toggleBar("barStandard",tr("Standard Toolbar"),true);
+    toggleBar("barArchive",tr("Archive Toolbar"),false);
+    toggleBar("barLarge",tr("Large Buttons"),false);
+    toggleBar("barText",tr("Show Buttons Text"),true);
+    m_buttonMenu=toolbars->addMenu(tr("Visible buttons"));
     view->addSeparator();
 
     addAction(view, tr("Open Root Folder"), QKeySequence(Qt::Key_Backslash),
@@ -421,6 +418,25 @@ void MainWindow::createMenus() {
     addAction(view, tr("Up One Level"), QKeySequence(Qt::Key_Backspace),
               [this] { viewUpOneLevel(); });
 
+    auto *recent=file->insertMenu(system->menuAction(),new QMenu(tr("Recent archives"),file))->menu();
+    recent->setObjectName("recentArchives");
+    auto *persist=new QAction(tr("Remember between sessions"),this);
+    persist->setCheckable(true);persist->setChecked(Settings::instance().rememberArchives());
+    connect(persist,&QAction::toggled,this,[](bool on){Settings::instance().setRememberArchives(on);});
+    auto *forget=new QAction(tr("Clear archive history"),this);forget->setObjectName("clearArchives");
+    connect(forget,&QAction::triggered,this,[]{Settings::instance().clearArchives();});
+    connect(recent,&QMenu::aboutToShow,this,[this,recent,persist,forget]{
+        recent->clear();auto archives=Settings::instance().recentArchives();
+        for(const auto &path:archives){
+            auto *action=recent->addAction(QString(path).replace('&',"&&"));action->setData(path);
+            connect(action,&QAction::triggered,this,[this,path]{
+                if(QFileInfo(path).isFile())startJob({{"op","list"},{"paths",QJsonArray{path}}},activePanel());
+                else statusBar()->showMessage(tr("Path not found: %1").arg(path));
+            });
+        }
+        if(archives.isEmpty())recent->addAction(tr("(empty)"))->setEnabled(false);
+        recent->addSeparator();recent->addAction(persist);recent->addAction(forget);
+    });
     m_historyMenu = view->addMenu(tr("Folders History..."));
     connect(m_historyMenu, &QMenu::aboutToShow, this, [this] {
         m_historyMenu->clear();
@@ -523,6 +539,46 @@ void MainWindow::createToolBar() {
             [this] { fileDelete(); });
     addTool(QStringLiteral("media-playback-start"), QStyle::SP_MediaPlay, tr("Test"),
             [this] { toolTest(); });
+    m_archiveBar=addToolBar(tr("Archive Toolbar"));m_archiveBar->setObjectName("archiveToolBar");
+    m_archiveBar->setMovable(false);
+    auto addArchive=[&](auto icon,QString text,QString verb){
+        auto *action=m_archiveBar->addAction(style()->standardIcon(icon),text);
+        connect(action,&QAction::triggered,this,[this,verb]{
+            auto *p=activePanel();
+            if(verb=="properties"){fileProperties();return;}
+            if(!p->model()->archivePath().isEmpty()){statusBar()->showMessage(tr("Select local files first."));return;}
+            addFiles(p->selectedPaths(),false,verb);
+        });
+    };
+    addArchive(QStyle::SP_DriveHDIcon,tr("Quick compress to 7z"),"add-7z");
+    addArchive(QStyle::SP_DriveDVDIcon,tr("Quick compress to ZIP"),"add-zip");
+    addArchive(QStyle::SP_FileDialogListView,tr("Split archive into volumes…"),"add-volume");
+    addArchive(QStyle::SP_FileDialogDetailedView,tr("P&roperties"),"properties");
+    for(auto *bar:{m_toolBar,m_archiveBar}){
+        int index=0;
+        for(auto *action:bar->actions()){
+            auto key=bar->objectName()+QString::number(index++);
+            auto *opt=m_buttonMenu->addAction(action->text());opt->setCheckable(true);
+            opt->setChecked(Settings::instance().toolbar(key,true));action->setVisible(opt->isChecked());
+            connect(opt,&QAction::toggled,this,[action,key](bool on){
+                Settings::instance().setToolbar(key,on);action->setVisible(on);
+            });
+        }
+        connect(bar,&QToolBar::visibilityChanged,this,[this,bar](bool visible){
+            if(!isVisible()||isMinimized()||visible==bar->isHidden())return;
+            if(auto *a=findChild<QAction*>(bar==m_toolBar?"barStandard":"barArchive"))a->setChecked(visible);
+        });
+    }
+    applyToolbar();
+}
+void MainWindow::applyToolbar(){
+    auto &s=Settings::instance();
+    int size=s.toolbar("barLarge",false)?32:20;
+    for(auto *bar:{m_toolBar,m_archiveBar})if(bar){
+        bar->setVisible(s.toolbar(bar==m_toolBar?"barStandard":"barArchive",bar==m_toolBar));
+        bar->setIconSize(QSize(size,size));
+        bar->setToolButtonStyle(s.toolbar("barText",true)?Qt::ToolButtonTextUnderIcon:Qt::ToolButtonIconOnly);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -594,7 +650,29 @@ void MainWindow::fileDelete() {
 void MainWindow::fileProperties() {
     Panel *p = activePanel();
     if (!p->model()->archivePath().isEmpty()) {
-        statusBar()->showMessage(tr("Use Extract to get items out of the archive"));
+        const auto info=p->property("summary").toJsonObject();
+        QDialog dlg(this);dlg.setWindowTitle(tr("Archive properties"));dlg.setMinimumWidth(440);
+        auto *layout=new QFormLayout(&dlg);
+        auto add=[&](const QString &title,QString value){
+            auto *label=new QLabel(value.isEmpty()?QStringLiteral("—"):value,&dlg);
+            label->setTextFormat(Qt::PlainText);label->setWordWrap(true);label->setMaximumWidth(490);
+            label->setTextInteractionFlags(Qt::TextSelectableByMouse);layout->addRow(title,label);return label;
+        };
+        add(tr("Full path:"),p->archiveLabel());
+        add(tr("Format:"),info["format"].toString());
+        QStringList methods;
+        for(auto v:info["methods"].toArray())methods<<v.toString();
+        add(tr("Method:"),methods.join(", "))->setObjectName("archiveMethods");
+        if(!info.isEmpty()){
+            auto size=info["size"].toVariant().toLongLong(),packed=info["packed"].toVariant().toLongLong();
+            add(tr("Files / folders:"),QString("%1 / %2").arg(info["files"].toInt()).arg(info["folders"].toInt()));
+            add(tr("Packed size:"),humanSize(packed));if(size>=0)add(tr("Unpacked size:"),humanSize(size));
+            if(size>0)add(tr("Packed / original:"),QLocale().toString(100.0*packed/size,'f',1)+" %");
+            add(tr("Encrypted files:"),QString::number(info["encrypted"].toInt()));
+            add(tr("Volumes:"),QString::number(info["volumes"].toInt()));
+        }
+        auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok,&dlg);layout->addRow(buttons);
+        connect(buttons,&QDialogButtonBox::accepted,&dlg,&QDialog::accept);dlg.exec();
         return;
     }
     const QModelIndexList rows = p->selectedRows();

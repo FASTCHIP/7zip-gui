@@ -4,6 +4,7 @@
 #include "fileops.h"
 #include "panel.h"
 #include "progressdlg.h"
+#include "settings.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -27,6 +28,9 @@
 #include <fcntl.h>
 #include <cerrno>
 #include <QPlainTextEdit>
+#include <QLabel>
+#include <QScrollArea>
+#include <QImage>
 #include <QShortcut>
 #include <QDrag>
 #include <QDirIterator>
@@ -61,7 +65,8 @@ void MainWindow::closeEvent(QCloseEvent *event) {
 void MainWindow::previewMember(Panel *panel,const QString &member) {
     const auto archive=panel->model()->archivePath();
     if(archive.isEmpty()||member.isEmpty())return;
-    startJob({{"op","preview"},{"paths",QJsonArray{archive}},{"members",QJsonArray{member}},
+    const bool image=QStringList{"png","jpg","jpeg","gif","bmp"}.contains(QFileInfo(member).suffix().toLower());
+    startJob({{"op","preview"},{"raster",image},{"paths",QJsonArray{archive}},{"members",QJsonArray{member}},
               {"chain",panel->property("chain").toJsonArray()},{"revision",panel->property("revision").toString()},
               {"outer",panel->property("outer").toBool()}});
 }
@@ -322,7 +327,8 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli) {
                 {"verify",tr("Verification failed. The original archive was not replaced.")},
                 {"sequence",tr("Missing or inconsistent parts.")},{"occupied",tr("Output already exists. Choose another folder.")},
                 {"firstPart",tr("Select the first part (.001).")},
-                {"limit",op=="preview"?tr("Preview limit: 1 MiB. Extract the file to open it."):tr("Extraction limit exceeded or insufficient free space.")},
+                {"image",tr("Invalid or oversized image. Extract the file to open it.")},
+                {"limit",req["raster"].toBool()?tr("Image preview limit: 8 MiB."):op=="preview"?tr("Preview limit: 1 MiB. Extract the file to open it."):tr("Extraction limit exceeded or insufficient free space.")},
                 {"backend",tr("Cannot read the archive. Check its integrity, volumes and password.")},
                 {"listing",tr("Cannot list archive")}, {"special",tr("Unsupported archive entry")},
                 {"path",tr("Invalid destination")}, {"format",tr("Invalid format or options")},{"single",tr("Select one file or use a TAR format.")},
@@ -340,12 +346,15 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli) {
                 bool encrypted=tried;
                 for(auto item:items)encrypted|=item.toObject()["encrypted"].toBool();
                 target->setProperty("encrypted",encrypted);
+                if(req["chain"].toArray().isEmpty())Sez7::Settings::instance().trackArchive(file);
+                target->setProperty("summary",result->value("summary").toObject());
                 target->showArchive(file,items,rev,req["chain"].toArray(),req["prefix"].toString());
             }
             if(op=="update"){
                 for(auto *p:{m_left,m_right}) {
                     if(p->model()->archivePath()==file){
                         p->setProperty("pending",QString());
+                        p->setProperty("summary",result->value("summary").toObject());
                         p->showArchive(file,items,rev,{},p->model()->prefix());
                     }else if(p->model()->archivePath().isEmpty())p->model()->refresh();
                 }
@@ -357,11 +366,23 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli) {
                 QDialog dlg(this);dlg.resize(800,560);
                 dlg.setWindowTitle(tr("Preview")+" — "+req["members"].toArray().at(0).toString());
                 auto *layout=new QVBoxLayout(&dlg);
+                if(req["raster"].toBool()){
+                    const int w=result->value("width").toInt(),h=result->value("height").toInt();
+                    const auto pixels=QByteArray::fromBase64(result->take("rgba").toString().toLatin1());
+                    if(w>0 && w<=1280 && h>0 && h<=960 && pixels.size()==w*h*4){
+                        QImage image(reinterpret_cast<const uchar*>(pixels.constData()),w,h,QImage::Format_RGBA8888);
+                        auto *label=new QLabel;label->setObjectName("imagePreview");label->setPixmap(QPixmap::fromImage(image.copy()));
+                        auto *area=new QScrollArea(&dlg);area->setAlignment(Qt::AlignCenter);area->setWidget(label);layout->addWidget(area);
+                        auto *dims=new QLabel(QString("%1 × %2 px").arg(result->value("originalWidth").toInt()).arg(result->value("originalHeight").toInt()),&dlg);
+                        dims->setAlignment(Qt::AlignCenter);layout->addWidget(dims);dlg.exec();
+                    }else notice(this,tr("Invalid or oversized image. Extract the file to open it."));
+                }else{
                 auto *view=new QPlainTextEdit(&dlg);
                 view->setObjectName("archivePreview");view->setReadOnly(true);
                 view->setLineWrapMode(QPlainTextEdit::NoWrap);
                 view->setPlainText(previewText(bytes));
                 layout->addWidget(view);dlg.exec();
+                }
             } else if(op=="parser"){
                 QDialog dlg(this);dlg.setWindowTitle(tr("Open Inside #"));dlg.resize(720,520);
                 auto *layout=new QVBoxLayout(&dlg);auto *view=new QPlainTextEdit(&dlg);view->setReadOnly(true);
@@ -485,6 +506,7 @@ void MainWindow::fileParts(const QString &op,const QString &path,bool cli) {
     if(op=="split"){
         QDialog dlg(this);dlg.setWindowTitle(tr("Split file without compression…"));
         auto *layout=new QFormLayout(&dlg);auto *size=partSize(layout,&dlg,false);
+        size->setValue(Sez7::Settings::instance().splitSize());
         auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&dlg);
         layout->addRow(buttons);
         connect(buttons,&QDialogButtonBox::accepted,&dlg,&QDialog::accept);
@@ -494,6 +516,7 @@ void MainWindow::fileParts(const QString &op,const QString &path,bool cli) {
     }
     auto dest=QFileDialog::getExistingDirectory(this,tr("Output folder"),fi.absolutePath());
     if(dest.isEmpty()){cancel();return;}
+    if(bytes)Sez7::Settings::instance().setSplitSize(int(bytes>>20));
     startJob({{"op",op},{"paths",QJsonArray{path}},{"bytes",bytes},{"dest",dest}},nullptr,cli);
 }
 
@@ -568,6 +591,14 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
     QDialog box(this);box.setMinimumWidth(495);
     box.setWindowTitle(multi?tr("Split archive into volumes…"):tr("Add to archive"));
     auto *layout = new QFormLayout(&box);
+    auto &settings=Sez7::Settings::instance();
+    auto *profiles=new QComboBox(&box);profiles->setObjectName("compressionProfiles");
+    auto *saveProfile=new QPushButton(tr("Save as…"),&box);saveProfile->setObjectName("saveProfile");
+    auto *removeProfile=new QPushButton(tr("Remove"),&box);removeProfile->setObjectName("removeProfile");
+    saveProfile->setAutoDefault(false);removeProfile->setAutoDefault(false);
+    auto *row=new QHBoxLayout;
+    row->addWidget(profiles,1);row->addWidget(saveProfile);row->addWidget(removeProfile);
+    layout->addRow(tr("Profile:"),row);
     auto *name = new QLineEdit(suggest(verb=="add-zip"?"zip":"7z"),&box);
     name->selectAll();
     layout->addRow(tr("Archive name:"),name);
@@ -605,6 +636,61 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
         name->setText(n+"."+fmt);prev=fmt;update();});
     connect(method,&QComboBox::currentTextChanged,&box,update);
     connect(level,QOverload<int>::of(&QComboBox::currentIndexChanged),&box,update);update();
+    format->setObjectName("archiveFormat");level->setObjectName("compressionLevel");
+    auto current=[&]{return QJsonObject{{"format",format->currentText()},{"level",level->currentIndex()},
+        {"method",method->currentText()},{"dict",dict->currentText().toInt()},{"threads",threads->value()},
+        {"volume",volume->value()}};};
+    const auto defaults=current();
+    auto last=settings.compression(multi);
+    if(last.isEmpty())last=defaults;
+    auto apply=[&](const QJsonObject &options){
+        auto fmt=options["format"].toString();
+        if(format->findText(fmt)<0)return;
+        format->setCurrentText(fmt);
+        level->setCurrentIndex(qBound(0,options["level"].toInt(5),9));
+        method->setCurrentText(options["method"].toString());
+        dict->setCurrentText(QString::number(options["dict"].toInt()));
+        threads->setValue(options["threads"].toInt(2));
+        volume->setValue(options["volume"].toInt());
+        update();
+    };
+    auto reload=[&](QString selected){
+        const QSignalBlocker block(profiles);
+        profiles->clear();profiles->addItems({tr("Last used"),tr("Fast"),tr("Standard"),tr("Maximum")});
+        const auto all=settings.profiles();
+        for(auto it=all.begin();it!=all.end();++it)
+            if(format->findText(it.value().toObject()["format"].toString())>=0)profiles->addItem(it.key(),it.key());
+        profiles->setCurrentIndex(qMax(0,profiles->findData(selected)));
+        removeProfile->setEnabled(profiles->currentIndex()>=4);
+    };
+    reload({});apply(last);
+    connect(profiles,QOverload<int>::of(&QComboBox::currentIndexChanged),&box,[&](int i){
+        removeProfile->setEnabled(i>=4);
+        if(i==0)apply(last);
+        else if(i>=4)apply(settings.profiles()[profiles->currentData().toString()].toObject());
+        else if(i>0){
+            auto values=defaults;
+            if(level->isEnabled())values["format"]=format->currentText();
+            values["level"]=i==1?1:i==2?5:9;
+            values["volume"]=volume->value();
+            apply(values);
+        }
+    });
+    connect(saveProfile,&QPushButton::clicked,&box,[&]{
+        bool ok=false;
+        auto id=QInputDialog::getText(&box,tr("Save profile"),tr("Profile name:"),QLineEdit::Normal,{},&ok).trimmed();
+        if(!ok)return;
+        auto all=settings.profiles();
+        if(id.isEmpty()||id.size()>60||all.size()>=64||all.contains(id)||profiles->findText(id)>=0){
+            notice(&box,tr("Choose a unique profile name (1–60 characters, up to 64 profiles)."));return;
+        }
+        all[id]=current();settings.setProfiles(all);reload(id);
+    });
+    connect(removeProfile,&QPushButton::clicked,&box,[&]{
+        auto id=profiles->currentData().toString();if(id.isEmpty())return;
+        if(QMessageBox::question(&box,tr("Remove"),tr("Remove this profile?"),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
+        auto all=settings.profiles();all.remove(id);settings.setProfiles(all);reload({});apply(last);
+    });
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&box);
     layout->addRow(buttons);
     connect(buttons,&QDialogButtonBox::rejected,&box,&QDialog::reject);
@@ -614,6 +700,7 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
         box.accept();
     });
     if (!box.exec()) { if(cli) qApp->exit(2); return; }
+    settings.setCompression(multi,current());
     QString filename = name->text().trimmed();
     if(!filename.endsWith("."+format->currentText(),Qt::CaseInsensitive)) filename+="."+format->currentText();
     startJob({{"op","add"},{"paths",QJsonArray::fromStringList(paths)},

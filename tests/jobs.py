@@ -85,6 +85,20 @@ with tempfile.TemporaryDirectory() as tmp:
     else: raise AssertionError('preview size limit')
     assert not (dst/'folder').exists()
     print('preview OK: encrypted, UTF-8, wildcard, binary, empty, missing, oversized')
+    import zlib,struct
+    def chunk(tag,body):return struct.pack('>I',len(body))+tag+body+struct.pack('>I',zlib.crc32(tag+body))
+    def png(width):
+        return (b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',width,1,8,2,0,0,0))+
+                chunk(b'IDAT',zlib.compress(b'\0\xff\0\0\0\xff\0'))+chunk(b'IEND',b''))
+    with zipfile.ZipFile(viewarc,'w',zipfile.ZIP_DEFLATED) as z:
+        z.writestr('two.png',png(2));z.writestr('bomb.png',png(100000));z.writestr('fake.jpg',b'<svg/>')
+    info=run('list',[viewarc])
+    assert info['summary']['files']==3 and info['summary']['packed']==viewarc.stat().st_size
+    assert info['summary']['volumes']==1 and info['summary']['methods']
+    pixels=run('preview',[viewarc],members=['two.png'],raster=True)
+    assert pixels['width']==2 and pixels['height']==1 and base64.b64decode(pixels['rgba'])==bytes.fromhex('ff0000ff00ff00ff')
+    for key in ['bomb.png','fake.jpg']:fails(lambda:run('preview',[viewarc],members=[key],raster=True))
+    print('bounded raster preview and archive summary OK')
     print('jobs OK',exe)
 
     for suffix in ('7z','zip','tar','wim','gz','bz2','xz','zst','tar.gz','tar.xz','tar.bz2','tar.zst','7z.001','zip.001','br','lz4','lz','tar.br','tar.lz4','tar.lz'):
@@ -105,7 +119,8 @@ with tempfile.TemporaryDirectory() as tmp:
             if suffix.startswith('tar.'):
                 outer=run('list',[arc],outer=True)['items'];assert len(outer)==1 and outer[0]['path'].endswith('.tar'),outer
             run('test',[arc])
-            info=run('list',[arc])['items']
+            listing=run('list',[arc]);info=listing['items']
+            if vol: assert listing['summary']['volumes']>=2
             if vol:
                 fails(lambda:run('preview',[arc],members=['sample']))
             else:

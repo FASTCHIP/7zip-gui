@@ -2,6 +2,14 @@
 #include "i18n.h"
 #include <QDialog>
 #include <QPlainTextEdit>
+#include <QComboBox>
+#include <QInputDialog>
+#include <QSpinBox>
+#include <QMenu>
+#include <QToolBar>
+#include <QLineEdit>
+#include <QDialogButtonBox>
+#include <QSettings>
 #include <QPushButton>
 #include <QMimeData>
 #include <QDropEvent>
@@ -112,6 +120,28 @@ int main(int argc, char **argv) {
     while (right->model()->archivePath().isEmpty() && wait.elapsed()<5000)
         app.processEvents(QEventLoop::AllEvents, 25);
     CHECK(right->model()->archivePath()==archive && right->model()->rowCount()==1);
+    auto *recent=window.findChild<QMenu*>("recentArchives");
+    CHECK(recent);recent->aboutToShow();
+    CHECK(recent->actions().first()->data()==archive);
+    auto *large=window.findChild<QAction*>("barLarge");
+    auto *bar=window.findChild<QToolBar*>("mainToolBar");
+    CHECK(large&&bar);large->setChecked(true);CHECK(bar->iconSize().width()==32);
+    {
+        MainWindow second;
+        CHECK(second.findChild<QToolBar*>("mainToolBar")->iconSize().width()==32);
+    }
+    large->setChecked(false);
+    auto *forget=window.findChild<QAction*>("clearArchives");
+    CHECK(forget);forget->trigger();recent->aboutToShow();CHECK(recent->actions().first()->data()!=archive);
+    auto *properties=window.findChild<QAction*>("archivePropertiesAction");
+    CHECK(properties);right->focusView();app.processEvents();bool propOK=false;
+    QTimer::singleShot(75,[&]{
+        auto *d=qobject_cast<QDialog*>(app.activeModalWidget());if(!d)return;
+        auto *method=d->findChild<QLabel*>("archiveMethods");propOK=method&&!method->text().isEmpty()&&method->text()!="—";
+        if(qEnvironmentVariableIsSet("ABOUT_SHOT_DIR"))d->grab().save(qEnvironmentVariable("ABOUT_SHOT_DIR")+"/properties.png");
+        d->reject();
+    });
+    properties->trigger();CHECK(propOK);
     right->focusView();right->selectAllItems();app.processEvents();
     for(int method=0;method<2;++method){
         bool viewed=false;
@@ -216,6 +246,47 @@ int main(int argc, char **argv) {
     CHECK(right->model()->archivePath().isEmpty());
     toggle->trigger();
     CHECK(right->isHidden());
+    QImage raster(64,32,QImage::Format_RGB32);raster.fill(Qt::red);
+    const auto rasterPath=dir.filePath("sample.png");CHECK(raster.save(rasterPath));
+    const auto rasterArchive=dir.filePath("images.zip");CHECK(SevenZZ::createArchive(rasterArchive,{rasterPath},{},{},&err));
+    auto *imgPanel=window.leftPanel();imgPanel->navigateTo(rasterArchive);
+    CHECK(waitUntil([&]{return imgPanel->model()->archivePath()==rasterArchive;}));
+    imgPanel->selectAllItems();bool imageOK=false;
+    QTimer imagePoll;
+    QObject::connect(&imagePoll,&QTimer::timeout,&window,[&]{
+        auto *d=qobject_cast<QDialog*>(app.activeModalWidget());if(!d)return;
+        auto *label=d->findChild<QLabel*>("imagePreview");if(!label)return;
+        imageOK=label->pixmap(Qt::ReturnByValue).toImage().pixelColor(20,10)==QColor(Qt::red);
+        if(qEnvironmentVariableIsSet("ABOUT_SHOT_DIR"))d->grab().save(qEnvironmentVariable("ABOUT_SHOT_DIR")+"/image.png");
+        d->accept();
+    });
+    imagePoll.start(40);imgPanel->openSelected();CHECK(waitUntil([&]{return imageOK;}));imagePoll.stop();
+    bool profileOK=false;
+    QTimer::singleShot(100,[&]{
+        auto *dlg=qobject_cast<QDialog*>(app.activeModalWidget());if(!dlg)return;
+        auto *profiles=dlg->findChild<QComboBox*>("compressionProfiles");
+        auto *fmt=dlg->findChild<QComboBox*>("archiveFormat");
+        auto *level=dlg->findChild<QComboBox*>("compressionLevel");
+        auto *volume=dlg->findChild<QSpinBox*>("volumeMiB");
+        auto *save=dlg->findChild<QPushButton*>("saveProfile");
+        if(!profiles||!fmt||!level||!volume||!save){dlg->reject();return;}
+        profiles->setCurrentIndex(3);fmt->setCurrentText("zip");volume->setValue(77);
+        for(auto *field:dlg->findChildren<QLineEdit*>())if(field->echoMode()==QLineEdit::Password)field->setText("notstored-123");
+        QTimer::singleShot(60,[]{
+            auto *d=qobject_cast<QInputDialog*>(qApp->activeModalWidget());
+            if(d){d->setTextValue("Архивы для почты");d->accept();}
+        });
+        save->click();
+        const int idx=profiles->findText("Архивы для почты");
+        profiles->setCurrentIndex(1);profiles->setCurrentIndex(idx);
+        profileOK=idx>=4 && volume->value()==77 && fmt->currentText()=="zip" && level->currentIndex()==9;
+        if(qEnvironmentVariableIsSet("ABOUT_SHOT_DIR"))dlg->grab().save(qEnvironmentVariable("ABOUT_SHOT_DIR")+"/profiles.png");
+        dlg->reject();
+    });
+    auto *left=window.leftPanel();left->navigateTo(dir.filePath("in"));left->selectAllItems();left->focusView();app.processEvents();
+    bar->actions().first()->trigger();CHECK(profileOK);
+    QSettings ini(QSettings::IniFormat,QSettings::UserScope,"7zip-gui","7zip-gui");ini.sync();
+    CHECK(!read(ini.fileName()).contains("notstored-123")&&!read(ini.fileName()).contains(archive.toUtf8()));
     for (const auto &lang : {QByteArray("ru"), QByteArray("en")}) {
         qputenv("SEZ7_LANG", lang);
         Sez7::I18n::install();

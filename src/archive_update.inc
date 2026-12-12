@@ -12,6 +12,22 @@ Arr archiveItems(const Archive &archive) {
     return list;
 }
 
+Obj archiveSummary(const Archive &archive,qint64 packed,int volumes) {
+    int files=0,folders=0,encrypted=0;
+    qint64 total=0;
+    for(const auto &e:archive.entries){
+        if(e.folder){++folders;continue;}
+        ++files;
+        if(e.encrypted)++encrypted;
+        if(e.size<0 || total<0 || total>INT64_MAX-e.size)total=-1;
+        else total+=e.size;
+    }
+    auto methods=archive.methods.values();methods.sort();
+    return {{"format",archive.format},{"methods",Arr::fromStringList(methods)},
+            {"files",files},{"folders",folders},{"encrypted",encrypted},{"size",total},
+            {"packed",packed},{"volumes",volumes}};
+}
+
 Str revision(const Str &file) {
     struct stat s {};
     check(!lstat(file.toUtf8(), &s) && S_ISREG(s.st_mode), "changed");
@@ -249,5 +265,5 @@ Obj changeArchive(const Str &file, const Obj &r) {
         fsync(parent);
         close(parent);
     }
-    return {{"items", items}, {"revision", revision(file)}};
+    return {{"items", items}, {"revision", revision(file)}, {"summary",archiveSummary(after,result.size(),1)}};
 }
