@@ -4,7 +4,7 @@
 %global debug_package %{nil}
 
 Name:           7zip-gui
-Version:        0.2.2
+Version:        0.2.3
 Release:        1%{?dist}
 Summary:        GUI replica of the 7-Zip File Manager for RED OS 8
 License:        GPL-3.0-or-later
@@ -57,6 +57,9 @@ install -m 644 %{_builddir}/%{name}-%{version}/packaging/context-menu/7zip-gui.p
 %{_datadir}/caja-python/extensions/init_7zip.py
 
 %changelog
+* Sat Dec 12 2026 Hermes <hermes@localhost> - 0.2.3-1
+- Protect local files and archive operations; remove selection logging
+
 * Sat Dec 12 2026 Hermes <hermes@localhost> - 0.2.2-1
 - Context menu: proper "7-Zip" submenu via python-caja extension
   (/usr/share/caja-python/extensions/init_7zip.py) instead of the generic

@@ -9,7 +9,7 @@ namespace Sez7 {
 
 static QString gsettingsGet(const QString &schema, const QString &key) {
     QProcess proc;
-    proc.start(QStringLiteral("gsettings"),
+    proc.start(QStringLiteral("/usr/bin/gsettings"),
                QStringList() << QStringLiteral("get") << schema << key);
     if (!proc.waitForFinished(1500))
         return QString();

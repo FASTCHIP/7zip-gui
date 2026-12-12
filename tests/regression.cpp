@@ -1,0 +1,104 @@
+#include "mainwindow.h"
+#include <QAction>
+#include <cstdio>
+#include "backend.h"
+#include "filemodel.h"
+#include "fileops.h"
+#include "panel.h"
+#include "settings.h"
+#include <QApplication>
+#include <QTemporaryDir>
+#include <QCryptographicHash>
+#include <QDebug>
+
+using Sez7::SevenZZ;
+#define CHECK(x) do { if (!(x)) { qCritical() << __LINE__ << #x << err; return 1; } ++checks; } while (0)
+
+int main(int argc, char **argv) {
+    QTemporaryDir tmp;
+    if (!tmp.isValid()) return 2;
+    qputenv("XDG_CONFIG_HOME", tmp.path().toUtf8());
+    QApplication app(argc, argv);
+    QString err;
+    int checks = 0;
+    QDir dir(tmp.path());
+    CHECK(dir.mkdir("in") && dir.mkdir("out"));
+    const QString file = dir.filePath("in/Тест * 1.txt");
+    const QString archive = dir.filePath("test.7z");
+    auto create = [](const QString &name, const QByteArray &data) {
+        QFile f(name);
+        return f.open(QIODevice::WriteOnly | QIODevice::NewOnly) && f.write(data) == data.size();
+    };
+    auto read = [](const QString &name) {
+        QFile f(name);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    CHECK(create(file, "hello") && create(dir.filePath("in/Тест x 1.txt"), "other"));
+    CHECK(!validLeaf("..") && !validLeaf("a/b") && validLeaf("a b"));
+    CHECK(!create(file, "bad") && read(file) == "hello");
+    CHECK(SevenZZ::createArchive(archive, {file}, {}, {}, &err));
+    const auto original = read(archive);
+    CHECK(!SevenZZ::createArchive(archive, {file}, {}, {}, &err) && read(archive) == original);
+    CHECK(SevenZZ::testArchive(archive, {}, &err));
+    const auto entries = SevenZZ::list(archive, &err);
+    CHECK(entries.size() == 1 && entries.first().name == QFileInfo(file).fileName());
+    CHECK(SevenZZ::checksum(file, "CRC-32", &err) == "3610A686");
+    CHECK(SevenZZ::checksum(file, "SHA-256", &err) == QCryptographicHash::hash("hello", QCryptographicHash::Sha256).toHex().toUpper());
+    const auto out = dir.filePath("out");
+    const auto result = dir.filePath("out/Тест * 1.txt");
+    CHECK(SevenZZ::extract(archive, out, {}, &err) && read(result) == "hello");
+    CHECK(QFile::remove(result) && create(result, "keep"));
+    CHECK(!SevenZZ::extract(archive, out, {}, &err) && read(result) == "keep");
+    CHECK(QFile::remove(result) && QFile::link(file, result));
+    CHECK(!SevenZZ::extract(archive, out, {}, &err) && QFileInfo(result).isSymLink());
+    CHECK(!SevenZZ::extract(archive, "", {}, &err));
+    CHECK(!SevenZZ::testArchive(archive, [](int){return false;}, &err));
+    CHECK(create(dir.filePath("bad.zip"), "not an archive"));
+    err.clear();
+    CHECK(SevenZZ::list(dir.filePath("bad.zip"), &err).isEmpty() && !err.isEmpty());
+    CHECK(!SevenZZ::extract(dir.filePath("bad.zip"), out, {}, &err));
+    CHECK(QDir(out).entryList({".7zip-gui-*"}, QDir::Hidden | QDir::Dirs).isEmpty());
+    const QString link = dir.filePath("in/loop");
+    CHECK(QFile::link(dir.filePath("in"), link));
+    DirModel model;
+    model.setPath(dir.filePath("in"));
+    model.setRecursive(true);
+    CHECK(model.rowCount() == 3);
+    model.refresh(); model.refresh();
+    CHECK(model.rowCount() == 3);
+    QPersistentModelIndex index(model.index(1,0));
+    const QString selected = model.entryAt(index.row()).fsPath;
+    model.sort(DirModel::ColName, Qt::DescendingOrder);
+    CHECK(index.isValid() && model.entryAt(index.row()).fsPath == selected);
+    CHECK(!model.setData(index, "../moved", Qt::EditRole));
+    CHECK(removeSelectedPath(link) && !QFileInfo(link).isSymLink() && read(file) == "hello");
+    CHECK(create(dir.filePath("in/.hidden"), "hidden"));
+    Sez7::Settings::instance().setShowHiddenFiles(true);
+    model.refresh();
+    CHECK(model.rowCount() == 3);
+    Panel panel;
+    panel.navigateTo(archive);
+    panel.model()->refresh();
+    panel.selectAllItems();
+    CHECK(panel.selectedRows().size() == 1 && panel.selectedPaths().isEmpty());
+    CHECK(!(panel.model()->flags(panel.model()->index(0,0)) & Qt::ItemIsEditable));
+    qputenv("SEZ7_PATH", tmp.path().toUtf8());
+    MainWindow window;
+    window.show();
+    app.processEvents();
+    auto *right = window.rightPanel();
+    right->navigateTo(archive);
+    right->focusView();
+    app.processEvents();
+    QAction *up = nullptr, *toggle = nullptr;
+    for (QAction *action : window.findChildren<QAction *>()) {
+        if (action->shortcut() == QKeySequence(Qt::Key_Backspace)) up = action;
+        if (action->shortcut() == QKeySequence(Qt::Key_F9)) toggle = action;
+    }
+    CHECK(up && toggle);
+    up->trigger();
+    CHECK(right->model()->archivePath().isEmpty());
+    toggle->trigger();
+    CHECK(right->isHidden());
+    fprintf(stdout, "%d checks passed\n", checks);
+}

@@ -21,7 +21,7 @@ public:
     QByteArray splitterState() const { return m_splitter->saveState(); }
     void setSplitterState(const QByteArray &state) { m_splitter->restoreState(state); }
 
-    // OS context-menu verbs (caja-actions .desktop Exec targets):
+    // OS context-menu verbs (Caja extension):
     // open / test / extract-here / extract-folder / extract-to / add
     void cliRun(const QString &verb, const QStringList &args);
 

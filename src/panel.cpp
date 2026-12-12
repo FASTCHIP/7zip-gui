@@ -280,6 +280,7 @@ void Panel::setViewMode(ViewMode mode) {
     }
 
     QItemSelectionModel *newSm = activeView()->selectionModel();
+    if (newSm) newSm->clearSelection();
     if (newSm && !selected.isEmpty()) {
         QItemSelection s;
         for (const QModelIndex &i : selected)
@@ -325,7 +326,8 @@ QStringList Panel::selectedPaths() const {
     QStringList out;
     for (const QModelIndex &i : selectedRows()) {
         const Entry e = m_model->entryAt(i.row());
-        out.append(e.fsPath.isEmpty() ? e.internalPath : e.fsPath);
+        if (!e.fsPath.isEmpty() && e.archivePath.isEmpty())
+            out.append(e.fsPath);
     }
     return out;
 }

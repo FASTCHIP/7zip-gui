@@ -25,7 +25,7 @@ void ensureUtf8Locale() {
     setlocale(LC_ALL, "");
     const char *codeset = nl_langinfo(CODESET);
     const QString cs = QString::fromLatin1(codeset ? codeset : "");
-    if (!cs.compare(QStringLiteral("UTF-8"), Qt::CaseInsensitive)) {
+    if (cs.compare(QStringLiteral("UTF-8"), Qt::CaseInsensitive) != 0) {
         qputenv("LC_ALL", "C.UTF-8");
         qputenv("LANG", "C.UTF-8");
         setlocale(LC_ALL, "");
@@ -55,8 +55,12 @@ MainWindow *gWindow = nullptr;
 // newly selected language; paths, geometry and splitter are preserved.
 void relaunchForLanguage() {
     MainWindow *old = gWindow;
-    const QString leftPath = old->leftPanel()->currentPath();
-    const QString rightPath = old->rightPanel()->currentPath();
+    auto location = [](Panel *panel) {
+        const auto archive = panel->model()->archivePath();
+        return archive.isEmpty() ? panel->currentPath() : archive;
+    };
+    const QString leftPath = location(old->leftPanel());
+    const QString rightPath = location(old->rightPanel());
     const QByteArray geometry = old->saveGeometry();
     const QByteArray splitter = old->splitterState();
     old->hide();
@@ -122,7 +126,7 @@ int main(int argc, char *argv[]) {
     // Localization: Russian by default; English is the tr() source language.
     Sez7::I18n::install();
 
-    // OS context-menu verbs: 7zip-gui <verb> [paths...] (caja-actions Exec).
+    // OS context-menu verbs: 7zip-gui <verb> [paths...] (Caja extension).
     QString cliVerb;
     QStringList cliArgs;
     if (argc > 1) {
@@ -132,12 +136,14 @@ int main(int argc, char *argv[]) {
     }
 
     gWindow = new MainWindow;
-    gWindow->show();
+    if (cliVerb.isEmpty() || cliVerb == "open") gWindow->show();
+    else app.setQuitOnLastWindowClosed(false);
     QObject::connect(gWindow, &MainWindow::languageChanged, qApp, &relaunchForLanguage);
     if (!cliVerb.isEmpty()) {
         QTimer::singleShot(50, [cliVerb, cliArgs]() { gWindow->cliRun(cliVerb, cliArgs); });
     }
 
+#ifdef SEZ7_TEST_HOOKS
     // CI/test hooks: SEZ7_SHOT=<png>, SEZ7_DUMP=1, SEZ7_LIST=<archive>.
     const QString shotPath = qEnvironmentVariable("SEZ7_SHOT");
     const QString listPath = qEnvironmentVariable("SEZ7_LIST");
@@ -240,5 +246,6 @@ int main(int argc, char *argv[]) {
             app.quit();
         });
     }
+#endif
     return app.exec();
 }

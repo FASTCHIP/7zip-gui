@@ -1,3 +1,5 @@
+#include <QLocale>
+#include "fileops.h"
 #include "mainwindow.h"
 
 #include "backend.h"
@@ -105,6 +107,11 @@ void MainWindow::buildCentral() {
     m_splitter->setSizes(QList<int>() << 512 << 512);
     setCentralWidget(m_splitter);
 
+    connect(qApp, &QApplication::focusChanged, this, [this](QWidget *, QWidget *now) {
+        if (!now) return;
+        for (Panel *p : {m_left, m_right})
+            if (p->isVisible() && (p == now || p->isAncestorOf(now))) m_active = p;
+    });
     for (Panel *panel : {m_left, m_right}) {
         connect(panel, &Panel::activeChanged, this, [this](Panel *p) { m_active = p; });
         connect(panel, &Panel::openRequested, this, &MainWindow::onOpenRequested);
@@ -131,7 +138,7 @@ void MainWindow::onSelectionSummary(const QString &text) {
 }
 
 void MainWindow::openWithSystem(const QString &path) {
-    const QString opener = QStandardPaths::findExecutable(QStringLiteral("xdg-open"));
+    const QString opener = QStandardPaths::findExecutable("xdg-open", {"/usr/bin"});
     if (opener.isEmpty()) {
         statusBar()->showMessage(tr("No xdg-open available"));
         return;
@@ -142,6 +149,10 @@ void MainWindow::openWithSystem(const QString &path) {
 
 void MainWindow::openSelectedWithSystem() {
     Panel *p = activePanel();
+    if (!p->model()->archivePath().isEmpty()) {
+        statusBar()->showMessage(tr("Use Extract to get items out of the archive"));
+        return;
+    }
     const QModelIndexList rows = p->selectedRows();
     if (rows.isEmpty())
         return;
@@ -160,12 +171,6 @@ void MainWindow::openSelectedWithSystem() {
 void MainWindow::createMenus() {
     QMenuBar *mb = menuBar();
 
-    auto stub = [this](const QString &what) {
-        return [this, what]() {
-            statusBar()->showMessage(tr("%1 — not implemented yet").arg(what));
-        };
-    };
-
     auto addAction = [](QMenu *menu, const QString &text, const QKeySequence &shortcut,
                         const std::function<void()> &slot) -> QAction * {
         QAction *a = menu->addAction(text);
@@ -177,12 +182,12 @@ void MainWindow::createMenus() {
 
     // --- File ---
     QMenu *file = mb->addMenu(tr("&File"));
-    addAction(file, tr("&System"), QKeySequence(), stub(tr("System menu")));
-    addAction(file, tr("&Open"), QKeySequence(Qt::Key_Return), [this] { openSelectedWithSystem(); });
+    file->addAction(tr("&System"))->setEnabled(false);
+    addAction(file, tr("&Open"), QKeySequence(Qt::Key_Return), [this] { activePanel()->openSelected(); });
     addAction(file, tr("Open &Inside"), QKeySequence(Qt::CTRL + Qt::Key_PageDown),
               [this] { fileOpenInside(); });
-    addAction(file, tr("Open Inside *"), QKeySequence(), stub(tr("Open Inside *")));
-    addAction(file, tr("Open Inside #"), QKeySequence(), stub(tr("Open Inside #")));
+    file->addAction(tr("Open Inside *"))->setEnabled(false);
+    file->addAction(tr("Open Inside #"))->setEnabled(false);
     addAction(file, tr("Open O&utside"), QKeySequence(Qt::SHIFT + Qt::Key_Return),
               [this] { fileOpenOutside(); });
     file->addSeparator();
@@ -193,27 +198,27 @@ void MainWindow::createMenus() {
     addAction(file, tr("&Edit", "editor"), QKeySequence(Qt::Key_F4),
               [this] { openSelectedWithSystem(); });
     addAction(file, tr("Rena&me"), QKeySequence(Qt::Key_F2), [this] { fileRename(); });
-    addAction(file, tr("&Copy To..."), QKeySequence(Qt::Key_F5), stub(tr("Copy To")));
-    addAction(file, tr("&Move To..."), QKeySequence(Qt::Key_F6), stub(tr("Move To")));
+    file->addAction(tr("&Copy To..."))->setEnabled(false);
+    file->addAction(tr("&Move To..."))->setEnabled(false);
     addAction(file, tr("&Delete"), QKeySequence(Qt::Key_Delete), [this] { fileDelete(); });
     file->addSeparator();
-    addAction(file, tr("&Split file..."), QKeySequence(), stub(tr("Split file")));
-    addAction(file, tr("Com&bine files..."), QKeySequence(), stub(tr("Combine files")));
+    file->addAction(tr("&Split file..."))->setEnabled(false);
+    file->addAction(tr("Com&bine files..."))->setEnabled(false);
     addAction(file, tr("P&roperties"), QKeySequence(Qt::ALT + Qt::Key_Return),
               [this] { fileProperties(); });
-    addAction(file, tr("Comme&nt..."), QKeySequence(Qt::CTRL + Qt::Key_Z), stub(tr("Comment")));
+    file->addAction(tr("Comme&nt..."))->setEnabled(false);
     QMenu *checksum = file->addMenu(tr("Calculate checksum"));
     for (const QString &name : {QStringLiteral("CRC-32"), QStringLiteral("MD5"),
                                 QStringLiteral("SHA-1"), QStringLiteral("SHA-256")}) {
         addAction(checksum, name, QKeySequence(), [this, name] { fileChecksum(name); });
     }
-    addAction(file, tr("Di&ff"), QKeySequence(), stub(tr("Diff")));
+    file->addAction(tr("Di&ff"))->setEnabled(false);
     file->addSeparator();
     addAction(file, tr("Create Folder"), QKeySequence(Qt::Key_F7), [this] { fileCreateFolder(); });
     addAction(file, tr("Create File"), QKeySequence(Qt::SHIFT + Qt::Key_F4),
               [this] { fileCreateFile(); });
-    addAction(file, tr("&Link..."), QKeySequence(), stub(tr("Link")));
-    addAction(file, tr("&Alternate Streams"), QKeySequence(), stub(tr("Alternate streams")));
+    file->addAction(tr("&Link..."))->setEnabled(false);
+    file->addAction(tr("&Alternate Streams"))->setEnabled(false);
     file->addSeparator();
     addAction(file, tr("E&xit"), QKeySequence(Qt::ALT + Qt::Key_F4), [this] { close(); });
 
@@ -222,10 +227,10 @@ void MainWindow::createMenus() {
     addAction(edit, tr("Select &All"), QKeySequence(), [this] { editSelectAll(); });
     addAction(edit, tr("Deselect All"), QKeySequence(), [this] { editDeselectAll(); });
     addAction(edit, tr("&Invert Selection"), QKeySequence(), [this] { editInvert(); });
-    addAction(edit, tr("Select..."), QKeySequence(), stub(tr("Select...")));
-    addAction(edit, tr("Deselect..."), QKeySequence(), stub(tr("Deselect...")));
-    addAction(edit, tr("Select by Type"), QKeySequence(), stub(tr("Select by Type")));
-    addAction(edit, tr("Deselect by Type"), QKeySequence(), stub(tr("Deselect by Type")));
+    edit->addAction(tr("Select..."))->setEnabled(false);
+    edit->addAction(tr("Deselect..."))->setEnabled(false);
+    edit->addAction(tr("Select by Type"))->setEnabled(false);
+    edit->addAction(tr("Deselect by Type"))->setEnabled(false);
 
     // --- View ---
     QMenu *view = mb->addMenu(tr("&View"));
@@ -279,6 +284,7 @@ void MainWindow::createMenus() {
     twoPanels->setShortcut(QKeySequence(Qt::Key_F9));
     connect(twoPanels, &QAction::toggled, this, [this](bool on) {
         m_right->setVisible(on);
+        if (!on) { m_active = m_left; m_left->focusView(); }
         if (on)
             m_splitter->setSizes(QList<int>() << 512 << 512);
     });
@@ -357,6 +363,7 @@ void MainWindow::createMenus() {
     auto *switchPanels = new QAction(this);
     switchPanels->setShortcut(QKeySequence(Qt::Key_Tab));
     connect(switchPanels, &QAction::triggered, this, [this] {
+        if (!m_right->isVisible()) return;
         Panel *next = (m_active == m_left) ? m_right : m_left;
         m_active = next;
         next->focusView();
@@ -374,6 +381,7 @@ void MainWindow::createMenus() {
     auto *focusRightPath = new QAction(this);
     focusRightPath->setShortcut(QKeySequence(Qt::ALT + Qt::Key_F2));
     connect(focusRightPath, &QAction::triggered, this, [this] {
+        if (!m_right->isVisible()) return;
         m_active = m_right;
         m_right->focusPathBar();
     });
@@ -416,7 +424,7 @@ void MainWindow::fileOpenInside() {
     if (rows.isEmpty())
         return;
     const QFileInfo fi = src->model()->infoAt(rows.first().row());
-    if (fi.isDir())
+    if (fi.isDir() || (fi.isFile() && SevenZZ::isArchivePath(fi.filePath())))
         src->navigateTo(fi.absoluteFilePath());
 }
 
@@ -427,7 +435,7 @@ void MainWindow::fileOpenOutside() {
     if (rows.isEmpty())
         return;
     const QFileInfo fi = src->model()->infoAt(rows.first().row());
-    if (fi.isDir())
+    if (fi.isDir() || (fi.isFile() && SevenZZ::isArchivePath(fi.filePath())))
         dst->navigateTo(fi.absoluteFilePath());
 }
 
@@ -437,6 +445,10 @@ void MainWindow::fileRename() {
 
 void MainWindow::fileDelete() {
     Panel *p = activePanel();
+    if (!p->model()->archivePath().isEmpty()) {
+        statusBar()->showMessage(tr("Use Extract to get items out of the archive"));
+        return;
+    }
     const QStringList paths = p->selectedPaths();
     if (paths.isEmpty())
         return;
@@ -444,26 +456,30 @@ void MainWindow::fileDelete() {
         paths.size() == 1
             ? tr("Are you sure you want to delete '%1'?").arg(QFileInfo(paths.first()).fileName())
             : tr("Are you sure you want to delete %n items?", "", paths.size());
-    if (QMessageBox::question(this, tr("Confirm File Delete"), message, QMessageBox::Yes | QMessageBox::No,
-                              QMessageBox::No) != QMessageBox::Yes)
+    QMessageBox confirm(QMessageBox::Question, tr("Confirm File Delete"), message,
+                        QMessageBox::Yes | QMessageBox::No, this);
+    confirm.setTextFormat(Qt::PlainText);
+    confirm.setDefaultButton(QMessageBox::No);
+    if (confirm.exec() != QMessageBox::Yes)
         return;
 
     int removed = 0;
     for (const QString &path : paths) {
-        QFileInfo fi(path);
-        if (fi.isDir()) {
-            if (QDir(path).removeRecursively())
-                ++removed;
-        } else if (QFile::remove(path)) {
+        if (removeSelectedPath(path))
             ++removed;
-        }
     }
+    if (removed != paths.size())
+        QMessageBox::warning(this, tr("Delete"), tr("Deleted %1").arg(removed));
     p->model()->refresh();
     statusBar()->showMessage(tr("Deleted %1").arg(removed));
 }
 
 void MainWindow::fileProperties() {
     Panel *p = activePanel();
+    if (!p->model()->archivePath().isEmpty()) {
+        statusBar()->showMessage(tr("Use Extract to get items out of the archive"));
+        return;
+    }
     const QModelIndexList rows = p->selectedRows();
     if (rows.isEmpty())
         return;
@@ -473,14 +489,16 @@ void MainWindow::fileProperties() {
     dialog.setWindowTitle(tr("%1 Properties").arg(fi.fileName()));
     dialog.setMinimumWidth(420);
     auto *layout = new QFormLayout(&dialog);
-    layout->addRow(tr("Name:"), new QLabel(fi.fileName(), &dialog));
+    auto *nameLabel = new QLabel(fi.fileName(), &dialog);
+    nameLabel->setTextFormat(Qt::PlainText);
+    layout->addRow(tr("Name:"), nameLabel);
     layout->addRow(tr("Full path:"), new QLabel(fi.absoluteFilePath(), &dialog));
     layout->addRow(tr("Size:"),
                    new QLabel(fi.isDir() ? tr("<directory>") : humanSize(fi.size()), &dialog));
     layout->addRow(tr("Created:"),
-                   new QLabel(fi.birthTime().toString(Qt::DefaultLocaleShortDate), &dialog));
+                   new QLabel(QLocale().toString(fi.birthTime(), QLocale::ShortFormat), &dialog));
     layout->addRow(tr("Modified:"),
-                   new QLabel(fi.lastModified().toString(Qt::DefaultLocaleShortDate), &dialog));
+                   new QLabel(QLocale().toString(fi.lastModified(), QLocale::ShortFormat), &dialog));
     layout->addRow(tr("Attributes:"),
                    new QLabel(fi.isDir() ? tr("Directory") : QString(), &dialog));
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok, &dialog);
@@ -491,12 +509,20 @@ void MainWindow::fileProperties() {
 
 void MainWindow::fileCreateFolder() {
     Panel *p = activePanel();
+    if (!p->model()->archivePath().isEmpty()) {
+        statusBar()->showMessage(tr("Use Extract to get items out of the archive"));
+        return;
+    }
     bool ok = false;
     QString name = QInputDialog::getText(this, tr("Create Folder"), tr("Folder name:"),
                                          QLineEdit::Normal, tr("New Folder"), &ok);
     name = name.trimmed();
     if (!ok || name.isEmpty())
         return;
+    if (!validLeaf(name)) {
+        QMessageBox::warning(this, tr("7-Zip"), tr("Invalid name"));
+        return;
+    }
     const QString path = QDir(p->currentPath()).filePath(name);
     if (QDir().mkdir(path)) {
         p->model()->refresh();
@@ -509,15 +535,23 @@ void MainWindow::fileCreateFolder() {
 
 void MainWindow::fileCreateFile() {
     Panel *p = activePanel();
+    if (!p->model()->archivePath().isEmpty()) {
+        statusBar()->showMessage(tr("Use Extract to get items out of the archive"));
+        return;
+    }
     bool ok = false;
     QString name = QInputDialog::getText(this, tr("Create File"), tr("File name:"),
                                          QLineEdit::Normal, tr("New File"), &ok);
     name = name.trimmed();
     if (!ok || name.isEmpty())
         return;
+    if (!validLeaf(name)) {
+        QMessageBox::warning(this, tr("7-Zip"), tr("Invalid name"));
+        return;
+    }
     const QString path = QDir(p->currentPath()).filePath(name);
     QFile file(path);
-    if (file.open(QIODevice::WriteOnly)) {
+    if (file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
         file.close();
         p->model()->refresh();
         statusBar()->showMessage(tr("File created"));
@@ -700,9 +734,9 @@ void MainWindow::toolsBenchmark() {
 
 void MainWindow::helpContents() {
     const QString chm = QCoreApplication::applicationDirPath() + QStringLiteral("/../share/7zip-gui/chm/start.htm");
-    QString opener = QStandardPaths::findExecutable(QStringLiteral("xdg-open"));
+    QString opener = QStandardPaths::findExecutable("xdg-open", {"/usr/bin"});
     if (opener.isEmpty())
-        opener = QStandardPaths::findExecutable(QStringLiteral("firefox"));
+        opener = QStandardPaths::findExecutable("firefox", {"/usr/bin"});
     if (!opener.isEmpty() && QFile::exists(chm)) {
         QProcess::startDetached(opener, QStringList() << chm);
         return;
@@ -714,7 +748,7 @@ void MainWindow::helpAbout() {
     QMessageBox::about(
         this, tr("About 7-Zip File Manager"),
         tr("<b>7-Zip File Manager</b> (GUI replica)<br>"
-           "Version 0.2.0<br><br>"
+           "Version 0.2.3<br><br>"
            "Interface resources extracted from 7-Zip 19.00 (c) Igor Pavlov.<br>"
            "Built for RED OS 8 with Qt 5.15. Backend: 7zz (7zip package)."));
 }
@@ -789,6 +823,10 @@ void MainWindow::toolExtractHere() {
 
 void MainWindow::toolAdd() {
     Panel *p = activePanel();
+    if (!p->model()->archivePath().isEmpty()) {
+        statusBar()->showMessage(tr("Use Extract to get items out of the archive"));
+        return;
+    }
     const QStringList paths = p->selectedPaths();
     if (paths.isEmpty()) {
         statusBar()->showMessage(tr("Select files to add"));
@@ -800,6 +838,10 @@ void MainWindow::toolAdd() {
     name = name.trimmed();
     if (!ok || name.isEmpty())
         return;
+    if (!validLeaf(name)) {
+        QMessageBox::warning(this, tr("7-Zip"), tr("Invalid name"));
+        return;
+    }
     QString archive = name;
     if (!archive.contains(QLatin1Char('.')))
         archive += QStringLiteral(".7z");
@@ -842,10 +884,14 @@ void MainWindow::fileChecksum(const QString &type) {
                              tr("%1:\n%2").arg(fi.fileName(), value));
 }
 
-// OS context-menu verbs (caja-actions Exec targets). Every verb runs
+// OS context-menu verbs (Caja extension). Every verb runs
 // synchronously with a progress dialog and then quits the app, like the
 // Windows 7zG behaviour; only "open" keeps the window as a file manager.
 void MainWindow::cliRun(const QString &verb, const QStringList &args) {
+    if (args.isEmpty() || (verb != "add" && args.size() != 1)) {
+        qApp->exit(2);
+        return;
+    }
     if (verb == QLatin1String("open")) {
         const QString target = args.value(0);
         if (!target.isEmpty())
@@ -866,7 +912,7 @@ void MainWindow::cliRun(const QString &verb, const QStringList &args) {
         if (!fi.isFile() || !SevenZZ::isArchivePath(fi.absoluteFilePath())) {
             QMessageBox::warning(this, tr("Test"),
                                  tr("Not an archive: %1").arg(args.value(0)));
-            qApp->quit();
+            qApp->exit(2);
             return;
         }
         ProgressDlg *dlg = progress(tr("Testing archive"),
@@ -884,7 +930,7 @@ void MainWindow::cliRun(const QString &verb, const QStringList &args) {
             QMessageBox::information(this, tr("Test"), tr("OK: %1").arg(fi.fileName()));
         else if (!err.isEmpty() && !dlg->isCancelled())
             QMessageBox::warning(this, tr("Test"), err);
-        qApp->quit();
+        qApp->exit(ok ? 0 : 1);
         return;
     }
 
@@ -894,18 +940,23 @@ void MainWindow::cliRun(const QString &verb, const QStringList &args) {
         if (!fi.isFile() || !SevenZZ::isArchivePath(fi.absoluteFilePath())) {
             QMessageBox::warning(this, tr("Extract"),
                                  tr("Not an archive: %1").arg(args.value(0)));
-            qApp->quit();
+            qApp->exit(2);
             return;
         }
         QString dest = fi.absolutePath();
         if (verb == QLatin1String("extract-folder")) {
             dest += QLatin1Char('/') + fi.completeBaseName();
-            QDir().mkpath(dest);
+            if (!validLeaf(fi.completeBaseName()) || QFileInfo(dest).isSymLink() ||
+                !QDir().mkpath(dest)) {
+                QMessageBox::warning(this, tr("Extract"), tr("Invalid destination"));
+                qApp->exit(2);
+                return;
+            }
         } else if (verb == QLatin1String("extract-to")) {
             dest = QFileDialog::getExistingDirectory(this, tr("Extract to"),
                                                      fi.absolutePath());
             if (dest.isEmpty()) {
-                qApp->quit();
+                qApp->exit(2);
                 return;
             }
         }
@@ -922,7 +973,7 @@ void MainWindow::cliRun(const QString &verb, const QStringList &args) {
         dlg->hide();
         if (!ok && !err.isEmpty() && !dlg->isCancelled())
             QMessageBox::warning(this, tr("Extract"), err);
-        qApp->quit();
+        qApp->exit(ok ? 0 : 1);
         return;
     }
 
@@ -933,7 +984,7 @@ void MainWindow::cliRun(const QString &verb, const QStringList &args) {
                 paths << a;
         }
         if (paths.isEmpty()) {
-            qApp->quit();
+            qApp->exit(2);
             return;
         }
         const QString dir = QFileInfo(paths.first()).absolutePath();
@@ -943,7 +994,12 @@ void MainWindow::cliRun(const QString &verb, const QStringList &args) {
                                              tr("archive.7z"), &ok);
         name = name.trimmed();
         if (!ok || name.isEmpty()) {
-            qApp->quit();
+            qApp->exit(2);
+            return;
+        }
+        if (!validLeaf(name)) {
+            QMessageBox::warning(this, tr("7-Zip"), tr("Invalid name"));
+            qApp->exit(2);
             return;
         }
         if (!name.contains(QLatin1Char('.')))
@@ -962,9 +1018,9 @@ void MainWindow::cliRun(const QString &verb, const QStringList &args) {
         dlg->hide();
         if (!success && !err.isEmpty() && !dlg->isCancelled())
             QMessageBox::warning(this, tr("Add to archive"), err);
-        qApp->quit();
+        qApp->exit(success ? 0 : 1);
         return;
     }
 
-    qApp->quit();
+    qApp->exit(2);
 }

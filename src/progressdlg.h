@@ -16,6 +16,8 @@ public:
     void setLabel(const QString &text);
     bool isCancelled() const { return m_cancelled; }
 
+    void reject() override { onCancel(); }
+
 private slots:
     void onCancel();
 

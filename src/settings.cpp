@@ -29,7 +29,7 @@ void Settings::setThemeMode(ThemeMode mode) {
 }
 
 int Settings::uiScalePercent() const {
-    return cs().value(QStringLiteral("appearance/scalePercent"), 100).toInt();
+    return qBound(50, cs().value(QStringLiteral("appearance/scalePercent"), 100).toInt(), 300);
 }
 
 void Settings::setUiScalePercent(int percent) {
@@ -37,7 +37,7 @@ void Settings::setUiScalePercent(int percent) {
 }
 
 int Settings::fontSizePt() const {
-    return cs().value(QStringLiteral("appearance/fontSizePt"), 0).toInt();
+    return qBound(0, cs().value(QStringLiteral("appearance/fontSizePt"), 0).toInt(), 48);
 }
 
 void Settings::setFontSizePt(int points) {

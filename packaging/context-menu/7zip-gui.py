@@ -11,11 +11,12 @@
 
 import os
 import subprocess
-import urllib.parse
+import gi
+gi.require_version("Caja", "2.0")
 
 from gi.repository import Caja, GObject
 
-LOG = open("/tmp/7zip-ext.log", "a")
+ARCHIVES = tuple(".7z .zip .rar .tar .gz .tgz .bz2 .xz .zst .lzma .tbz2 .cpio .ar .deb .rpm .iso .fat .ntfs .ext4 .vhd .dmg .cab .nsis .chm .apm .wim".split())
 
 APP = "/usr/bin/7zip-gui"
 
@@ -56,24 +57,22 @@ class SevenZipMenu(GObject.GObject, Caja.MenuProvider):
     def get_file_items(self, window, files):
         paths = []
         for f in files:
-            p = None
-            try:
-                uri = str(f.get_uri())
-                if uri.startswith("file://"):
-                    uri = uri[len("file://"):]
-                p = urllib.parse.unquote(uri)
-            except Exception:
-                p = None
-            if p:
-                paths.append(p)
-        LOG.write("FILE_ITEMS paths=%r\n" % (paths,))
-        LOG.flush()
+            if f.get_uri_scheme() != "file":
+                return ()
+            location = f.get_location()
+            path = location.get_path() if location else None
+            if not path or not os.path.isabs(path):
+                return ()
+            paths.append(path)
         if not paths:
             return ()
-
+        archive = (len(paths) == 1 and not files[0].is_directory()
+                   and paths[0].lower().endswith(ARCHIVES))
         ru = _ui_ru()
         submenu = Caja.Menu()
         for verb, label_ru, label_en, tip_ru, tip_en in ITEMS:
+            if verb != "add" and not archive:
+                continue
             item = Caja.MenuItem(name="7zip-gui::" + verb,
                                  label=label_ru if ru else label_en,
                                  tip=tip_ru if ru else tip_en,

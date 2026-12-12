@@ -104,11 +104,11 @@ const QHash<QString, QString> &ruSimple() {
         {QStringLiteral("About 7-Zip File Manager"),
          QStringLiteral("О программе 7-Zip File Manager")},
         {QStringLiteral("<b>7-Zip File Manager</b> (GUI replica)<br>"
-                        "Version 0.2.0<br><br>"
+                        "Version 0.2.3<br><br>"
                         "Interface resources extracted from 7-Zip 19.00 (c) Igor Pavlov.<br>"
                         "Built for RED OS 8 with Qt 5.15. Backend: 7zz (7zip package)."),
          QStringLiteral("<b>7-Zip File Manager</b> (GUI-реплика)<br>"
-                        "Версия 0.2.0<br><br>"
+                        "Версия 0.2.3<br><br>"
                         "Ресурсы интерфейса извлечены из 7-Zip 19.00 (c) Igor Pavlov.<br>"
                         "Собрано для RED OS 8 на Qt 5.15. Бэкенд: 7zz (пакет 7zip).")},
         // --- toolbar / status ---
@@ -236,6 +236,9 @@ const QHash<QString, QString> &ruSimple() {
         {QStringLiteral("Cannot start %1"), QStringLiteral("Не удалось запустить %1")},
         {QStringLiteral("7zz exited with code %1"),
          QStringLiteral("7zz завершился с кодом %1")},
+        {QStringLiteral("Invalid name"), QStringLiteral("Недопустимое имя")},
+        {QStringLiteral("Invalid destination"), QStringLiteral("Недоступная или недопустимая папка назначения")},
+        {QStringLiteral("Unsupported archive entry"), QStringLiteral("Архив содержит ссылку или специальный файл. Извлечение отменено.")},
         {QStringLiteral("Cannot list archive"), QStringLiteral("Не удалось прочитать архив")},
         {QStringLiteral("CRC-32 not found in 7zz output"),
          QStringLiteral("CRC-32 не найден в выводе 7zz")},

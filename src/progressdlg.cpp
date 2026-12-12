@@ -13,6 +13,7 @@ ProgressDlg::ProgressDlg(const QString &title, QWidget *parent) : QDialog(parent
 
     auto *layout = new QVBoxLayout(this);
     m_label = new QLabel(tr("Working..."), this);
+    m_label->setTextFormat(Qt::PlainText);
     layout->addWidget(m_label);
 
     m_bar = new QProgressBar(this);

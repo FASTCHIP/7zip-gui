@@ -1,3 +1,6 @@
+#include <numeric>
+#include <QLocale>
+#include "fileops.h"
 #include "filemodel.h"
 
 #include "backend.h"
@@ -71,10 +74,8 @@ void DirModel::setArchivePath(const QString &archive) {
 }
 
 void DirModel::refresh() {
-    if (!m_archive.isEmpty())
-        loadArchive();
-    else if (!m_path.isEmpty())
-        loadDirectory();
+    if (!m_path.isEmpty() || !m_archive.isEmpty())
+        load();
 }
 
 void DirModel::setRecursive(bool on) {
@@ -126,6 +127,8 @@ void DirModel::loadDirectory() {
         (m_sortColumn >= 0) ? (QDir::Name | QDir::DirsFirst) : QDir::Unsorted;
     const bool showHidden = Sez7::Settings::instance().showHiddenFiles();
 
+    QDir::Filters filters = QDir::NoDotAndDotDot | QDir::AllEntries;
+    if (showHidden) filters |= QDir::Hidden;
     auto toEntry = [](const QFileInfo &fi, const QString &displayPath) {
         Entry e;
         e.name = fi.fileName();
@@ -148,18 +151,18 @@ void DirModel::loadDirectory() {
             const QString base = queue.dequeue();
             QDir d(base);
             QFileInfoList sub =
-                d.entryInfoList(QDir::NoDotAndDotDot | QDir::AllEntries, sortFlags);
+                d.entryInfoList(filters, sortFlags);
             for (const QFileInfo &fi : sub) {
                 if (!showHidden && fi.isHidden())
                     continue;
                 m_entries.append(toEntry(fi, fi.absoluteFilePath()));
-                if (fi.isDir() && fi.isReadable())
+                if (!fi.isSymLink() && fi.isDir() && fi.isReadable())
                     queue.enqueue(fi.absoluteFilePath());
             }
         }
     } else {
         QFileInfoList list =
-            dir.entryInfoList(QDir::NoDotAndDotDot | QDir::AllEntries, sortFlags);
+            dir.entryInfoList(filters, sortFlags);
         for (const QFileInfo &fi : list) {
             if (!showHidden && fi.isHidden())
                 continue;
@@ -198,8 +201,14 @@ void DirModel::sortBy(int column, Qt::SortOrder order) {
     m_sortOrder = order;
 
     const bool rec = m_recursive;
-    std::stable_sort(m_entries.begin(), m_entries.end(),
-                     [column, order, rec](const Entry &a, const Entry &b) {
+    emit layoutAboutToBeChanged();
+    const QModelIndexList before = persistentIndexList();
+    QVector<int> rows(m_entries.size());
+    std::iota(rows.begin(), rows.end(), 0);
+    std::stable_sort(rows.begin(), rows.end(),
+                     [this, column, order, rec](int left, int right) {
+                         const Entry &a = m_entries.at(left);
+                         const Entry &b = m_entries.at(right);
                          if (a.isDir != b.isDir)
                              return a.isDir; // folders always first
                          auto key = [rec, column](const Entry &e) {
@@ -234,10 +243,19 @@ void DirModel::sortBy(int column, Qt::SortOrder order) {
                          }
                          if (c == 0)
                              c = QString::localeAwareCompare(a.path, b.path);
-                         if (order == Qt::DescendingOrder)
-                             c = -c;
-                         return c < 0;
+                         return order == Qt::DescendingOrder ? c > 0 : c < 0;
                      });
+    QVector<int> positions(rows.size());
+    QList<Entry> sorted;
+    sorted.reserve(rows.size());
+    for (int row : rows) {
+        positions[row] = sorted.size();
+        sorted.append(m_entries.at(row));
+    }
+    m_entries.swap(sorted);
+    QModelIndexList after;
+    for (const auto &old : before) after.append(index(positions.at(old.row()), old.column()));
+    changePersistentIndexList(before, after);
     emit layoutChanged();
 }
 
@@ -303,8 +321,8 @@ QVariant DirModel::data(const QModelIndex &index, int role) const {
     case Qt::ToolTipRole: {
         const int bytes = e.isDir ? 0 : int(qMin<qint64>(e.size, INT_MAX));
         return tr("%1\n%n bytes\nModified: %2", nullptr, bytes)
-            .arg(e.name)
-            .arg(e.mtime.toString(Qt::DefaultLocaleShortDate));
+            .arg(e.name.toHtmlEscaped())
+            .arg(QLocale().toString(e.mtime, QLocale::ShortFormat));
     }
     }
     return {};
@@ -335,7 +353,7 @@ Qt::ItemFlags DirModel::flags(const QModelIndex &index) const {
     if (!index.isValid())
         return Qt::NoItemFlags;
     Qt::ItemFlags f = Qt::ItemIsSelectable | Qt::ItemIsEnabled;
-    if (index.column() == ColName)
+    if (m_archive.isEmpty() && index.column() == ColName)
         f |= Qt::ItemIsEditable;
     return f;
 }
@@ -347,11 +365,11 @@ bool DirModel::setData(const QModelIndex &index, const QVariant &value, int role
     if (e.fsPath.isEmpty())
         return false; // renaming inside archives: not supported yet
     const QString newName = value.toString().trimmed();
-    if (newName.isEmpty() || newName == e.name)
+    if (!validLeaf(newName) || newName == e.name)
         return false;
     const QString newPath =
         QFileInfo(e.fsPath).absolutePath() + QLatin1Char('/') + newName;
-    if (QFile::exists(newPath)) {
+    if (QFile::exists(newPath) || QFileInfo(newPath).isSymLink()) {
         emit loadError(tr("File already exists: %1").arg(newName));
         return false;
     }

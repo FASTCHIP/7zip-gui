@@ -1,3 +1,10 @@
+#include <QTimer>
+#include <QTemporaryDir>
+#include <QDirIterator>
+#include <QFileInfo>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <cerrno>
 #include "backend.h"
 
 #include <QEventLoop>
@@ -72,10 +79,7 @@ int parsePercent(const QString &s) {
 } // namespace
 
 QString SevenZZ::exePath() {
-    QString p = QStandardPaths::findExecutable(QStringLiteral("7zz"));
-    if (p.isEmpty())
-        p = QStringLiteral("/usr/bin/7zz");
-    return p;
+    return QStringLiteral("/usr/bin/7zz");
 }
 
 bool SevenZZ::isAvailable() {
@@ -144,16 +148,31 @@ int SevenZZ::runCmd(const QString &exe, const QStringList &args, QByteArray *out
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert(QStringLiteral("LC_ALL"), QStringLiteral("ru_RU.UTF-8"));
     proc.setProcessEnvironment(env);
+    proc.setStandardInputFile(QProcess::nullDevice());
+    proc.setStandardErrorFile(QProcess::nullDevice());
     proc.start(exe, args);
     if (!proc.waitForStarted(5000))
         return -1;
+    QByteArray data;
+    bool tooLarge = false;
+    auto drain = [&] {
+        const QByteArray chunk = proc.readAllStandardOutput();
+        if (chunk.size() > 16 * 1024 * 1024 - data.size()) {
+            tooLarge = true;
+            proc.kill();
+        } else if (out) {
+            data += chunk;
+        }
+    };
+    QObject::connect(&proc, &QProcess::readyReadStandardOutput, &proc, drain);
     if (!proc.waitForFinished(timeoutMs)) {
         proc.kill();
         proc.waitForFinished(2000);
         return -2;
     }
-    if (out)
-        *out = proc.readAllStandardOutput();
+    drain();
+    if (tooLarge || proc.exitStatus() != QProcess::NormalExit) return -3;
+    if (out) *out = data;
     return proc.exitCode();
 }
 
@@ -170,6 +189,8 @@ bool SevenZZ::runProgress(const QStringList &args, const ProgressFn &progress,
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert(QStringLiteral("LC_ALL"), QStringLiteral("ru_RU.UTF-8"));
     proc.setProcessEnvironment(env);
+    proc.setStandardInputFile(QProcess::nullDevice());
+    proc.setStandardErrorFile(QProcess::nullDevice());
     proc.start(exePath(), args);
     if (!proc.waitForStarted(5000)) {
         if (error)
@@ -178,30 +199,39 @@ bool SevenZZ::runProgress(const QStringList &args, const ProgressFn &progress,
     }
 
     QEventLoop loop;
-    QByteArray buf;
     bool cancelled = false;
-
-    QObject::connect(&proc, &QProcess::readyReadStandardOutput, [&]() {
-        buf += proc.readAllStandardOutput();
-        int nl;
-        while ((nl = buf.indexOf('\n')) >= 0) {
-            const QByteArray line = buf.left(nl);
-            buf.remove(0, nl + 1);
-            const int pct = parsePercent(QString::fromUtf8(line));
-            if (pct >= 0 && progress && !progress(pct))
-                cancelled = true;
-        }
-        if (cancelled)
+    int pct = -1;
+    QTimer tick;
+    auto poll = [&] {
+        if (!cancelled && progress && !progress(pct)) {
+            cancelled = true;
             proc.kill();
+        }
+    };
+    QObject::connect(&tick, &QTimer::timeout, &loop, poll);
+    QObject::connect(&proc, &QProcess::readyReadStandardOutput, &loop, [&] {
+        const QByteArray chunk = proc.readAllStandardOutput();
+        const int end = chunk.lastIndexOf('%');
+        if (end >= 0) {
+            const int start = qMax(0, end - 3);
+            const int value = parsePercent(QString::fromLatin1(chunk.mid(start, end-start+1)));
+            if (value >= 0) pct = value;
+        }
     });
     QObject::connect(&proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-                     &loop, [&loop] { loop.quit(); });
-    loop.exec();
-
-    const int code = proc.exitCode();
-    if (cancelled)
+                     &loop, &QEventLoop::quit);
+    tick.start(100);
+    poll();
+    if (proc.state() != QProcess::NotRunning) loop.exec();
+    tick.stop();
+    if (proc.state() != QProcess::NotRunning) {
+        proc.kill();
+        proc.waitForFinished();
         return false;
-    if (code != 0) {
+    }
+    const int code = proc.exitCode();
+    if (cancelled) return false;
+    if (proc.exitStatus() != QProcess::NormalExit || code != 0) {
         if (error)
             *error = QObject::tr("7zz exited with code %1").arg(code);
         return false;
@@ -212,18 +242,10 @@ bool SevenZZ::runProgress(const QStringList &args, const ProgressFn &progress,
 QVector<ArchiveEntry> SevenZZ::list(const QString &archive, QString *error) {
     QVector<ArchiveEntry> entries;
     QByteArray out;
-    // Do NOT fail on a non-zero exit code: 7zz often lists fine with warnings
-    // (e.g. "Headers Error" on quirky/old zips) and still prints entries to
-    // stdout, so parse whatever came back.
-    runSync({QStringLiteral("l"), QStringLiteral("-slt"), QStringLiteral("-sccUTF-8"), archive},
-            &out, 60000);
-
-    if (qEnvironmentVariableIsSet("SEZ7_DBG")) {
-        QFile dbgFile(QStringLiteral("/tmp/7zz_raw.txt"));
-        if (dbgFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            dbgFile.write(out);
-            dbgFile.close();
-        }
+    const int rc = runSync({"l", "-slt", "-sccUTF-8", "-spd", "--", archive}, &out, 60000);
+    if (rc != 0) {
+        if (error) *error = QObject::tr("Cannot list archive");
+        return entries;
     }
 
     const QString text = QString::fromUtf8(out);
@@ -236,11 +258,7 @@ QVector<ArchiveEntry> SevenZZ::list(const QString &archive, QString *error) {
     bool hasEntryData = false;
     auto flush = [&]() {
         if (havePath && hasEntryData) {
-            const QString rawPath = cur.path;
             const QString path = fixName(cur.path);
-            if (qEnvironmentVariableIsSet("SEZ7_DBG"))
-                fprintf(stdout, "DBG flush raw=[%s] fixed=[%s]\n", qPrintable(rawPath),
-                        qPrintable(path));
             cur.path = path;
             const int slash = path.lastIndexOf(QLatin1Char('/'));
             cur.name = (slash >= 0) ? path.mid(slash + 1) : path;
@@ -270,15 +288,14 @@ QVector<ArchiveEntry> SevenZZ::list(const QString &archive, QString *error) {
                 flush();
             cur.path = val;
             havePath = true;
-            if (qEnvironmentVariableIsSet("SEZ7_DBG"))
-                fprintf(stdout, "DBG pathval=[%s]\n", qPrintable(val));
         } else if (key == QLatin1String("Size")) {
             cur.size = val.toLongLong();
             hasEntryData = true;
         } else if (key == QLatin1String("Modified")) {
-            cur.mtime = QDateTime::fromString(val, QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+            cur.mtime = QDateTime::fromString(val.left(19), QStringLiteral("yyyy-MM-dd HH:mm:ss"));
         } else if (key == QLatin1String("Attributes")) {
-            cur.readable = !val.contains(QLatin1Char('-'));
+            cur.isDir = cur.isDir || val.startsWith('D') || val.contains(" d");
+            cur.readable = true;
             cur.writable = !val.contains(QLatin1Char('r'));
         } else if (key == QLatin1String("Folder")) {
             cur.isDir = val.contains(QLatin1Char('+'));
@@ -292,34 +309,90 @@ QVector<ArchiveEntry> SevenZZ::list(const QString &archive, QString *error) {
     return entries;
 }
 
+// RED OS: publish completed output without following or replacing existing names.
+static bool publishNew(const QString &source, const QString &dest, QString *error) {
+    if (::renameat2(AT_FDCWD, QFile::encodeName(source).constData(), AT_FDCWD,
+                    QFile::encodeName(dest).constData(), RENAME_NOREPLACE) == 0)
+        return true;
+    if (error) *error = errno == EEXIST ? QObject::tr("File already exists: %1").arg(dest.toHtmlEscaped())
+                                        : QObject::tr("Invalid destination");
+    return false;
+}
+
 bool SevenZZ::extract(const QString &archive, const QString &destDir,
                       ProgressFn progress, QString *error) {
-    return runProgress({QStringLiteral("x"), QStringLiteral("-y"),
-                        QStringLiteral("-o") + destDir, QStringLiteral("-bse1"), archive},
-                       progress, error);
+    const QFileInfo target(destDir);
+    if (destDir.isEmpty() || !target.isDir() || target.isSymLink()) {
+        if (error) *error = QObject::tr("Invalid destination");
+        return false;
+    }
+    const QDir dest(target.canonicalFilePath());
+    QTemporaryDir stage(dest.filePath(".7zip-gui-XXXXXX"));
+    if (!stage.isValid()) {
+        if (error) *error = stage.errorString();
+        return false;
+    }
+    if (!runProgress({"x", "-aou", "-spd", "-bsp1", "-o" + stage.path(), "--", archive},
+                     progress, error)) return false;
+
+    // No merging into existing directories. Check all entries before the first move.
+    const QDir root(stage.path());
+    const QDir::Filters filters = QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot;
+    QDirIterator it(stage.path(), filters, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QByteArray path = QFile::encodeName(it.next());
+        struct stat st{};
+        if (::lstat(path.constData(), &st) || (!S_ISDIR(st.st_mode) &&
+            !(S_ISREG(st.st_mode) && st.st_nlink == 1)) || (st.st_mode & (S_ISUID | S_ISGID))) {
+            if (error) *error = QObject::tr("Unsupported archive entry");
+            return false;
+        }
+    }
+    const QStringList names = root.entryList(filters);
+    for (const QString &name : names) {
+        const QFileInfo existing(dest.filePath(name));
+        if (existing.exists() || existing.isSymLink()) {
+            if (error) *error = QObject::tr("File already exists: %1").arg(name.toHtmlEscaped());
+            return false;
+        }
+    }
+    for (const QString &name : names)
+        if (!publishNew(root.filePath(name), dest.filePath(name), error)) return false;
+    return true;
 }
 
 bool SevenZZ::createArchive(const QString &archive, const QStringList &inputs,
                             const QString &format, ProgressFn progress, QString *error) {
-    QStringList args;
-    args << QStringLiteral("a") << QStringLiteral("-y") << QStringLiteral("-bse1");
-    if (!format.isEmpty())
-        args << QStringLiteral("-t") + format;
-    args << archive;
-    args += inputs;
-    return runProgress(args, progress, error);
+    const QFileInfo target(archive);
+    if (inputs.isEmpty() || target.isSymLink() || target.exists()) {
+        if (error) *error = QObject::tr("File already exists: %1").arg(archive.toHtmlEscaped());
+        return false;
+    }
+    QTemporaryDir stage(target.absoluteDir().filePath(".7zip-gui-XXXXXX"));
+    if (!stage.isValid()) {
+        if (error) *error = stage.errorString();
+        return false;
+    }
+    const QString output = stage.filePath(target.fileName());
+    QStringList args = {"a", "-spd", "-bsp1", "-snl", "-sae"};
+    if (!format.isEmpty()) args << "-t" + format;
+    args << "--" << output << inputs;
+    return runProgress(args, progress, error) && publishNew(output, archive, error);
 }
 
 bool SevenZZ::testArchive(const QString &archive, ProgressFn progress, QString *error) {
     return runProgress({QStringLiteral("t"), QStringLiteral("-y"),
-                        QStringLiteral("-bse1"), archive},
+                        "-bsp1", "-spd", "--", archive},
                        progress, error);
 }
 
 QString SevenZZ::checksum(const QString &path, const QString &type, QString *error) {
     if (type.compare(QStringLiteral("CRC-32"), Qt::CaseInsensitive) == 0) {
         QByteArray out;
-        runSync({QStringLiteral("h"), QStringLiteral("-sccUTF-8"), path}, &out);
+        if (runSync({"h", "-sccUTF-8", "-spd", "--", path}, &out) != 0) {
+            if (error) *error = QObject::tr("CRC-32 not found in 7zz output");
+            return {};
+        }
         const QString text = QString::fromUtf8(out);
         // 7zz h prints a line like: "CRC32  for data:              9B42FE75"
         QRegExp re(QStringLiteral("CRC32\\s+for data:\\s+([0-9A-Fa-f]+)"));
@@ -346,7 +419,7 @@ QString SevenZZ::checksum(const QString &path, const QString &type, QString *err
     }
 
     QByteArray out;
-    const int code = runCmd(tool, {path}, &out, 60000);
+    const int code = runCmd("/usr/bin/" + tool, {"--zero", "--", path}, &out, 60000);
     if (code != 0) {
         if (error)
             *error = QObject::tr("%1 failed (code %2)").arg(tool).arg(code);
