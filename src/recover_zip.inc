@@ -1,0 +1,311 @@
+// Included by native.cpp inside namespace fs7, after archive_update.inc.
+//
+// Lane B: rebuild a ZIP32 central directory that was lost, damaged or
+// truncated. Only the contiguous local records starting at offset zero are
+// trusted; member payload is never scanned for signatures, so no decision here
+// depends on compressed data. The source is opened read-only and never
+// written. The replacement is built in a private sibling directory, re-read by
+// the bundled engine (entry set, sizes and CRC-32 of every member) and
+// published with a no-replace rename only after an explicit commit.
+//
+// Accepted: ZIP32, stored or deflate, sizes and CRC-32 present in the local
+// header, member names ASCII or UTF-8 with the UTF-8 flag. Refused: encryption,
+// data descriptors, zip64, other methods, unsafe, duplicated or legacy-coded
+// names, an archive whose central directory still parses (use a normal edit),
+// and anything that does not start with a local record at byte zero.
+//
+// Limits: <= 50000 records, <= 16 GiB declared and packed payload, <= 4 GiB-256
+// of output so every ZIP32 offset and size holds, free space checked first.
+// Member extra fields are not carried over; the DOS timestamp is preserved.
+
+struct ZipRecord {
+    Str name;          // legal path without the trailing slash
+    QByteArray raw;    // name bytes exactly as stored, so the UTF-8 flag stays honest
+    bool folder = false;
+    quint16 flags = 0, method = 0, time = 0, date = 0;
+    quint32 crc = 0, packed = 0, size = 0;
+    qint64 data = 0;
+};
+
+static quint16 zipWord(const char *p) {
+    return quint16(quint8(p[0])) | (quint16(quint8(p[1])) << 8);
+}
+static quint32 zipDword(const char *p) {
+    return quint32(quint8(p[0])) | (quint32(quint8(p[1])) << 8) | (quint32(quint8(p[2])) << 16) |
+           (quint32(quint8(p[3])) << 24);
+}
+static void zipPutWord(QByteArray &b, int at, quint16 v) {
+    b[at] = char(v & 0xFF);
+    b[at + 1] = char(v >> 8);
+}
+static void zipPutDword(QByteArray &b, int at, quint32 v) {
+    for (int i = 0; i < 4; ++i)
+        b[at + i] = char((v >> (8 * i)) & 0xFF);
+}
+// Independent CRC-32 for stored members: the engine checks the rest.
+static quint32 zipCrc(quint32 crc, const char *data, int size) {
+    static quint32 table[256];
+    static bool ready = false;
+    if (!ready) {
+        for (quint32 i = 0; i < 256; ++i) {
+            quint32 c = i;
+            for (int k = 0; k < 8; ++k)
+                c = (c & 1) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+            table[i] = c;
+        }
+        ready = true;
+    }
+    for (int i = 0; i < size; ++i)
+        crc = table[(crc ^ quint8(data[i])) & 0xFF] ^ (crc >> 8);
+    return crc;
+}
+static QByteArray zipRead(QFile &in, qint64 at, qint64 n) {
+    check(n >= 0 && n <= (1 << 20), "limit");
+    check(in.seek(at), "changed");
+    const QByteArray bytes = in.read(n);
+    check(bytes.size() == n, "truncated");
+    return bytes;
+}
+// A central directory that parses, names every record in order and ends with a
+// consistent EOCD means the archive is intact and needs no recovery.
+static bool zipCentralValid(QFile &in, qint64 at, qint64 length, const QVector<ZipRecord> &records) {
+    qint64 pos = at;
+    int seen = 0;
+    while (pos + 46 <= length && zipDword(zipRead(in, pos, 4).constData()) == 0x02014b50u) {
+        const QByteArray head = zipRead(in, pos, 46);
+        const int name = zipWord(head.constData() + 28), extra = zipWord(head.constData() + 30),
+                  comment = zipWord(head.constData() + 32);
+        if (pos + 46 + name + extra + comment > length)
+            return false;
+        if (seen >= records.size() || zipRead(in, pos + 46, name) != records.at(seen).raw)
+            return false;
+        pos += 46 + name + extra + comment;
+        ++seen;
+    }
+    if (pos + 22 > length || zipDword(zipRead(in, pos, 4).constData()) != 0x06054b50u)
+        return false;
+    const QByteArray end = zipRead(in, pos, 22);
+    return seen == records.size() && zipWord(end.constData() + 10) == records.size() &&
+           pos + 22 + zipWord(end.constData() + 20) == length;
+}
+
+Obj recoverZip(const Str &file, const Obj &r) {
+    const QFileInfo source(file);
+    check(source.isAbsolute() && source.canonicalFilePath() == file && source.isFile() &&
+              !source.isSymLink() && remember(file),
+          "path");
+    const auto st = inputs.value(file).value;
+    check(st.st_nlink == 1 && st.st_uid == geteuid() && !(st.st_mode & 07000) && st.st_size > 0 &&
+              st.st_size <= maxBytes,
+          "readonly");
+    const Str name = r["name"].toString();
+    leaf(name);
+    check(name.toUtf8().size()<=255 && !name.contains('\\') && name.toLower().endsWith(".zip"), "path");
+    const QFileInfo dest(r["dest"].toString());
+    check(dest.isAbsolute() && dest.isDir() && !dest.isSymLink(), "path");
+    const Str folder = dest.canonicalFilePath(), target = folder + "/" + name;
+    check(!folder.isEmpty() && folder != "/", "path");
+    check(target != file && !exists(target), "occupied");
+    struct stat destination{};
+    check(!::stat(folder.toUtf8(),&destination) && S_ISDIR(destination.st_mode),"path");
+    const int fd = ::open(file.toUtf8(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    check(fd >= 0, "readonly");
+    QFile in;
+    check(in.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle), "readonly");
+    check(!flock(fd, LOCK_SH | LOCK_NB), "changed");
+    verifyInputs();
+    check(in.peek(4) == QByteArray("PK\003\004", 4), "format");
+
+    const qint64 length = st.st_size;
+    QVector<ZipRecord> records;
+    Manifest expected;
+    QMap<Str, qint64> sizes;
+    QSet<Str> names, declared;
+    const QByteArray fileMark("file");
+    qint64 offset = 0, payload = 0, packed = 0, chars = 0;
+    while (offset < length) {
+        check(offset + 4 <= length, "truncated");
+        if (zipDword(zipRead(in, offset, 4).constData()) != 0x04034b50u)
+            break;
+        check(offset + 30 <= length, "truncated");
+        const QByteArray head = zipRead(in, offset, 30);
+        const quint16 flags = zipWord(head.constData() + 6), method = zipWord(head.constData() + 8),
+                      time = zipWord(head.constData() + 10), date = zipWord(head.constData() + 12);
+        const quint32 crc = zipDword(head.constData() + 14), csize = zipDword(head.constData() + 18),
+                      usize = zipDword(head.constData() + 22);
+        const int nlen = zipWord(head.constData() + 26), xlen = zipWord(head.constData() + 28);
+        check(nlen > 0 && nlen <= 4096 && xlen <= 4096, "path");
+        check(nlen + xlen <= length - offset - 30, "truncated");
+        // Unsupported layouts are refused, never guessed.
+        check((flags & ~0x0806) == 0, "format"); // encryption, descriptor, patched, masked
+        check(method == 0 || method == 8, "format");
+        check(csize != 0xFFFFFFFFu && usize != 0xFFFFFFFFu, "format"); // zip64
+        check(qint64(csize) <= length - offset - 30 - nlen - xlen, "truncated");
+        const QByteArray raw = zipRead(in, offset + 30, nlen);
+        Str member;
+        if (flags & 0x800) {
+            member = Str::fromUtf8(raw);
+            check(!member.isEmpty() && member.toUtf8() == raw, "path");
+        } else {
+            for (const char c : raw)
+                check(uchar(c) < 0x80, "path"); // legacy code pages are ambiguous
+            member = Str::fromLatin1(raw);
+        }
+        const bool folderMember = member.endsWith('/');
+        if (folderMember)
+            member.chop(1);
+        legalMember(member);
+        check(!(member.size()>=2 && member[0].isLetter() && member[1]==':'),"path");
+        for (const auto c : member)
+            check(c.unicode() >= 0x20 && c.unicode() != 0x7f, "path");
+        if(folderMember)check(crc==0 && usize==0 && (method==0 ? csize==0 : csize==2),"format");
+        if(method==8)check(csize>=2,"format");
+        if(usize==0)check(crc==0,"verify");
+        check(!names.contains(member), "path");
+        names.insert(member);
+        chars += member.size();
+        check(chars <= 4000000, "limit");
+        check(usize <= maxBytes - payload && csize <= maxBytes - packed, "limit");
+        check(records.size() < 50000, "limit");
+        payload += usize;
+        packed += csize;
+        reserveNode(expected, member, folderMember ? directoryMark : fileMark, folderMember);
+        sizes.insert(member, usize);
+        if (folderMember)
+            declared.insert(member);
+        ZipRecord item;
+        item.name = member;
+        item.raw = raw;
+        item.folder = folderMember;
+        item.flags = flags & 0x0806;
+        item.method = method;
+        item.time = time;
+        item.date = date;
+        item.crc = crc;
+        item.packed = csize;
+        item.size = usize;
+        item.data = offset + 30 + nlen + xlen;
+        records.append(item);
+        offset += 30 + nlen + xlen + qint64(csize);
+    }
+    check(!records.isEmpty(), "format");
+    if (offset < length && offset + 4 <= length) {
+        // A broken local header could hide later entries. Never silently
+        // return a partial archive or search the payload for another header.
+        check(zipDword(zipRead(in,offset,4).constData())==0x02014b50u,"truncated");
+        check(!zipCentralValid(in,offset,length,records),"format");
+    }
+    qint64 outSize = 22;
+    for (const auto &item : records){
+        check(item.method!=0 || item.packed==item.size,"verify");
+        outSize += 30 + qint64(item.raw.size()) + item.packed + 46 + qint64(item.raw.size());
+    }
+    check(outSize <= 0xFFFFFF00LL, "limit");
+    ensureSpace(folder, outSize);
+
+    QTemporaryDir tmp(folder + "/.7zip-recover-XXXXXX");
+    check(tmp.isValid(), "readonly");
+    const Str copy = tmp.filePath("recovered.zip");
+    QFile out(copy);
+    check(out.open(QIODevice::NewOnly | QIODevice::WriteOnly), "readonly");
+    QByteArray directory;
+    Meter meter{outSize};
+    for (const auto &item : records) {
+        const qint64 start = out.pos();
+        QByteArray head(30, '\0');
+        zipPutDword(head, 0, 0x04034b50u);
+        zipPutWord(head, 4, 20);
+        zipPutWord(head, 6, item.flags);
+        zipPutWord(head, 8, item.method);
+        zipPutWord(head, 10, item.time);
+        zipPutWord(head, 12, item.date);
+        zipPutDword(head, 14, item.crc);
+        zipPutDword(head, 18, item.packed);
+        zipPutDword(head, 22, item.size);
+        zipPutWord(head, 26, quint16(item.raw.size()));
+        check(out.write(head) == head.size() && out.write(item.raw) == item.raw.size(), "io");
+        check(in.seek(item.data), "changed");
+        qint64 left = item.packed;
+        quint32 crcState = 0xFFFFFFFFu;
+        while (left > 0) {
+            const QByteArray bytes = in.read(qMin<qint64>(left, 262144));
+            check(!bytes.isEmpty(), "changed");
+            check(out.write(bytes) == bytes.size(), "io");
+            if (item.method == 0)
+                crcState = zipCrc(crcState, bytes.constData(), bytes.size());
+            left -= bytes.size();
+            meter.update(out.pos());
+        }
+        if (!item.folder && item.method == 0)
+            check((crcState ^ 0xFFFFFFFFu) == item.crc, "verify");
+        QByteArray entry(46, '\0');
+        zipPutDword(entry, 0, 0x02014b50u);
+        zipPutWord(entry, 4, 0x0014);
+        zipPutWord(entry, 6, 20);
+        zipPutWord(entry, 8, item.flags);
+        zipPutWord(entry, 10, item.method);
+        zipPutWord(entry, 12, item.time);
+        zipPutWord(entry, 14, item.date);
+        zipPutDword(entry, 16, item.crc);
+        zipPutDword(entry, 20, item.packed);
+        zipPutDword(entry, 24, item.size);
+        zipPutWord(entry, 28, quint16(item.raw.size()));
+        zipPutDword(entry, 38, item.folder ? 0x10u : 0u);
+        zipPutDword(entry, 42, quint32(start));
+        directory += entry;
+        directory += item.raw;
+    }
+    const qint64 directoryAt = out.pos();
+    check(out.write(directory) == directory.size(), "io");
+    QByteArray end(22, '\0');
+    zipPutDword(end, 0, 0x06054b50u);
+    zipPutWord(end, 8, quint16(records.size()));
+    zipPutWord(end, 10, quint16(records.size()));
+    zipPutDword(end, 12, quint32(directory.size()));
+    zipPutDword(end, 16, quint32(directoryAt));
+    check(out.write(end) == end.size() && out.pos() == outSize, "io");
+    check(out.flush(), "io");
+
+    // Independent expectation from the source bytes, then the engine's own
+    // reading of the replacement: names, folders, sizes and CRC-32.
+    {
+        Archive verify;
+        verify.open(copy, {}, 50000);
+        check(verify.entries.size() == records.size(), "verify");
+        const Manifest actual = inventory(verify);
+        check(actual.size() == expected.size(), "verify");
+        for (auto it = expected.cbegin(); it != expected.cend(); ++it) {
+            check(actual.contains(it.key()), "verify");
+            check((actual.value(it.key()) == directoryMark) == (it.value() == directoryMark),
+                  "verify");
+        }
+        for (int i = 0; i < records.size(); ++i)
+            check(verify.entries.at(i).path == records.at(i).name, "verify");
+        for (const auto &e : verify.entries) {
+            const auto listed = sizes.constFind(e.path);
+            check(listed != sizes.cend() && *listed == e.size, "verify");
+            check(e.folder == declared.contains(e.path), "verify");
+        }
+    }
+    check(!fchmod(out.handle(),0600) && !fsync(out.handle()), "io");
+    out.close();
+    const auto checkedCopy=revision(copy);
+    send({{"ready", true}});
+    check(receive()["commit"].toBool(), "cancel");
+    verifyInputs();
+    check(inputs.value(file).matches(file), "changed");
+    const QFileInfo again(folder);
+    struct stat current{};
+    check(again.isDir() && !again.isSymLink() && again.canonicalFilePath()==folder &&
+          !::stat(folder.toUtf8(),&current) && current.st_ino==destination.st_ino && current.st_dev==destination.st_dev &&
+          revision(copy)==checkedCopy,"changed");
+    check(!exists(target), "occupied");
+    check(!::renameat2(AT_FDCWD, copy.toUtf8(), AT_FDCWD, target.toUtf8(), RENAME_NOREPLACE),
+          "occupied");
+    const int parent = ::open(folder.toUtf8(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (parent >= 0) {
+        fsync(parent);
+        close(parent);
+    }
+    return {{"recovered", records.size()}, {"output", target}};
+}

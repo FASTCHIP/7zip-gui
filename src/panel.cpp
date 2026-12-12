@@ -192,6 +192,24 @@ void Panel::focusView() {
     activeView()->setFocus();
 }
 
+bool Panel::revealMember(const QString &path,bool folder){
+    if(m_model->archivePath().isEmpty()||path.isEmpty())return false;
+    const auto previous=m_model->prefix();
+    const auto prefix=path.left(path.lastIndexOf('/')+1);
+    m_model->setPrefix(prefix);
+    auto *view=activeView();
+    for(int row=0;row<m_model->rowCount();++row){
+        const auto e=m_model->entryAt(row);
+        if(e.internalPath!=path||e.isDir!=folder)continue;
+        m_pathEdit->lineEdit()->setText(archiveLabel()+(prefix.isEmpty()?QString():"/"+prefix));
+        const auto index=m_model->index(row,0);
+        view->selectionModel()->setCurrentIndex(index,QItemSelectionModel::ClearAndSelect|QItemSelectionModel::Rows);
+        view->scrollTo(index,QAbstractItemView::PositionAtCenter);
+        return true;
+    }
+    m_model->setPrefix(previous);return false;
+}
+
 void Panel::pushHistory(const QString &path) {
     if (!m_history.isEmpty() && m_history.last() == path)
         return;

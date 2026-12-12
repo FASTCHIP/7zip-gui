@@ -83,6 +83,17 @@ void ensureSpace(const Str &path, qint64 n) {
     check(n >= 0 && n <= QStorageInfo(path).bytesAvailable() - (64LL << 20), "limit");
 }
 
+static Str updateParent(const Str &file,const Obj &r){
+    const auto parent=QFileInfo(file).absolutePath();
+    if(!r.contains("workspace"))return parent;
+    const auto path=r["workspace"].toString();
+    const QFileInfo dir(path);struct stat info{};
+    check(dir.absolutePath()==parent && dir.canonicalFilePath()==path &&
+          dir.fileName().startsWith(".7zip-session-") && !lstat(path.toUtf8(),&info) &&
+          S_ISDIR(info.st_mode) && info.st_uid==geteuid() && !(info.st_mode&0077),"readonly");
+    return path;
+}
+
 // Internal modes are C++ call-site capabilities, never JSON options. The
 // coordinator may only bypass the publication handshake for a private copy.
 Obj changeArchive(const Str &file,const Obj &r,bool internal=false,bool child=false) {
@@ -121,15 +132,7 @@ Obj changeArchive(const Str &file,const Obj &r,bool internal=false,bool child=fa
     check(type=="tar" || (type == "7z" ? magic.startsWith(QByteArray::fromHex("377abcaf271c"))
                        : (magic.startsWith("PK\003\004") || magic.startsWith("PK\005\006"))),
           "readonly");
-    Str parentPath=original.absolutePath();
-    if(r.contains("workspace")){
-        const Str path=r["workspace"].toString();
-        const QFileInfo dir(path);struct stat info{};
-        check(dir.absolutePath()==parentPath && dir.canonicalFilePath()==path &&
-              dir.fileName().startsWith(".7zip-session-") && !lstat(path.toUtf8(),&info) &&
-              S_ISDIR(info.st_mode) && info.st_uid==geteuid() && !(info.st_mode&0077),"readonly");
-        parentPath=path;
-    }
+    const auto parentPath=updateParent(file,r);
     QTemporaryDir tmp(parentPath + "/.7zip-change-XXXXXX");
     check(tmp.isValid(), "readonly");
     const Str copy = tmp.filePath("update." + type), base = tmp.filePath("data");
@@ -339,12 +342,13 @@ Obj changeArchive(const Str &file,const Obj &r,bool internal=false,bool child=fa
     QFile result(copy);
     check(result.open(QIODevice::ReadWrite) && !fchown(result.handle(), st.st_uid, st.st_gid) &&
           !fchmod(result.handle(), st.st_mode & 0777) && !fsync(result.handle()));
+    const auto checkedCopy=revision(copy);
     if(!internal){
         send({{"ready",true}});
         check(receive()["commit"].toBool(),"cancel");
     }
     verifyInputs();
-    check(inputs.value(file).matches(file), "changed");
+    check(inputs.value(file).matches(file) && revision(copy)==checkedCopy,"changed");
     check(!::rename(copy.toUtf8(), file.toUtf8()), "io");
     if(internal)inputs.remove(file);
     const int parent = ::open(original.absolutePath().toUtf8(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);

@@ -52,6 +52,7 @@ public:
 
     void focusPathBar();
     void focusView();
+    bool revealMember(const QString &path,bool folder);
 
 signals:
     void previewRequested(const QString &member);

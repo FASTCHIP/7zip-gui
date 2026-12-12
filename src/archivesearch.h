@@ -1,0 +1,47 @@
+#pragma once
+#include <QDialog>
+#include <QJsonObject>
+#include <QString>
+
+class QCheckBox;
+class QLabel;
+class QLineEdit;
+class QListWidget;
+class QListWidgetItem;
+class QPushButton;
+class QShowEvent;
+
+// Standalone search over the open container. The dialog never runs work
+// itself: it emits requested({query,content,caseSensitive}) and renders the
+// parent's {matches:[{path,folder,size}],skipped,truncated} reply. Member
+// paths are shown as plain text and kept verbatim in the item data; nothing
+// from a member is interpreted as markup.
+class ArchiveSearch final : public QDialog {
+    Q_OBJECT
+public:
+    explicit ArchiveSearch(QWidget *parent = nullptr);
+    // Renders one finished reply. Calling it ends the busy state.
+    void setResults(const QJsonObject &result);
+    void setBusy(bool value);
+signals:
+    void requested(QJsonObject fields);
+    void chosen(QString path, bool folder);
+protected:
+    void showEvent(QShowEvent *event) override;
+private:
+    void submit();
+    void clearResults();
+    void updateStatus();
+    void activate(QListWidgetItem *item);
+    QLineEdit *query;
+    QCheckBox *content;
+    QCheckBox *caseSensitive;
+    QPushButton *run;
+    QPushButton *closeButton;
+    QListWidget *results;
+    QLabel *status;
+    bool busy = false;
+    bool searched = false;
+    int skipped = 0;
+    bool truncated = false;
+};

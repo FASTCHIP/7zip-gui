@@ -495,6 +495,8 @@ void MainWindow::createMenus() {
 
     // --- Tools ---
     QMenu *tools = mb->addMenu(tr("&Tools"));
+    addAction(tools,tr("Search in archive…"),QKeySequence::Find,[this]{findInArchive();})->setObjectName("findInArchive");
+    addAction(tools,tr("Recover ZIP to a copy…"),QKeySequence(),[this]{recoverZipCopy();})->setObjectName("recoverZip");
     addAction(tools,tr("Change archive password…"),QKeySequence(),[this]{
         archiveAction(activePanel(),"rekey");
     })->setObjectName("changeArchivePassword");

@@ -17,6 +17,8 @@
 #include <QDropEvent>
 #include <QTreeView>
 #include <QListView>
+#include <QListWidget>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QTimer>
 #include "mainwindow.h"
@@ -199,6 +201,32 @@ int main(int argc, char **argv) {
         d->reject();
     });
     properties->trigger();CHECK(propOK);
+    {
+        auto *find=window.findChild<QAction*>("findInArchive");
+        CHECK(find && window.findChild<QAction*>("recoverZip"));
+        right->focusView();app.processEvents();find->trigger();app.processEvents();
+        auto *search=window.findChild<QDialog*>("archiveSearch");CHECK(search && search->isVisible());
+        auto *q=search->findChild<QLineEdit*>("searchQuery");
+        auto *run=search->findChild<QPushButton*>("searchRun");
+        auto *content=search->findChild<QCheckBox*>("searchContent");
+        auto *list=search->findChild<QListWidget*>("searchResults");
+        CHECK(q && run && list && content);
+        const QString path=QFileInfo(file).fileName();
+        for(int i=0;i<2;++i){
+            content->setChecked(i==1);q->setText(i?"HELLO":"Тест *");
+            QKeyEvent enter(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
+            QApplication::sendEvent(q,&enter);
+            CHECK(search->isVisible() && !run->isEnabled() && list->count()==0);
+            wait.restart();while(!run->isEnabled() && wait.elapsed()<3500)app.processEvents(QEventLoop::AllEvents,20);
+            CHECK(run->isEnabled() && list->count()==1 && list->item(0)->data(Qt::UserRole).toString()==path);
+        }
+        if(qEnvironmentVariableIsSet("ABOUT_SHOT_DIR"))search->grab().save(qEnvironmentVariable("ABOUT_SHOT_DIR")+"/search-rc9.png");
+        list->setFocus();list->setCurrentRow(0);
+        QKeyEvent activate(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
+        QApplication::sendEvent(list,&activate);app.processEvents();
+        CHECK(right->selectedRows().size()==1 && right->model()->entryAt(right->selectedRows().first().row()).internalPath==path);
+        CHECK(!app.activeModalWidget() && read(archive)==original);
+    }
     right->focusView();right->selectAllItems();app.processEvents();
     for(int method=0;method<2;++method){
         bool viewed=false;
@@ -258,6 +286,24 @@ int main(int argc, char **argv) {
     right->selectAllItems();right->openSelected();
     CHECK(waitUntil([&]{return right->property("chain").toJsonArray().size()==1;}));
     CHECK(right->model()->entryAt(0).name==QFileInfo(file).fileName());
+    {
+        auto *other=window.leftPanel();other->navigateTo(outer);
+        CHECK(waitUntil([&]{return other->model()->archivePath()==outer;}));
+        right->focusView();right->selectAllItems();app.processEvents();
+        const auto old=read(outer);const auto oldRev=right->property("revision");
+        editAction->trigger();
+        CHECK(waitUntil([&]{auto *d=app.activeModalWidget();return d&&d->findChild<QPlainTextEdit*>("archiveEditor");}));
+        auto *editor=app.activeModalWidget();auto *view=editor->findChild<QPlainTextEdit*>("archiveEditor");
+        CHECK(view->toPlainText()=="Новая строка");view->setPlainText("Inner RC9");
+        editor->findChild<QPushButton*>("saveMember")->click();
+        CHECK(waitUntil([&]{return !app.activeModalWidget() && right->property("revision")!=oldRev && other->model()->archivePath()==outer && other->property("revision")==right->property("revision");}));
+        CHECK(read(outer)!=old && right->property("chain").toJsonArray().size()==1 && other->property("chain").toJsonArray().isEmpty());
+        CHECK(other->model()->entryAt(0).name=="test.7z" && right->model()->entryAt(0).name==QFileInfo(file).fileName());
+        CHECK(dir.mkdir("rewrapped") && dir.mkdir("child"));
+        CHECK(SevenZZ::extract(outer,dir.filePath("rewrapped"),{},&err));
+        CHECK(SevenZZ::extract(dir.filePath("rewrapped/test.7z"),dir.filePath("child"),{},&err));
+        CHECK(read(dir.filePath("child/Тест * 1.txt"))=="Inner RC9");
+    }
     right->goUp();
     CHECK(waitUntil([&]{return right->property("chain").toJsonArray().isEmpty();}));
     CHECK(right->model()->entryAt(0).name=="test.7z");

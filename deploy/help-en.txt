@@ -18,7 +18,15 @@ Disk images and installation packages are opened without mounting or running ins
 
 Inside plain local single-volume 7z and ZIP archives use F4 to edit UTF-8 text up to 1 MiB and Ctrl+S to commit. F2 renames, F7 creates a folder, Shift+F4 creates a file, Delete asks before removal. Add and drops insert files into the current folder. Duplicate names are rejected. Changes are verified on a private sibling copy; keep free space on the archive filesystem and do not modify it with another program during updates.
 
-Enter opens a nested archive. Ctrl+PgDn attempts to open a container even without a recognized extension. Backspace returns one level. Nested containers are read-only, up to 8 steps, with intermediate data on temporary storage, never mounted.
+Enter opens nested archives. Ctrl+PgDn tries a container even without a recognized extension. Backspace returns one level. Browse up to eight levels, without mounting. Edit up to three nested ZIP/7z levels inside an unencrypted single-volume ZIP or 7z. Changes are verified from the inside out before the original is replaced. Images and split sets remain read-only.
+
+Ordinary TAR, TAR.GZ and TAR.XZ archives without special entries, sparse files or links can also be updated. Leave space for uncompressed working copies. Compression settings, edited member permissions, extended metadata, signatures and comments may not be retained. Keep backups.
+
+Ctrl+F searches literal paths in the current container or, optionally, UTF-8 contents. Text search requires at most 64 MiB total, skipping files over 1 MiB. Up to 1,000 matches. Press Enter in the list to locate the item on the panel.
+
+Tools → Change archive password requires the existing password for a single-volume encrypted ZIP or 7z. Repacking creates private temporary plaintext files which may survive a crash. Use F4 for text inside encrypted archives. External editing and mixed encryption are not supported there.
+
+Tools → Recover ZIP to a copy rebuilds a missing ZIP32 central directory from intact contiguous stored or deflated records with known sizes and CRCs. Choose a new name. ZIP64, encryption, data descriptors and damaged payloads are unsupported; the original is never overwritten.
 
 Drag and drop copies only. Hold the mouse until preparation completes. Exported temporary copies remain available until the window closes (128 MiB per operation; 256 MiB and 32 exports per window). Use F5 for larger or encrypted archives. Keep the application open until the receiving file manager finishes.
 

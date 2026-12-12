@@ -973,11 +973,14 @@ Obj rasterPreview(const QByteArray &bytes) {
             {"originalWidth",source.width()},{"originalHeight",source.height()}};
 }
 #include "archive_update.inc"
+#include "recover_zip.inc"
+#include "tar_update.inc"
+#include "nested_update.inc"
 
 Obj job(Obj r) {
     List paths = strings(r["paths"]);
     check(!paths.isEmpty(), "path");
-    Str first = paths.first(), op = r["op"].toString(), pw = r["password"].toString();
+    Str first = paths.first(), op = r.value("op").toString(), pw = r.value("password").toString();
     check(!pw.contains('\n') && !pw.contains('\r') && !pw.contains(QChar(0)) && pw.toUtf8().size() <= 1024,
           "password");
     Publish pub;
@@ -987,10 +990,17 @@ Obj job(Obj r) {
         check(f.isAbsolute() && f.exists() && !p.contains(QChar(0)), "path");
         pub.sources.insert(f.canonicalFilePath());
     }
+    if(op=="recover"){
+        check(paths.size()==1&&!r.contains("chain")&&!r.contains("password"),"single");
+        return recoverZip(first,r);
+    }
     if(op=="update") {
-        check(paths.size()==1&&!r["outer"].toBool()&&r["chain"].toArray().isEmpty(),"readonly");
+        check(paths.size()==1&&!r["outer"].toBool()&&(!r.contains("chain")||r["chain"].isArray()),"readonly");
         check(!r.contains("internal")&&!r.contains("child")&&!r.contains("replacement")&&
               r["action"].toString()!="replace-child","readonly");
+        if(!r["chain"].toArray().isEmpty())return changeNested(first,r);
+        const auto lower=first.toLower();
+        if(lower.endsWith(".tar")||lower.endsWith(".tar.gz")||lower.endsWith(".tar.xz"))return changeTar(first,r);
         return changeArchive(first,r);
     }
     // Parser mode is a read-only report. Its text never becomes a filesystem path.

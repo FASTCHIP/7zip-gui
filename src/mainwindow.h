@@ -33,6 +33,7 @@ public:
 
 signals:
     void editFinished(bool saved);
+    void archiveSearchFinished(QString ticket,QJsonObject result,bool success);
     void languageChanged();
 
 private slots:
@@ -52,6 +53,8 @@ private:
     void openSelectedWithSystem();
     void previewMember(Panel *panel,const QString &member);
     bool canModifyArchive(Panel *panel) const;
+    void findInArchive();
+    void recoverZipCopy();
     bool requestArchiveSecret(QJsonObject &request);
     void archiveAction(Panel *panel,const QString &action,QStringList sources={});
     void editText(QJsonObject request,QByteArray bytes);

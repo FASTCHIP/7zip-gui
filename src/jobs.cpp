@@ -1,4 +1,6 @@
 #include "mainwindow.h"
+#include "archivesearch.h"
+#include <QPointer>
 #include "backend.h"
 #include "filemodel.h"
 #include "fileops.h"
@@ -127,8 +129,63 @@ void MainWindow::exportDrag(QJsonObject req) {
 bool MainWindow::canModifyArchive(Panel *p) const {
     if(!p||p->property("revision").toString().isEmpty()||p->property("outer").toBool())return false;
     if(p->property("summary").toJsonObject()["volumes"].toInt(1)>1)return false;
-    auto suffix=QFileInfo(p->model()->archivePath()).suffix().toLower();
-    return (suffix=="zip"||suffix=="7z")&&p->property("chain").toJsonArray().isEmpty();
+    const auto file=p->model()->archivePath().toLower();
+    const auto chain=p->property("chain").toJsonArray();
+    if(chain.isEmpty() && (file.endsWith(".tar")||file.endsWith(".tar.gz")||file.endsWith(".tar.xz")))
+        return !p->property("encrypted").toBool();
+    auto editable=[](const QString &name){return name.endsWith(".zip",Qt::CaseInsensitive)||name.endsWith(".7z",Qt::CaseInsensitive);};
+    if(!editable(file)||chain.size()>3||(!chain.isEmpty()&&p->property("encrypted").toBool()))return false;
+    for(const auto &part:chain)if(!editable(part.toString()))return false;
+    return true;
+}
+
+void MainWindow::findInArchive(){
+    auto *panel=activePanel();
+    const auto file=panel->model()->archivePath();
+    const auto rev=panel->property("revision").toString();
+    if(file.isEmpty()||rev.isEmpty()){notice(this,tr("Open an archive first."));return;}
+    if(m_jobs){m_manager->display(true);return;}
+    const auto chain=panel->property("chain").toJsonArray();
+    const bool outer=panel->property("outer").toBool();
+    const auto ticket=QUuid::createUuid().toString();
+    auto *search=new ArchiveSearch(this);
+    search->setAttribute(Qt::WA_DeleteOnClose);
+    search->setProperty("ticket",ticket);
+    auto current=[=]{return panel->model()->archivePath()==file && panel->property("revision").toString()==rev &&
+        panel->property("chain").toJsonArray()==chain && panel->property("outer").toBool()==outer;};
+    connect(search,&ArchiveSearch::requested,search,[=](QJsonObject fields){
+        if(m_jobs||!current()){search->setBusy(false);return;}
+        fields["op"]="search";fields["ticket"]=ticket;fields["paths"]=QJsonArray{file};
+        fields["revision"]=rev;fields["chain"]=chain;fields["outer"]=outer;
+        startJob(fields);
+    });
+    connect(this,&MainWindow::archiveSearchFinished,search,[=](const QString &id,const QJsonObject &result,bool ok){
+        if(id!=ticket)return;
+        if(ok&&current())search->setResults(result);else search->setBusy(false);
+    });
+    connect(search,&ArchiveSearch::chosen,search,[=](const QString &path,bool folder){
+        if(!current()||!panel->revealMember(path,folder))statusBar()->showMessage(tr("Source changed during operation."));
+        else QTimer::singleShot(0,panel,&Panel::focusView);
+    });
+    search->show();
+}
+
+void MainWindow::recoverZipCopy(){
+    if(m_jobs){m_manager->display(true);return;}
+    auto *panel=activePanel();
+    auto file=panel->model()->archivePath();
+    if(file.isEmpty()&&panel->selectedPaths().size()==1)file=panel->selectedPaths().first();
+    if(!file.endsWith(".zip",Qt::CaseInsensitive) || !QFileInfo(file).isFile())
+        file=QFileDialog::getOpenFileName(this,tr("Select damaged ZIP"),panel->currentPath(),"ZIP (*.zip *.ZIP)");
+    if(file.isEmpty())return;
+    const QFileInfo original(file);
+    const auto suggested=original.absoluteDir().filePath(original.completeBaseName()+"-recovered.zip");
+    auto target=QFileDialog::getSaveFileName(this,tr("Recover ZIP to a copy…"),suggested,"ZIP (*.zip *.ZIP)",nullptr,QFileDialog::DontConfirmOverwrite);
+    if(target.isEmpty())return;
+    if(!target.endsWith(".zip",Qt::CaseInsensitive))target+=".zip";
+    const QFileInfo out(target);
+    if(out.exists()||out.isSymLink()){notice(this,tr("Output already exists. Choose a new name."));return;}
+    startJob({{"op","recover"},{"paths",QJsonArray{file}},{"name",out.fileName()},{"dest",out.absolutePath()}});
 }
 
 bool MainWindow::requestArchiveSecret(QJsonObject &req){
@@ -401,13 +458,14 @@ void MainWindow::jobEnded(){
 }
 void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queued) {
     const auto op = req["op"].toString();
-    if(op=="list"||op=="extract"||op=="test"||op=="preview"){
+    if(op=="list"||op=="extract"||op=="test"||op=="preview"||op=="search"){
         const auto limits=Sez7::Settings::instance().limits();
         for(auto it=limits.begin();it!=limits.end();++it)req[it.key()]=it.value();
     }
     const auto paths = req["paths"].toArray();
     const QString file = paths.at(0).toString();
-    const QString title = op=="update" ? tr("Updating archive") : op=="preview" ? tr("Preview") : op=="split" ? tr("&Split file...") : op=="combine" ? tr("Com&bine files...") :
+    const QString title = op=="search" ? tr("Search in archive") : op=="recover" ? tr("Recover ZIP to a copy…") :
+        op=="update" ? tr("Updating archive") : op=="preview" ? tr("Preview") : op=="split" ? tr("&Split file...") : op=="combine" ? tr("Com&bine files...") :
         op=="compare" ? tr("Di&ff") : op=="add" ? tr("Creating archive") : op=="extract" ? tr("Extracting") :
         op=="move" ? tr("Move To") : op=="copy" ? tr("Copy To") : op=="list" ? tr("Open") :
         op=="hash" ? tr("Checksum") : op=="benchmark" ? tr("Benchmark") : tr("Testing archive");
@@ -477,6 +535,11 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
         }
     };
     connect(proc,&QProcess::readyReadStandardOutput,this,drain);
+    QPointer<ArchiveSearch> search;
+    if(op=="search"){
+        for(auto *dialog:findChildren<ArchiveSearch*>())if(dialog->property("ticket").toString()==req.value("ticket").toString())search=dialog;
+        if(search)connect(search,&QDialog::rejected,proc,[proc]{if(proc->state()==QProcess::Running)proc->terminate();});
+    }
     const bool tried = !req.value("password").toString().isEmpty();
     QByteArray payload = line(req);
     req.remove("password");req.remove("newPassword");
@@ -497,10 +560,11 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
             else exportDrag(req);
             return;
         }
+        if(op=="search"&&(!search||!search->isVisible())){jobEnded();return;}
         if (!ok && error=="password" && !tried && !cancelled &&
-            (op=="test" || op=="list" || op=="extract" || op=="preview")) {
+            (op=="test" || op=="list" || op=="extract" || op=="preview" || op=="search")) {
             bool accepted = false;
-            const auto password = QInputDialog::getText(this, "7-Zip",
+            const auto password = QInputDialog::getText(search?static_cast<QWidget*>(search.data()):this, "7-Zip",
                 tr("Encrypted archive. Enter the password:"),QLineEdit::Password,{},&accepted);
             if (accepted && !password.isEmpty()) {
                 QJsonObject retry = req;
@@ -511,6 +575,8 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
             }
         } else if (!ok && error!="cancel" && !cancelled) {
             const QHash<QString,QString> messages = {
+                {"query",tr("Enter a search query.")},{"truncated",tr("A ZIP record is incomplete. No copy was created.")},
+                {"password",tr("Incorrect password or damaged archive.")},
                 {"readonly",tr("This archive cannot be changed safely. Extract it to a new folder instead.")},
                 {"verify",tr("Verification failed. The original archive was not replaced.")},
                 {"sequence",tr("Missing or inconsistent parts.")},{"occupied",tr("Output already exists. Choose another folder.")},
@@ -519,7 +585,7 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
                 {"limit",req["external"].toBool()?tr("External editing limit: 4 MiB."):req["raster"].toBool()?tr("Image preview limit: 8 MiB."):op=="preview"?tr("Preview limit: 1 MiB. Extract the file to open it."):tr("Extraction limit exceeded or insufficient free space.")},
                 {"backend",tr("Cannot read the archive. Check its integrity, volumes and password.")},
                 {"listing",tr("Cannot list archive")}, {"special",tr("Unsupported archive entry")},
-                {"path",tr("Invalid destination")}, {"format",tr("Invalid format or options")},{"single",tr("Select one file or use a TAR format.")},
+                {"path",tr("Invalid destination")}, {"format",op=="recover"?tr("ZIP directory intact or recovery unsupported. No copy was created."):tr("Invalid format or options")},{"single",tr("Select one file or use a TAR format.")},
                 {"cross",tr("Use Copy for different filesystems.")},
                 {"replace",tr("Cannot replace a directory, link or source file.")},
                 {"changed",tr("Source changed during operation.")},
@@ -544,6 +610,15 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
                 for(auto *p:{m_left,m_right}) {
                     if(p->model()->archivePath()==file){
                         p->setProperty("pending",QString());
+                        if(p->property("chain").toJsonArray()!=req["chain"].toArray()||p->property("outer").toBool()){
+                            // Never replace another panel's listing with a different layer.
+                            const auto chain=p->property("chain").toJsonArray();
+                            const auto prefix=p->model()->prefix();
+                            const bool outer=p->property("outer").toBool();
+                            p->navigateTo(QFileInfo(file).absolutePath());
+                            startJob({{"op","list"},{"paths",QJsonArray{file}},{"chain",chain},{"outer",outer},{"prefix",prefix},{"revision",rev}},p);
+                            continue;
+                        }
                         p->setProperty("summary",result->value("summary").toObject());
                         p->setProperty("encrypted",req["protected"].toBool());
                         p->showArchive(file,items,rev,req["chain"].toArray(),p->model()->prefix());
@@ -584,7 +659,8 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
                 auto offset=result->value("offset").toString();
                 notice(this,offset=="-1"?tr("Files are identical."):tr("First differing byte (offset): %1").arg(offset),false);
             }
-            if (op=="split" || op=="combine" || op=="add" || op=="extract" || op=="copy" || op=="move") {
+            if(op=="recover")notice(this,tr("Recovered entries: %1\nNew ZIP: %2").arg(result->value("recovered").toInt()).arg(result->value("output").toString()),false);
+            if (op=="recover" || op=="split" || op=="combine" || op=="add" || op=="extract" || op=="copy" || op=="move") {
                 for (Panel *p : {m_left,m_right})
                     if (p->model()->archivePath().isEmpty()) p->model()->refresh();
                 const int skipped = result->value("skipped").toInt();
@@ -592,6 +668,7 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
             }
         }
         jobEnded();
+        if(op=="search")emit archiveSearchFinished(req.value("ticket").toString(),*result,ok&&!cancelled);
         if(op=="update" && req["action"]=="edit")emit editFinished(ok);
         statusBar()->showMessage(ok && req["action"]=="rekey" ? tr("Archive password changed.") : ok ? (op=="test"?tr("OK: %1").arg(QFileInfo(file).fileName()):tr("Ready")) : tr("Operation not completed"));
         if (cli) qApp->exit(ok ? 0 : 1);
