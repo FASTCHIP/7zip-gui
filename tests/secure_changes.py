@@ -70,3 +70,32 @@ with tempfile.TemporaryDirectory() as td:
     invoke(plain,'update',action='rekey',revision=rev,password=old,protected=True,newPassword=new,fail=True)
     invoke(plain,'update',action='replace-child',internal=True,replacement=str(addition),members=[one],revision=rev,fail=True)
     assert plain.read_bytes()==data
+
+    for ext in ('7z','zip'):
+        d=root/ext;d.mkdir();src=d/'src';src.mkdir()
+        pad=os.urandom(1350000);(src/'payload').write_bytes(pad);(src/'note').write_bytes(b'old')
+        name='set.'+ext;first=d/(name+'.001');second=d/(name+'.002')
+        invoke(src,'add',name=name,dest=str(d),volume=1,level=0,password=old)
+        original=[f.read_bytes() for f in (first,second)]
+        def update(arc,folder,action='edit',key=old,**extra):
+            args=dict(revision=invoke(arc,password=old)['revision'],protected=True,password=key,
+                      action=action,setFolder=folder)
+            if action=='edit':args.update(members=['src/note'],body=base64.b64encode(b'new').decode())
+            args.update(extra);return invoke(arc,'update',**args)
+        edited=Path(update(first,'edited')['output'])
+        assert extract(edited,'src/note',old).stdout==b'new'
+        assert extract(edited,'src/payload',old).stdout==pad
+        changed=Path(update(edited,'changed','rekey',newPassword=new)['output'])
+        for member,data in [('src/note',b'new'),('src/payload',pad)]:
+            assert extract(changed,member,new).stdout==data
+            assert extract(changed,member,old).returncode!=0
+        if ext=='7z':invoke(changed,fail=True)
+        assert invoke(changed,password=new)['summary']['encrypted']>=2
+        resized=Path(update(first,'larger','revolume',volumeMiB=2)['output'])
+        assert resized.read_bytes()==b''.join(original)
+        update(first,'bad',key=new,fail=True);update(first,'bad','revolume',key=new,fail=True)
+        update(first,'bad',protected=False,fail=True);update(first,'bad',ack=False,fail=True)
+        update(first,'bad','rekey',newPassword=old,fail=True)
+        assert not (d/'bad').exists() and not list(d.rglob('.7zip-*'))
+        assert original==[f.read_bytes() for f in (first,second)]
+        print('PROTECTED SET OK',ext,'edit rekey re-split wrong-key cancel originals')

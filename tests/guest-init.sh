@@ -6,7 +6,7 @@ exec >/dev/console 2>&1
 /busybox mount -t sysfs sys /sys
 trap 'echo END_GUEST; /busybox poweroff -f' EXIT
 set -e
-echo BOOT_RC11
+echo BOOT_RC12
 /busybox uname -a
 /busybox mount -t tmpfs -o size=1400m tmpfs /os
 /busybox mkdir -p /os/dev /os/proc /os/sys
@@ -19,4 +19,4 @@ echo CLEAN_BASE_READY
 rpm --root /os -U /deps/*.rpm
 cp /archive.rpm /os/tmp/archive.rpm
 cp /tree.7z /os/tmp/tree.7z
-/busybox chroot /os /bin/bash -ec 'cd /tmp; if rpm -qa | grep -E "^(7zip|qt5-|python3)"; then exit 1; fi; rpm -iv archive.rpm; test "$(rpm -q --qf "%{VERSION}-%{RELEASE}" 7zip-gui)" = 1.0.0-0.11.rc11.red80; rpm -V 7zip-gui; rpm -q 7zip-gui; df -h /tmp; QT_QPA_PLATFORM=offscreen timeout 40 /usr/bin/7zip-gui extract-here /tmp/tree.7z; sha256sum folder/sub/*; test "$(cat folder/sub/*)" = hello; test -s /usr/libexec/7zip-gui/bin/7zCon-windows.sfx; printf "%s\n" "{\"op\":\"add\",\"sfx\":\"linux\",\"name\":\"demo.run\",\"paths\":[\"/tmp/folder\"],\"dest\":\"/tmp\"}" | timeout 50 /usr/libexec/7zip-gui/bin/worker; test -x /tmp/demo.run; timeout 35 /tmp/demo.run x -y -o/tmp/check; test "$(cat check/folder/sub/*)" = hello; echo CLEAN_SFX_PASS; rpm -e 7zip-gui; test ! -e /usr/bin/7zip-gui; echo CLEAN_BOOT_PASS'
+/busybox chroot /os /bin/bash -ec 'cd /tmp; if rpm -qa | grep -E "^(7zip|qt5-|python3)"; then exit 1; fi; rpm -iv archive.rpm; test "$(rpm -q --qf "%{VERSION}-%{RELEASE}" 7zip-gui)" = 1.0.0-0.12.rc12.red80; rpm -V 7zip-gui; rpm -q 7zip-gui; df -h /tmp; QT_QPA_PLATFORM=offscreen timeout 40 /usr/bin/7zip-gui extract-here /tmp/tree.7z; sha256sum folder/sub/*; test "$(cat folder/sub/*)" = hello; test -s /usr/libexec/7zip-gui/bin/7zCon-windows.sfx; printf "%s\n" "{\"op\":\"add\",\"sfx\":\"linux\",\"name\":\"demo.run\",\"paths\":[\"/tmp/folder\"],\"dest\":\"/tmp\"}" | timeout 50 /usr/libexec/7zip-gui/bin/worker; test -x /tmp/demo.run; timeout 35 /tmp/demo.run x -y -o/tmp/check; test "$(cat check/folder/sub/*)" = hello; echo CLEAN_SFX_PASS; rpm -e 7zip-gui; test ! -e /usr/bin/7zip-gui; echo CLEAN_BOOT_PASS'

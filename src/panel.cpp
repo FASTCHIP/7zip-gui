@@ -188,6 +188,33 @@ void Panel::focusPathBar() {
     m_pathEdit->lineEdit()->selectAll();
 }
 
+int Panel::selectDifferences(const Panel &other) {
+    QHash<QString,Entry> peers;
+    for(int row=0;row<other.model()->rowCount();++row){
+        const auto e=other.model()->entryAt(row);
+        peers.insert(e.name,e);
+    }
+    QItemSelection ranges;
+    int count=0,start=-1;
+    for(int row=0;row<=m_model->rowCount();++row){
+        if(row<m_model->rowCount()){
+            const auto e=m_model->entryAt(row);
+            const auto it=peers.constFind(e.name);
+            if(it==peers.cend()||it->isDir!=e.isDir||(!e.isDir&&(it->size!=e.size||it->mtime!=e.mtime))){
+                if(start<0)start=row;
+                ++count;
+                continue;
+            }
+        }
+        if(start>=0){
+            ranges.select(m_model->index(start,0),m_model->index(row-1,m_model->columnCount()-1));
+            start=-1;
+        }
+    }
+    activeView()->selectionModel()->select(ranges,QItemSelectionModel::ClearAndSelect);
+    return count;
+}
+
 void Panel::focusView() {
     activeView()->setFocus();
 }

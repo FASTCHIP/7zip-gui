@@ -131,7 +131,7 @@ bool MainWindow::canModifyArchive(Panel *p) const {
     if(!p||p->property("revision").toString().isEmpty()||p->property("outer").toBool())return false;
     const auto summary=p->property("summary").toJsonObject();
     if(p->property("revision").toString().startsWith("set1:"))
-        return summary.contains("volumeBytes")&&p->property("chain").toJsonArray().isEmpty()&&!p->property("encrypted").toBool();
+        return summary.contains("volumeBytes")&&p->property("chain").toJsonArray().isEmpty();
     if(summary["volumes"].toInt(1)>1)return false;
     const auto file=p->model()->archivePath().toLower();
     const auto chain=p->property("chain").toJsonArray();
@@ -209,7 +209,7 @@ bool MainWindow::requestArchiveSecret(QJsonObject &req){
     auto *old=field("currentArchivePassword",tr("Current password:"));
     auto *fresh=change?field("newArchivePassword",tr("New password:")):nullptr;
     auto *repeat=change?field("confirmArchivePassword",tr("Confirm new password:")):nullptr;
-    if(change){
+    if(change||req.contains("setPanel")){
         auto *hint=new QLabel(tr("Repacking uses temporary unencrypted files. Use a trusted local disk and keep a backup."),&d);
         hint->setWordWrap(true);hint->setMinimumHeight(3*hint->fontMetrics().lineSpacing());form->addRow(hint);
     }
@@ -694,7 +694,7 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
                    p->property("revision").toString()==req.value("revision").toString()&&
                    p->property("chain").toJsonArray().isEmpty()&&!p->property("outer").toBool()){
                     p->setProperty("summary",result->value("summary").toObject());
-                    p->setProperty("encrypted",false);
+                    p->setProperty("encrypted",req.value("protected").toBool());
                     p->showArchive(copy,items,rev,{},p->model()->prefix());
                     Sez7::Settings::instance().trackArchive(copy);
                 }
@@ -1062,6 +1062,11 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
     sfx->addItem(tr("Standard archive"),QString());sfx->addItem("Linux x86_64 (.run)","linux");sfx->addItem("Windows (.exe, x86)","windows");
     layout->addRow(tr("Solid block:"),solid);
     if(!multi)layout->addRow(tr("Self-extracting (SFX):"),sfx);else sfx->hide();
+    auto *fast=new QComboBox(&box);fast->setObjectName("fastBytes");
+    fast->addItem(tr("Automatic"),0);
+    for(int n:{5,8,12,16,24,32,48,64,96,128,192,256,273})fast->addItem(QString::number(n),n);
+    fast->setToolTip(tr("Longer matches can improve compression but take more time."));
+    layout->addRow(tr("Word size (fast bytes):"),fast);
     auto *memory=new QLabel(&box);memory->setObjectName("compressionMemory");
     memory->setWordWrap(true);
     memory->setToolTip(tr("Estimated codec memory, not a limit. Actual use depends on the input."));
@@ -1094,6 +1099,7 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
             lastSuffix=next;name->setText(n+"."+next);
         }
         method->setEnabled(seven&&level->currentIndex());dict->setEnabled(method->isEnabled()&&method->currentText().startsWith("LZMA"));
+        fast->setEnabled(dict->isEnabled());
         level->setEnabled(fmt!="tar"&&fmt!="wim");threads->setEnabled(level->isEnabled()&&!fmt.endsWith("zst"));
         const bool volumes=aes && !sfx->currentIndex();
         volume->setEnabled(volumes);preset->setEnabled(volumes);pw->setEnabled(aes);confirm->setEnabled(aes);
@@ -1116,6 +1122,7 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
     format->setObjectName("archiveFormat");level->setObjectName("compressionLevel");
     auto current=[&]{return QJsonObject{{"format",format->currentText()},{"level",level->currentIndex()},
         {"method",method->currentText()},{"dict",dict->currentText().toInt()},{"threads",threads->value()},
+        {"fastBytes",fast->isEnabled()?fast->currentData().toInt():0},
         {"solidMiB",solid->isEnabled()?solid->currentData().toInt():-1},{"volume",volume->value()}};};
     const auto defaults=current();
     auto last=settings.compression(multi);
@@ -1125,6 +1132,7 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
         if(format->findText(fmt)<0)return;
         sfx->setCurrentIndex(0);hide->setChecked(true);show->setChecked(false);
         format->setCurrentText(fmt);
+        fast->setCurrentIndex(qMax(0,fast->findData(options["fastBytes"].toInt())));
         solid->setCurrentIndex(qMax(0,solid->findData(options["solidMiB"].toInt(-1))));
         level->setCurrentIndex(qBound(0,options["level"].toInt(5),9));
         method->setCurrentText(options["method"].toString());

@@ -453,6 +453,24 @@ int main(int argc, char **argv) {
         CHECK(read(dir.filePath("resync/mirror/note.txt"))=="after"&&!QFileInfo::exists(dir.filePath("resync/mirror/obsolete")));
         manager->hide();window.activateWindow();app.processEvents();
     }
+    {
+        auto *compare=window.findChild<QAction*>("compareFolders");CHECK(compare);
+        auto *left=window.leftPanel();
+        CHECK(dir.mkdir("left12")&&dir.mkdir("right12"));
+        for(const auto side:{QString("left12"),QString("right12")}){
+            CHECK(dir.mkdir(side+"/same")&&create(dir.filePath(side+"/"+side),"only"));
+            CHECK(create(dir.filePath(side+"/different"),side.toUtf8()));
+        }
+        CHECK(dir.mkdir("left12/type")&&create(dir.filePath("right12/type"),"file"));
+        left->navigateTo(dir.filePath("left12"));right->navigateTo(dir.filePath("right12"));app.processEvents();
+        left->selectAllItems();right->deselectAllItems();
+        right->hide();compare->trigger();CHECK(left->selectedRows().size()==4&&right->selectedRows().isEmpty());
+        right->show();app.processEvents();CHECK(right->isVisible());compare->trigger();
+        CHECK(left->selectedRows().size()==3&&right->selectedRows().size()==3);
+        for(auto *panel:{left,right})for(const auto &row:panel->selectedRows())CHECK(panel->model()->entryAt(row.row()).name!="same");
+        right->navigateTo(dir.filePath("left12"));compare->trigger();
+        CHECK(left->selectedRows().isEmpty()&&right->selectedRows().isEmpty());
+    }
     bool tuningChecked=false;
     QTimer::singleShot(85,[&]{
         auto *d=qobject_cast<QDialog*>(app.activeModalWidget());if(!d)return;
@@ -460,7 +478,8 @@ int main(int argc, char **argv) {
         auto *memory=d->findChild<QLabel*>("compressionMemory");auto *hide=d->findChild<QCheckBox*>("hideNames");
         auto *pw=d->findChild<QLineEdit*>("archivePassword");auto *dict=d->findChild<QComboBox*>("dictionaryMiB");
         auto *size=d->findChild<QSpinBox*>("volumeMiB");auto *name=d->findChild<QLineEdit*>("archiveName");
-        if(!solid||!sfx||!memory||!hide||!pw||!dict||!size||!name){d->reject();return;}
+        auto *fast=d->findChild<QComboBox*>("fastBytes");
+        if(!fast||!fast->isEnabled()||fast->findData(273)<0||!solid||!sfx||!memory||!hide||!pw||!dict||!size||!name){d->reject();return;}
         dict->setCurrentText("1");auto low=memory->text();dict->setCurrentText("16");
         pw->setText("notstored-123");solid->setCurrentIndex(solid->findData(16));sfx->setCurrentIndex(1);
         tuningChecked=!low.isEmpty()&&low!=memory->text()&&hide->isChecked()&&hide->isEnabled()&&
@@ -498,7 +517,8 @@ int main(int argc, char **argv) {
     QSettings ini(QSettings::IniFormat,QSettings::UserScope,"7zip-gui","7zip-gui");ini.sync();
     CHECK(!read(ini.fileName()).contains("notstored-123")&&!read(ini.fileName()).contains(archive.toUtf8()));
     auto &config=Sez7::Settings::instance();
-    config.setCompression(false,{{"format","7z"},{"solidMiB",64},{"hideNames",false},{"sfx","linux"},{"mode","sync"}});
+    config.setCompression(false,{{"format","7z"},{"solidMiB",64},{"fastBytes",128},{"hideNames",false},{"sfx","linux"},{"mode","sync"}});
+    CHECK(config.compression(false)["fastBytes"].toInt()==128);
     CHECK(config.compression(false)["solidMiB"].toInt()==64 && !config.compression(false).contains("hideNames")&&
           !config.compression(false).contains("mode")&&!config.compression(false).contains("sfx"));
     config.setCompression(false,{{"format","zip"},{"level",3},{"threads",2},{"volume",11},{"password","never-persist"},{"name","secret-file"}});

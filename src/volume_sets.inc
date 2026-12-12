@@ -113,9 +113,13 @@ static QByteArray volumeDigest(const List &paths){
 // source: prepare a new directory, validate it, and publish by one no-replace move.
 Obj changeVolumeSet(const Str &first,const Obj &r){
     const Str action=r.value("action").toString();
-    check(List{"edit","mkdir","create","delete","rename","add","revolume"}.contains(action)&&
-          r.value("chain").toArray().isEmpty()&&!r.value("outer").toBool()&&!r.value("protected").toBool()&&
-          !r.contains("password")&&!r.contains("newPassword")&&!r.contains("mode")&&!r.value("external").toBool(),"readonly");
+    check(List{"edit","mkdir","create","delete","rename","add","revolume","rekey"}.contains(action)&&
+          r.value("chain").toArray().isEmpty()&&!r.value("outer").toBool()&&
+          !r.contains("mode")&&!r.value("external").toBool(),"readonly");
+    const Str pw=r.value("password").toString();
+    check((!r.contains("password")&&!r.value("protected").toBool())||
+          (!pw.isEmpty()&&r.value("protected").toBool()),"readonly");
+    check((action=="rekey")==r.contains("newPassword"),"readonly");
     const auto src=NumberedSet::scan(first,true);
     const auto info=QFileInfo(first);
     check(info.canonicalFilePath()==first,"readonly");
@@ -148,10 +152,10 @@ Obj changeVolumeSet(const Str &first,const Obj &r){
     src.join(joined,qint64(limit));
     Obj result;
     {
-        Archive before;before.open(joined,{},50000);src.verifyContainer(before);
-        for(const auto &entry:before.entries)check(!entry.encrypted&&!entry.link,"readonly");
+        Archive before;before.open(joined,pw,50000);src.verifyContainer(before);
+        for(const auto &entry:before.entries)check((!entry.encrypted||!pw.isEmpty())&&!entry.link,"readonly");
         if(action=="revolume"){
-            inventory(before); // CRC, names, size ceilings and unsafe entries
+            inventory(before,pw); // CRC, names, size ceilings and unsafe entries
             result["items"]=archiveItems(before);
             result["summary"]=archiveSummary(before,src.total,1);
         }
@@ -160,7 +164,7 @@ Obj changeVolumeSet(const Str &first,const Obj &r){
     if(action!="revolume"){
         Obj inner=r;inner.remove("workspace");inner.remove("setFolder");inner.remove("volumeMiB");
         inner["paths"]=Arr{joined};inner["revision"]=revision(joined);
-        result=changeArchive(joined,inner,true,false,&sourceDirs);
+        result=changeArchive(joined,inner,true,false,&sourceDirs,true);
     }
     src.unchanged();
     const auto size=QFileInfo(joined).size();

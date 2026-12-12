@@ -915,10 +915,14 @@ void create(Obj r, List paths, Str stage, Str pw) {
     List args = {"a", "-snl", "-spd", "-sae", "-bso0", "-bsp1", "-t" + types[ext]};
     if (ext != "tar" && ext != "wim")
         args << Str("-mx=%1").arg(mx) << Str("-mmt=%1").arg(threads);
+    const int fast=r.value("fastBytes").toInt(-1);
+    check(!r.contains("fastBytes")||fast==0||(ext=="7z"&&mx&&fast>=5&&fast<=273&&
+          List{"LZMA","LZMA2"}.contains(r.value("method").toString("LZMA2"))),"format");
     if (ext == "7z" && mx) {
         Str method = r["method"].toString("LZMA2");
         check(List{"LZMA2", "LZMA", "PPMd", "BZip2"}.contains(method), "format");
         args << "-m0=" + method;
+        if(fast>0)args<<Str("-mfb=%1").arg(fast);
         if (dict && dict <= 256 && dict > 0 && method.startsWith("LZMA"))
             args << Str("-md=%1m").arg(dict);
     }

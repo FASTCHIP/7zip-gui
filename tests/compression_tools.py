@@ -20,6 +20,14 @@ with tempfile.TemporaryDirectory() as tmp:
     link=root/'link';link.symlink_to(b)
     if 'sfx' in which:
         def add(name,inputs=None,**kw):return call('add',inputs or [a,b],name=name,dest=str(dest),**kw)
+        for bad in (True,4,274,1.5,'32'):
+            add('bad.7z',fastBytes=bad,err='format')
+        add('bad.zip',fastBytes=64,err='format');add('bad.7z',method='PPMd',fastBytes=32,err='format')
+        for codec in ('LZMA','LZMA2'):
+            for fast in (5,64,273):
+                file=codec+str(fast)+'.7z';add(file,method=codec,fastBytes=fast)
+                assert sp.check_output([cli,'x','-so','--',dest/file,b.name])==b.read_bytes()
+        print('FAST BYTES OK')
         for size,blocks in [(0,2),(16,1)]:
             name=str(size)+'.7z';add(name,solidMiB=size)
             values=sp.check_output([cli,'l','-slt','--',dest/name],text=True)

@@ -357,6 +357,18 @@ void MainWindow::createMenus() {
 
     // --- Edit ---
     QMenu *edit = mb->addMenu(tr("&Edit"));
+    auto *compareFolders=addAction(edit,tr("Compare folders by metadata"),{},[this]{
+        if(!m_right->isVisible()||!m_left->model()->archivePath().isEmpty()||!m_right->model()->archivePath().isEmpty()||
+           m_left->model()->recursive()||m_right->model()->recursive())return;
+        const int left=m_left->selectDifferences(*m_right);
+        const int right=m_right->selectDifferences(*m_left);
+        statusBar()->showMessage(tr("Differences: left %1, right %2. File contents were not compared.").arg(left).arg(right));
+    });
+    compareFolders->setObjectName("compareFolders");
+    connect(edit,&QMenu::aboutToShow,this,[this,compareFolders]{
+        compareFolders->setEnabled(m_right->isVisible()&&m_left->model()->archivePath().isEmpty()&&
+            m_right->model()->archivePath().isEmpty()&&!m_left->model()->recursive()&&!m_right->model()->recursive());
+    });
     addAction(edit, tr("Select &All"), QKeySequence(), [this] { editSelectAll(); });
     addAction(edit, tr("Deselect All"), QKeySequence(), [this] { editDeselectAll(); });
     addAction(edit, tr("&Invert Selection"), QKeySequence(), [this] { editInvert(); });

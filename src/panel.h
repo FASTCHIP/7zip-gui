@@ -44,6 +44,7 @@ public:
 
     void selectAllItems();
     void deselectAllItems();
+    int selectDifferences(const Panel &other);
     void invertSelection();
     void markMatching(bool select, bool type, const QString &mask = {});
 
