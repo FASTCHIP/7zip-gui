@@ -4,6 +4,8 @@
 #include <QImage>
 #include <sys/stat.h>
 #include <sys/file.h>
+#include <dirent.h>
+#include <cerrno>
 #include <sys/xattr.h>
 #include <sys/prctl.h>
 #include <fcntl.h>
@@ -15,6 +17,8 @@
 #include "Common/MyCom.h"
 #include "7zip/Archive/IArchive.h"
 #include "7zip/IPassword.h"
+#include "7zip/ICoder.h"
+extern "C" HRESULT GetHashers(IHashers **);
 extern "C" HRESULT GetNumberOfFormats(UInt32 *);
 extern "C" HRESULT GetHandlerProperty2(UInt32, PROPID, PROPVARIANT *);
 extern "C" HRESULT CreateObject(const GUID *, const GUID *, void **);
@@ -337,6 +341,7 @@ struct Archive {
         UInt32 n = 0;
         check(GetNumberOfFormats(&n) == S_OK, "backend");
         Str ext = QFileInfo(file).suffix().toLower();
+        if(ext=="run"||ext=="exe")ext="7z"; // inspect the embedded stream; never execute inputs
         QList<UInt32> order;
         using namespace NArchive::NHandlerPropID;
         for (UInt32 i = 0; i < n; ++i) {
@@ -881,10 +886,18 @@ void filter(Str program, Str file, Str output, int level, qint64 cap, QByteArray
         throw;
     }
 }
+void legalMember(const Str &name);
 void create(Obj r, List paths, Str stage, Str pw) {
     Str name = r["name"].toString();
     leaf(name);
     Str ext = QFileInfo(name).suffix().toLower();
+    const auto sfx=r.value("sfx").toString();
+    const bool asSfx=!sfx.isEmpty();
+    check(!r.contains("sfx")||r.value("sfx").isString(),"format");
+    if(asSfx){
+        check((sfx=="linux" && ext=="run")||(sfx=="windows" && ext=="exe"),"format");
+        ext="7z";
+    }
     bool tar = name.toLower().contains(".tar.");
     QMap<Str, Str> types = {{"7z", "7z"},   {"zip", "zip"}, {"tar", "tar"},   {"wim", "wim"},
                             {"gz", "gzip"}, {"xz", "xz"},   {"bz2", "bzip2"}, {"zst", "zstd"}};
@@ -894,6 +907,10 @@ void create(Obj r, List paths, Str stage, Str pw) {
     int mx = qBound(0, r["level"].toInt(5), 9), threads = qBound(1, r["threads"].toInt(2), 64),
         dict = r["dict"].toInt(), volume = r["volume"].toInt();
     check(pw.isEmpty() || ext == "7z" || ext == "zip", "format");
+    const int solid=r.contains("solidMiB")?r.value("solidMiB").toInt(-2):-1;
+    check(solid==-1 || (ext=="7z" && mx && QList<int>{0,1,16,64,256,1024,4096}.contains(solid)),"format");
+    check(!r.contains("hideNames") || (r.value("hideNames").isBool() && ext=="7z" && !pw.isEmpty()),"format");
+    check(!asSfx || (!volume && r.value("method").toString()!="BZip2"),"format");
     check(!volume || (volume > 0 && volume <= 1048576 && (ext == "7z" || ext == "zip")), "format");
     List args = {"a", "-snl", "-spd", "-sae", "-bso0", "-bsp1", "-t" + types[ext]};
     if (ext != "tar" && ext != "wim")
@@ -905,10 +922,22 @@ void create(Obj r, List paths, Str stage, Str pw) {
         if (dict && dict <= 256 && dict > 0 && method.startsWith("LZMA"))
             args << Str("-md=%1m").arg(dict);
     }
+    if(solid>=0)args<<(solid?Str("-ms=%1m").arg(solid):Str("-ms=off"));
+    if(asSfx){
+        const Str module=QCoreApplication::applicationDirPath()+"/7zCon-"+sfx+".sfx";
+        QFile stub(module);QFileInfo info(module);
+        check(info.isFile()&&!info.isSymLink()&&info.size()>0&&info.size()<(4<<20)&&stub.open(QIODevice::ReadOnly),"backend");
+        const auto stubBytes=stub.readAll();
+        if(sfx=="windows")check(QCryptographicHash::hash(stubBytes,QCryptographicHash::Sha256).toHex()==
+            "0aee2fc9478ca520068fc758d6b21854fd9993034a045364a8991e068080706c","verify");
+        else check(stubBytes.startsWith(QByteArray::fromHex("7f454c46")),"verify");
+        for(const auto &path:paths)check(!QFileInfo(path).isSymLink(),"special");
+        args<<"-sfx"+module;
+    }
     if (volume)
         args << Str("-v%1m").arg(volume);
     if (!pw.isEmpty())
-        args << "-p" << (ext == "zip" ? "-mem=AES256" : "-mhe=on");
+        args << "-p" << (ext=="zip"?"-mem=AES256":r.value("hideNames").toBool(true)?"-mhe=on":"-mhe=off");
     QTemporaryDir tmp(stage + "/.prep-XXXXXX");
     check(tmp.isValid());
     if (tar) {
@@ -934,6 +963,22 @@ void create(Obj r, List paths, Str stage, Str pw) {
     }
     Str first = out + (volume ? ".001" : "");
     check(QFileInfo(first).isFile());
+    if(asSfx){
+        Archive verify;verify.open(first,pw,50000);
+        check(verify.format=="7z"&&!verify.entries.isEmpty(),"verify");
+        QSet<Str> sfxNames;
+        for(const auto &e:verify.entries){
+            check(!e.link && e.size>=0,"special");legalMember(e.path);
+            if(sfx!="windows")continue;
+            const auto folded=e.path.toCaseFolded();check(!sfxNames.contains(folded),"occupied");sfxNames.insert(folded);
+            for(const auto &part:e.path.split('/')){
+                static const QRegularExpression invalid(R"rx([<>:"|?*\x00-\x1f]|[. ]$|^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$))rx",QRegularExpression::CaseInsensitiveOption);
+                check(!invalid.match(part).hasMatch(),"path");
+            }
+        }
+        verify.unpack(pw,{},{},maxBytes,50000);
+        check(!::chmod(first.toUtf8(),sfx=="linux"?0700:0600));
+    }
     if (!pw.isEmpty()) {
         Archive a;
         if (!volume) {
@@ -972,6 +1017,7 @@ Obj rasterPreview(const QByteArray &bytes) {
     return {{"rgba",Str::fromLatin1(data.toBase64())},{"width",img.width()},{"height",img.height()},
             {"originalWidth",source.width()},{"originalHeight",source.height()}};
 }
+#include "measure.inc"
 #include "archive_update.inc"
 #include "recover_zip.inc"
 #include "tar_update.inc"
@@ -998,9 +1044,16 @@ Obj job(Obj r) {
         check(paths.size()==1&&!r["outer"].toBool()&&(!r.contains("chain")||r["chain"].isArray()),"readonly");
         check(!r.contains("internal")&&!r.contains("child")&&!r.contains("replacement")&&
               r["action"].toString()!="replace-child","readonly");
+        if(r.contains("mode")){
+            const auto mode=r.value("mode").toString();
+            check(List{"strict","newer","replace","sync"}.contains(mode)&&r.value("action")=="add","format");
+            if(mode!="strict")check(r.value("chain").toArray().isEmpty() && pw.isEmpty() && !r.value("protected").toBool() &&
+               List{"7z","zip"}.contains(QFileInfo(first).suffix().toLower()),"readonly");
+        }
         if(!r["chain"].toArray().isEmpty())return changeNested(first,r);
         const auto lower=first.toLower();
         if(lower.endsWith(".tar")||lower.endsWith(".tar.gz")||lower.endsWith(".tar.xz"))return changeTar(first,r);
+        if(r.contains("mode") && r.value("mode")!="strict")nestedVolumes(first);
         return changeArchive(first,r);
     }
     // Parser mode is a read-only report. Its text never becomes a filesystem path.
@@ -1012,13 +1065,8 @@ Obj job(Obj r) {
         return {{"text",Str::fromUtf8(text)}};
     }
     if (op == "compare") return compareFiles(paths);
-    if (op == "benchmark")
-        return {{"text", Str::fromUtf8(run({"b"}))}};
-    if (op == "hash") {
-        Str type = r["name"].toString().remove('-');
-        check(List{"CRC32", "MD5", "SHA1", "SHA256"}.contains(type));
-        return {{"text", Str::fromUtf8(run({"h", "-scrc" + type, "-spd", "--", first}))}};
-    }
+    if(op=="benchmark")return measureCpu(r);
+    if(op=="hash")return batchHash(paths,r.value("name").toString());
     const bool searching=op=="search";
     if(searching)check(paths.size()==1,"single");
     const bool testing = op == "test";

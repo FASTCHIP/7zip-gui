@@ -30,7 +30,17 @@ Tools → Recover ZIP to a copy rebuilds a missing ZIP32 central directory from 
 
 Drag and drop copies only. Hold the mouse until preparation completes. Exported temporary copies remain available until the window closes (128 MiB per operation; 256 MiB and 32 exports per window). Use F5 for larger or encrypted archives. Keep the application open until the receiving file manager finishes.
 
-Compression profiles save format, level, method, dictionary, threads and volume size, never passwords or file names. Separate defaults are retained for split archives and plain file splitting.
+In Add to archive, choose 7z to set the solid block to automatic, non-solid or 1, 16, 64, 256, 1024 or 4096 MiB. The codec memory estimate changes with settings. It is not measured RSS or a hard limit. With a password, 7z encrypts names by default. ZIP passwords protect data, not names.
+
+Self-extracting archives (SFX): select 7z, then Linux x86_64 (.run) or Windows x86 (.exe). The 7-Zip console module extracts but does not launch stored files. Linux needs compatible glibc and libstdc++; Windows requires support for 32-bit programs. No split output or BZip2 with SFX. Only run executables you trust. Inspect third-party files as archives instead. For SFX redistribution retain notices and provide the matching 7-Zip extractor sources from the source kit.
+
+Tools → Update archive from disk works in top-level unencrypted, single-volume ZIP and 7z archives. Add missing files and update older ones by modification time (seconds), or replace all matching files. Folder sync mirrors only the existing subfolder matching the selected disk folder at the current archive location. Missing items are removed from that archive folder only after confirmation; disk files are never deleted. Normal drag and drop never replaces entries.
+
+File → Calculate checksum works on up to 1024 local regular files. Choose CRC-32, CRC-64, MD5, SHA-1, SHA-256, SHA-384, SHA-512, SHA3-256, BLAKE2sp or XXH64. The lower pane shows the full digest for the selected row. Copy report includes full paths.
+
+Tools → Benchmark runs one LZMA pass with the chosen threads and maximum dictionary. The table shows throughput, CPU usage and MIPS for compression and decompression. Choose a row to compare both ratings in the chart. The second tab contains the engine output. Pause or cancel via Ctrl+J.
+
+Compression profiles save format, level, method, dictionary, threads, solid block and volume sizes, never passwords or file names. Separate defaults are retained for split archives and plain file splitting.
 
 Ctrl+J opens Operations. Pause/resume includes subprocesses; cancel also works while paused. Up to 16 tests, hashes and benchmarks can wait in a queue. Rates and estimates refer to the current stage if progress is available. The ≈ symbol indicates a rate estimated from percentages. No recovery after restart. Desktop menu jobs run in separate processes.
 

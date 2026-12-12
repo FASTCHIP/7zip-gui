@@ -18,7 +18,11 @@
 #include <QTreeView>
 #include <QListView>
 #include <QListWidget>
+#include <QTableWidget>
+#include <QProgressBar>
 #include <QKeyEvent>
+#include <QMessageBox>
+#include <QFileDialog>
 #include <QLabel>
 #include <QTimer>
 #include "mainwindow.h"
@@ -364,6 +368,63 @@ int main(int argc, char **argv) {
         d->accept();
     });
     imagePoll.start(40);imgPanel->openSelected();CHECK(waitUntil([&]{return imageOK;}));imagePoll.stop();
+    auto *bench=window.findChild<QAction*>("benchmarkAction");
+    auto *hashAction=window.findChild<QAction*>("checksumSHA-512");
+    CHECK(bench && hashAction && window.findChild<QAction*>("archiveUpdateMode"));
+    {
+        CHECK(dir.mkdir("mirror"));const auto folder=dir.filePath("mirror");
+        CHECK(create(folder+"/note.txt","before") && create(folder+"/obsolete","old"));
+        const auto target=dir.filePath("sync.zip");CHECK(SevenZZ::createArchive(target,{folder},{},{},&err));
+        CHECK(QFile::remove(folder+"/obsolete")&&QFile::remove(folder+"/note.txt")&&create(folder+"/note.txt","after"));
+        const auto originalSync=read(target);auto *sync=window.findChild<QAction*>("archiveUpdateMode");
+        imgPanel->navigateTo(target);CHECK(waitUntil([&]{return imgPanel->model()->archivePath()==target;}));
+        for(int pass=0;pass<2;++pass){
+            imgPanel->focusView();app.processEvents();bool confirmed=false,correct=false;int stage=0;
+            QTimer prompts;
+            QObject::connect(&prompts,&QTimer::timeout,&window,[&]{
+                auto *d=qobject_cast<QDialog*>(app.activeModalWidget());if(!d)return;
+                if(auto *mode=d->findChild<QComboBox*>("updateMode")){
+                    mode->setCurrentIndex(mode->findData("sync"));stage=1;
+                    if(qEnvironmentVariableIsSet("ABOUT_SHOT_DIR"))d->grab().save(qEnvironmentVariable("ABOUT_SHOT_DIR")+"/update10.png");
+                    d->accept();return;
+                }
+                if(auto *pick=qobject_cast<QFileDialog*>(d)){
+                    if(stage==1){pick->setDirectory(folder);stage=2;return;}
+                    QMetaObject::invokeMethod(pick,"accept");return;
+                }
+                if(auto *ask=qobject_cast<QMessageBox*>(d)){
+                    correct=ask->defaultButton()==ask->button(QMessageBox::No)&&ask->text().contains("mirror/obsolete");
+                    confirmed=true;
+                    if(qEnvironmentVariableIsSet("ABOUT_SHOT_DIR"))d->grab().save(qEnvironmentVariable("ABOUT_SHOT_DIR")+"/confirm10.png");
+                    if(!correct)ask->reject();else ask->button(pass?QMessageBox::Yes:QMessageBox::No)->click();
+                }
+            });
+            prompts.start(120);sync->trigger();
+            const bool ended=waitUntil([&]{return confirmed&&!manager->property("activeCount").toInt();});prompts.stop();
+            CHECK(ended&&correct&&(pass?(read(target)!=originalSync):(read(target)==originalSync)));
+        }
+        CHECK(dir.mkdir("resync")&&SevenZZ::extract(target,dir.filePath("resync"),{},&err));
+        CHECK(read(dir.filePath("resync/mirror/note.txt"))=="after"&&!QFileInfo::exists(dir.filePath("resync/mirror/obsolete")));
+        manager->hide();window.activateWindow();app.processEvents();
+    }
+    bool tuningChecked=false;
+    QTimer::singleShot(85,[&]{
+        auto *d=qobject_cast<QDialog*>(app.activeModalWidget());if(!d)return;
+        auto *solid=d->findChild<QComboBox*>("solidMiB");auto *sfx=d->findChild<QComboBox*>("sfxTarget");
+        auto *memory=d->findChild<QLabel*>("compressionMemory");auto *hide=d->findChild<QCheckBox*>("hideNames");
+        auto *pw=d->findChild<QLineEdit*>("archivePassword");auto *dict=d->findChild<QComboBox*>("dictionaryMiB");
+        auto *size=d->findChild<QSpinBox*>("volumeMiB");auto *name=d->findChild<QLineEdit*>("archiveName");
+        if(!solid||!sfx||!memory||!hide||!pw||!dict||!size||!name){d->reject();return;}
+        dict->setCurrentText("1");auto low=memory->text();dict->setCurrentText("16");
+        pw->setText("notstored-123");solid->setCurrentIndex(solid->findData(16));sfx->setCurrentIndex(1);
+        tuningChecked=!low.isEmpty()&&low!=memory->text()&&hide->isChecked()&&hide->isEnabled()&&
+            !size->isEnabled()&&name->text().endsWith(".run")&&solid->currentData()==16;
+        sfx->setCurrentIndex(2);tuningChecked&=name->text().endsWith(".exe");
+        if(qEnvironmentVariableIsSet("ABOUT_SHOT_DIR"))d->grab().save(qEnvironmentVariable("ABOUT_SHOT_DIR")+"/compression10.png");
+        d->reject();
+    });
+    auto *tunePanel=window.leftPanel();tunePanel->navigateTo(dir.filePath("in"));tunePanel->selectAllItems();tunePanel->focusView();app.processEvents();
+    bar->actions().first()->trigger();CHECK(tuningChecked);
     bool profileOK=false;
     QTimer::singleShot(100,[&]{
         auto *dlg=qobject_cast<QDialog*>(app.activeModalWidget());if(!dlg)return;
@@ -391,6 +452,9 @@ int main(int argc, char **argv) {
     QSettings ini(QSettings::IniFormat,QSettings::UserScope,"7zip-gui","7zip-gui");ini.sync();
     CHECK(!read(ini.fileName()).contains("notstored-123")&&!read(ini.fileName()).contains(archive.toUtf8()));
     auto &config=Sez7::Settings::instance();
+    config.setCompression(false,{{"format","7z"},{"solidMiB",64},{"hideNames",false},{"sfx","linux"},{"mode","sync"}});
+    CHECK(config.compression(false)["solidMiB"].toInt()==64 && !config.compression(false).contains("hideNames")&&
+          !config.compression(false).contains("mode")&&!config.compression(false).contains("sfx"));
     config.setCompression(false,{{"format","zip"},{"level",3},{"threads",2},{"volume",11},{"password","never-persist"},{"name","secret-file"}});
     config.setCompression(true,{{"format","7z"},{"volume",123}});config.setSplitSize(321);
     CHECK(config.compression(false)["volume"].toInt()==11 && config.compression(true)["volume"].toInt()==123);
@@ -443,6 +507,35 @@ int main(int argc, char **argv) {
         wait.restart();while(manager->property("activeCount").toInt()&&wait.elapsed()<8000)app.processEvents(QEventLoop::AllEvents,20);
         CHECK(read(secured)!=original&&engine({"t","--",secured},"new-rc9")&&!engine({"t","--",secured},"previous-rc9"));
         ini.sync();CHECK(!read(ini.fileName()).contains("previous-rc9")&&!read(ini.fileName()).contains("new-rc9"));
+    }
+    {
+        left->navigateTo(dir.filePath("in"));left->focusView();app.processEvents();
+        left->deselectAllItems();left->markMatching(true,false,"* 1.txt");CHECK(left->selectedRows().size()==2);
+        bool hashed=false;QTimer poll;
+        QObject::connect(&poll,&QTimer::timeout,&window,[&]{
+            auto *d=app.activeModalWidget();if(!d)return;
+            auto *table=d->findChild<QTableWidget*>("checksumTable");if(!table)return;
+            hashed=table->rowCount()==2 && table->item(0,2)->text().size()==128;
+            if(qEnvironmentVariableIsSet("ABOUT_SHOT_DIR"))d->grab().save(qEnvironmentVariable("ABOUT_SHOT_DIR")+"/hashes10.png");
+            d->close();
+        });
+        poll.start(40);hashAction->trigger();CHECK(waitUntil([&]{return hashed;}));poll.stop();
+        bool measured=false,configured=false;QTimer finishPoll;
+        QObject::connect(&finishPoll,&QTimer::timeout,&window,[&]{
+            auto *d=qobject_cast<QDialog*>(app.activeModalWidget());if(!d)return;
+            auto *size=d->findChild<QComboBox*>("benchDictionary");
+            if(size && !configured){
+                size->setCurrentIndex(0);d->findChild<QSpinBox*>("benchThreads")->setValue(1);
+                configured=true;d->accept();return;
+            }
+            auto *table=d->findChild<QTableWidget*>("benchmarkTable");if(!table)return;
+            measured=table->rowCount()==1&&table->item(0,1)->text().toInt()>0&&d->findChildren<QProgressBar*>().size()>=2;
+            if(qEnvironmentVariableIsSet("ABOUT_SHOT_DIR"))d->grab().save(qEnvironmentVariable("ABOUT_SHOT_DIR")+"/benchmark10.png");
+            d->accept();
+        });
+        finishPoll.start(60);bench->trigger();wait.restart();
+        while(!measured && wait.elapsed()<35000)app.processEvents(QEventLoop::AllEvents,40);
+        finishPoll.stop();CHECK(configured&&measured);
     }
     for (const auto &lang : {QByteArray("ru"), QByteArray("en")}) {
         qputenv("SEZ7_LANG", lang);

@@ -11,6 +11,7 @@
 *.qm binary
 *.xz binary
 *.sig binary
+*.sfx binary
 third_party/runtime-x86_64 binary
 analysis/ export-ignore
 resources/ export-ignore

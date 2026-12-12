@@ -94,6 +94,28 @@ static Str updateParent(const Str &file,const Obj &r){
     return path;
 }
 
+// Enumerating a mirror source must fail closed: QDir::entryList() cannot
+// distinguish an empty folder from some read errors. Reject unrepresentable names.
+static List sourceNames(const Str &path){
+    const int fd=::open(path.toUtf8(),O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC|O_RDONLY);
+    check(fd>=0,"path");
+    DIR *raw=::fdopendir(fd);
+    if(!raw){::close(fd);check(false,"path");}
+    auto closeDir=[](DIR *d){::closedir(d);};
+    std::unique_ptr<DIR,decltype(closeDir)> handle(raw,closeDir);
+    List result;
+    for(;;){
+        errno=0;auto *entry=::readdir(raw);
+        if(!entry){check(errno==0,"path");break;}
+        const QByteArray bytes(entry->d_name);
+        if(bytes=="."||bytes=="..")continue;
+        const auto name=Str::fromUtf8(bytes);
+        check(name.toUtf8()==bytes,"path");check(result.size()<50000,"limit");
+        result.append(name);
+    }
+    return result;
+}
+
 // Internal modes are C++ call-site capabilities, never JSON options. The
 // coordinator may only bypass the publication handshake for a private copy.
 Obj changeArchive(const Str &file,const Obj &r,bool internal=false,bool child=false) {
@@ -148,6 +170,13 @@ Obj changeArchive(const Str &file,const Obj &r,bool internal=false,bool child=fa
     verifyInputs();
     Manifest expected;
     QSet<Str> explicitDirs;
+    const Str mode=r.value("mode").toString("strict");
+    const bool merge=mode!="strict";
+    QMap<Str,qint64> times;
+    QMap<Str,Stamp> dirs;
+    int added=0,replaced=0,removed=0,skipped=0;
+    List removedSample;
+    const auto checkDirs=[&]{for(auto it=dirs.cbegin();it!=dirs.cend();++it)check(it.value().matches(it.key()),"changed");};
     {
         Archive before;
         before.open(copy,pw,50000,type=="tar");
@@ -155,6 +184,7 @@ Obj changeArchive(const Str &file,const Obj &r,bool internal=false,bool child=fa
         for (const auto &entry : before.entries)
             if (entry.folder)
                 explicitDirs.insert(entry.path);
+        if(merge)for(const auto &e:before.entries)times.insert(e.path,e.mtime);
         expected=inventory(before,pw);
         if(rekey){
             // Re-encrypt from scratch in the private workspace. An in-place
@@ -247,24 +277,35 @@ Obj changeArchive(const Str &file,const Obj &r,bool internal=false,bool child=fa
             List sources = strings(r["sources"]);
             check(!sources.isEmpty() && sources.size() <= 4096, "limit");
             qint64 remaining = maxBytes;
-            QMap<Str, Stamp> dirs;
+            QSet<Str> seen;
+            const Str scope=prefix+bn(sources.first());
+            if(mode=="sync")check(sources.size()==1 && QFileInfo(sources.first()).isDir() &&
+                                  expected.value(scope)==directoryMark,"single");
             std::function<void(Str, Str)> stageSource = [&](Str src, Str key) {
                 legalMember(key);
-                check(!expected.contains(key), "occupied");
+                check(!seen.contains(key),"occupied");seen.insert(key);check(seen.size()<=50000,"limit");
+                const bool present=expected.contains(key);
+                check(!present||merge,"occupied");
                 struct stat stat {};
                 check(!::lstat(src.toUtf8(), &stat), "path");
                 check(src != file && src != tmp.path() && (S_ISDIR(stat.st_mode) || S_ISREG(stat.st_mode)),
                       "special");
+                check(!present || (S_ISDIR(stat.st_mode)==(expected.value(key)==directoryMark)),"occupied");
                 if (S_ISDIR(stat.st_mode)) {
-                    check(!below(file, src) && ::access(src.toUtf8(), R_OK | X_OK) == 0, "path");
+                    check(src!="/"&&!below(file, src) && ::access(src.toUtf8(), R_OK | X_OK) == 0, "path");
                     dirs[src] = Stamp{stat};
-                    reserveNode(expected, key, directoryMark);
+                    if(!present)++added;
+                    reserveNode(expected,key,directoryMark,true);
                     check(QDir().mkpath(base + "/" + key));
-                    for (const auto &child : children(src))
+                    for (const auto &child : sourceNames(src))
                         stageSource(src + "/" + child, key + "/" + child);
                     return;
                 }
-                check(remember(src) && stat.st_size <= remaining, "limit");
+                check(remember(src),"changed");
+                if(present && mode=="newer" && qint64(stat.st_mtim.tv_sec)<=times.value(key)){
+                    ++skipped;return;
+                }
+                check(stat.st_size>=0 && stat.st_size<=remaining,"limit");
                 ensureSpace(base, stat.st_size);
                 remaining -= stat.st_size;
                 QFile in, out(base + "/" + key);
@@ -283,7 +324,8 @@ Obj changeArchive(const Str &file,const Obj &r,bool internal=false,bool child=fa
                 }
                 check(out.flush());
                 out.setFileTime(QFileInfo(src).lastModified(), QFileDevice::FileModificationTime);
-                reserveNode(expected, key, sha.result());
+                if(present){++replaced;expected.remove(key);}else ++added;
+                reserveNode(expected,key,sha.result());
             };
             for (auto src : sources) {
                 check(!src.contains(QChar(0)) && QFileInfo(src).isAbsolute() &&
@@ -292,8 +334,33 @@ Obj changeArchive(const Str &file,const Obj &r,bool internal=false,bool child=fa
                 Str key = prefix + bn(src);
                 stageSource(src, key);
             }
-            for (auto it = dirs.cbegin(); it != dirs.cend(); ++it)
-                check(it.value().matches(it.key()), "changed");
+            checkDirs();
+            if(mode=="sync"){
+                // Only exact descendants of the selected root may be removed.
+                // The expected manifest independently checks the engine's selection.
+                const auto under=scope+"/";
+                List deletions;int argBytes=0;
+                for(auto it=expected.begin();it!=expected.end();){
+                    const Str key=it.key();
+                    if(!key.startsWith(under)||seen.contains(key)){++it;continue;}
+                    if(it.value()!=directoryMark||explicitDirs.contains(key)){
+                        if(removedSample.size()<8)removedSample.append(key);
+                        ++removed;
+                    }
+                    const auto parent=key.left(key.lastIndexOf('/'));
+                    if(seen.contains(parent)){
+                        argBytes+=key.toUtf8().size()+1;
+                        check(argBytes<=524288&&deletions.size()<8192,"limit");
+                        deletions.append(key);
+                    }
+                    it=expected.erase(it);
+                }
+                if(!deletions.isEmpty()){
+                    verifyInputs();
+                    run(List{"d","-ssc","-spd","-bso0","-bsp0","-t"+type,"--",copy}+deletions,{},base);
+                }
+            }
+            if(merge && !added && !replaced && !removed)check(false,"unchanged");
         } else {
             const Str key = op == "edit" ? members.first() : prefix + name;
             if (op == "edit") {
@@ -344,10 +411,15 @@ Obj changeArchive(const Str &file,const Obj &r,bool internal=false,bool child=fa
           !fchmod(result.handle(), st.st_mode & 0777) && !fsync(result.handle()));
     const auto checkedCopy=revision(copy);
     if(!internal){
-        send({{"ready",true}});
+        Obj notice{{"ready",true}};
+        if(merge){
+            notice["added"]=added;notice["replaced"]=replaced;notice["removed"]=removed;
+            notice["skipped"]=skipped;notice["sample"]=Arr::fromStringList(removedSample);
+        }
+        send(notice);
         check(receive()["commit"].toBool(),"cancel");
     }
-    verifyInputs();
+    verifyInputs();checkDirs();
     check(inputs.value(file).matches(file) && revision(copy)==checkedCopy,"changed");
     check(!::rename(copy.toUtf8(), file.toUtf8()), "io");
     if(internal)inputs.remove(file);

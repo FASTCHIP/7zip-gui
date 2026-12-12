@@ -88,7 +88,7 @@ bool SevenZZ::isAvailable() {
 }
 
 bool SevenZZ::isArchivePath(const QString &path) {
-    static const char *const exts[] = {".7z", ".zip", ".rar", ".tar", ".gz", ".tgz",
+    static const char *const exts[] = {".7z", ".zip", ".run", ".exe", ".rar", ".tar", ".gz", ".tgz",
                                        ".bz2", ".xz", ".zst", ".lzma", ".tbz2",
                                        ".cpio", ".ar", ".deb", ".rpm", ".iso",
                                        ".fat", ".ntfs", ".ext4", ".vhd", ".dmg",

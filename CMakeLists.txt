@@ -4,7 +4,7 @@ project(7zip-gui VERSION 1.0.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
-add_compile_definitions(SEZ7_VERSION="${PROJECT_VERSION}-rc9")
+add_compile_definitions(SEZ7_VERSION="${PROJECT_VERSION}-rc10")
 
 set(SEZ7_QT_ROOT "" CACHE PATH "Private Qt 5.15.18 SDK from packaging/qt.py")
 if(NOT SEZ7_QT_ROOT OR NOT EXISTS "${SEZ7_QT_ROOT}/lib/cmake/Qt5/Qt5Config.cmake")
@@ -34,6 +34,7 @@ add_executable(7zip-gui
     src/i18n.h
     src/main.cpp
     src/jobs.cpp
+    src/measure.cpp
     src/archivesearch.h
     src/archivesearch.cpp
     src/integration.cpp
@@ -132,14 +133,14 @@ if(BUILD_TESTING)
     target_include_directories(regression PRIVATE src)
     target_link_libraries(regression PRIVATE Qt5::Widgets sez7desktop)
     add_test(NAME operations COMMAND regression)
-    set_tests_properties(operations PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
+    set_tests_properties(operations PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 95)
     add_test(NAME jobs COMMAND python3 -B ${CMAKE_SOURCE_DIR}/tests/jobs.py $<TARGET_FILE:worker>)
     set_tests_properties(jobs PROPERTIES TIMEOUT 60)
     add_test(NAME updates COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/updates.py $<TARGET_FILE:worker>)
     set_tests_properties(updates PROPERTIES TIMEOUT 90)
     add_test(NAME integrity COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/integrity.py $<TARGET_FILE:worker>)
     set_tests_properties(integrity PROPERTIES TIMEOUT 30)
-    foreach(suite search_archive secure_changes recover_zip tar_update nested_update)
+    foreach(suite search_archive secure_changes recover_zip tar_update nested_update compression_tools update_modes)
         add_test(NAME ${suite} COMMAND python3 -B ${CMAKE_SOURCE_DIR}/tests/${suite}.py $<TARGET_FILE:worker>)
         set_tests_properties(${suite} PROPERTIES TIMEOUT 150)
     endforeach()

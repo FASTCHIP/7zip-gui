@@ -165,6 +165,9 @@ void MainWindow::buildCentral() {
                 if(writable){
                     menu.addSeparator();
                     item(tr("Add files to archive"),"add");
+                    if(chain.isEmpty()&&!panel->property("encrypted").toBool()&&
+                        QStringList{"zip","7z"}.contains(QFileInfo(archive).suffix().toLower()))
+                        item(tr("Update archive from disk…"),"refreshFromDisk");
                     item(tr("Create Folder")+"\tF7","mkdir");
                     item(tr("Create File")+"\tShift+F4","create");
                     if(rows.size()==1)item(tr("Rena&me")+"\tF2","rename");
@@ -177,7 +180,8 @@ void MainWindow::buildCentral() {
                    panel->model()->entryAt(rows.first().row()).internalPath!=entry.internalPath)return;
                 const auto verb=selected->data().toString();
                 m_active=panel;
-                if(verb=="open")panel->openSelected();
+                if(verb=="refreshFromDisk")archiveUpdateMode();
+                else if(verb=="open")panel->openSelected();
                 else if(verb=="preview")previewMember(panel,entry.internalPath);
                 else if(verb=="copy")transfer(false);
                 else archiveAction(panel,verb);
@@ -336,9 +340,8 @@ void MainWindow::createMenus() {
               [this] { fileProperties(); })->setObjectName("archivePropertiesAction");
     addAction(file,tr("Comme&nt..."),{},[this]{ fileUtility("comment"); })->setObjectName("commentAction");
     QMenu *checksum = file->addMenu(tr("Calculate checksum"));
-    for (const QString &name : {QStringLiteral("CRC-32"), QStringLiteral("MD5"),
-                                QStringLiteral("SHA-1"), QStringLiteral("SHA-256")}) {
-        addAction(checksum, name, QKeySequence(), [this, name] { fileChecksum(name); });
+    for(const auto &name:QStringList{"CRC-32","CRC-64","MD5","SHA-1","SHA-256","SHA-384","SHA-512","SHA3-256","BLAKE2sp","XXH64"}){
+        addAction(checksum,name,{},[this,name]{fileChecksum(name);})->setObjectName("checksum"+name);
     }
     addAction(file,tr("Di&ff"),{},[this]{ fileUtility("compare"); })->setObjectName("compareAction");
     file->addSeparator();
@@ -497,6 +500,7 @@ void MainWindow::createMenus() {
     QMenu *tools = mb->addMenu(tr("&Tools"));
     addAction(tools,tr("Search in archive…"),QKeySequence::Find,[this]{findInArchive();})->setObjectName("findInArchive");
     addAction(tools,tr("Recover ZIP to a copy…"),QKeySequence(),[this]{recoverZipCopy();})->setObjectName("recoverZip");
+    addAction(tools,tr("Update archive from disk…"),{},[this]{archiveUpdateMode();})->setObjectName("archiveUpdateMode");
     addAction(tools,tr("Change archive password…"),QKeySequence(),[this]{
         archiveAction(activePanel(),"rekey");
     })->setObjectName("changeArchivePassword");
@@ -505,7 +509,7 @@ void MainWindow::createMenus() {
     addAction(tools,tr("Desktop integration…"),QKeySequence(Qt::CTRL+Qt::ALT+Qt::Key_I),
               [this]{desktopIntegration();})->setObjectName("desktopIntegration");
     addAction(tools, tr("&Options..."), QKeySequence(), [this] { toolsOptions(); })->setObjectName("optionsAction");
-    addAction(tools, tr("&Benchmark"), QKeySequence(), [this] { toolsBenchmark(); });
+    addAction(tools,tr("&Benchmark"),{},[this]{toolsBenchmark();})->setObjectName("benchmarkAction");
 
     // --- Help ---
     QMenu *help = mb->addMenu(tr("&Help"));
@@ -960,10 +964,6 @@ void MainWindow::toolsOptions() {
     if (settings.uiScalePercent() != oldScale)
         QMessageBox::information(this, tr("Options"), tr("UI scale applies after restart."));
     statusBar()->showMessage(tr("Options saved"));
-}
-
-void MainWindow::toolsBenchmark() {
-    startJob({{"op", "benchmark"}, {"paths", QJsonArray{"/"}}});
 }
 
 void MainWindow::helpContents() {

@@ -108,6 +108,9 @@ private:
     void toolsOptions();
     void desktopIntegration();
     void toolsBenchmark();
+    void benchmarkReport(const QJsonObject &result);
+    void checksumReport(const QJsonObject &result);
+    void archiveUpdateMode();
     void helpContents();
     void helpAbout();
 

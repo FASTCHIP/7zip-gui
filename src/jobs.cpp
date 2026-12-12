@@ -513,7 +513,24 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
             const auto obj = QJsonDocument::fromJson(proc->readLine()).object();
             if (obj.contains("progress")) dlg->report(obj);
             else if (obj.value("ready").toBool()) {
-                dlg->setPendingInput(true);proc->write(line({{"commit",!dlg->isCancelled()}}));
+                dlg->setPendingInput(true);
+                bool commit=!dlg->isCancelled();
+                if(commit && obj.contains("replaced")){
+                    QString details=tr("Add: %1   Replace: %2   Remove: %3   Skip: %4")
+                        .arg(obj["added"].toInt()).arg(obj["replaced"].toInt()).arg(obj["removed"].toInt()).arg(obj["skipped"].toInt());
+                    if(obj["removed"].toInt()){
+                        details+="\n\n"+tr("Removed from the archive only:");
+                        for(const auto &item:obj["sample"].toArray())details+="\n"+item.toString().left(160);
+                        if(obj["removed"].toInt()>obj["sample"].toArray().size())details+="\n…";
+                    }
+                    QMessageBox ask(QMessageBox::Question,tr("Confirm archive update"),details+"\n\n"+tr("Apply the verified changes?"),
+                                    QMessageBox::Yes|QMessageBox::No,this);
+                    ask.setTextFormat(Qt::PlainText);ask.setDefaultButton(QMessageBox::No);
+                    ask.button(QMessageBox::Yes)->setText(tr("Apply"));
+                    ask.button(QMessageBox::No)->setText(tr("Cancel"));
+                    commit=ask.exec()==QMessageBox::Yes;
+                }
+                proc->write(line({{"commit",commit&&!dlg->isCancelled()}}));
             }
             else if (obj.contains("conflict")) {
                 dlg->setPendingInput(true);
@@ -575,6 +592,7 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
             }
         } else if (!ok && error!="cancel" && !cancelled) {
             const QHash<QString,QString> messages = {
+                {"unchanged",tr("No newer or missing files. The archive was not changed.")},
                 {"query",tr("Enter a search query.")},{"truncated",tr("A ZIP record is incomplete. No copy was created.")},
                 {"password",tr("Incorrect password or damaged archive.")},
                 {"readonly",tr("This archive cannot be changed safely. Extract it to a new folder instead.")},
@@ -654,7 +672,9 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
                 QDialog dlg(this);dlg.setWindowTitle(tr("Open Inside #"));dlg.resize(720,520);
                 auto *layout=new QVBoxLayout(&dlg);auto *view=new QPlainTextEdit(&dlg);view->setReadOnly(true);
                 view->setPlainText(result->value("text").toString());layout->addWidget(view);dlg.exec();
-            } else if (result->contains("text")) notice(this,result->value("text").toString(),false);
+            } else if(op=="hash")checksumReport(*result);
+            else if(op=="benchmark")benchmarkReport(*result);
+            else if (result->contains("text")) notice(this,result->value("text").toString(),false);
             if(op=="compare"){
                 auto offset=result->value("offset").toString();
                 notice(this,offset=="-1"?tr("Files are identical."):tr("First differing byte (offset): %1").arg(offset),false);
@@ -837,6 +857,76 @@ void MainWindow::toolAdd() {
     else archiveAction(p,"add");
 }
 
+void MainWindow::archiveUpdateMode(){
+    if(m_jobs){m_manager->display(true);return;}
+    auto *panel=activePanel();const auto file=panel->model()->archivePath();
+    const auto rev=panel->property("revision").toString();const auto prefix=panel->model()->prefix();
+    if(!canModifyArchive(panel)||!panel->property("chain").toJsonArray().isEmpty()||panel->property("encrypted").toBool()||
+       !QStringList{"7z","zip"}.contains(QFileInfo(file).suffix().toLower())){
+        notice(this,tr("Open an unencrypted single-volume ZIP or 7z archive first."));return;
+    }
+    QDialog d(this);d.setWindowTitle(tr("Update archive from disk…"));d.setMinimumWidth(495);
+    auto *form=new QFormLayout(&d);
+    auto *location=new QLabel(panel->archiveLabel()+"/"+prefix,&d);location->setTextFormat(Qt::PlainText);location->setWordWrap(true);
+    form->addRow(location);
+    auto *mode=new QComboBox(&d);mode->setObjectName("updateMode");
+    mode->addItem(tr("Add new files and update older copies"),"newer");
+    mode->addItem(tr("Add and replace matching files"),"replace");
+    mode->addItem(tr("Synchronize one folder"),"sync");
+    form->addRow(tr("Mode:"),mode);
+    auto *folder=new QCheckBox(tr("Select a folder instead of files"),&d);form->addRow(folder);
+    auto *hint=new QLabel(&d);hint->setWordWrap(true);hint->setMinimumHeight(4*hint->fontMetrics().lineSpacing());form->addRow(hint);
+    auto change=[=]{
+        const auto method=mode->currentData().toString();
+        const bool sync=method=="sync";
+        if(sync)folder->setChecked(true);
+        folder->setEnabled(!sync);
+        hint->setText(sync?tr("Only the matching folder in the archive will mirror the disk folder. Entries absent on disk will be removed after confirmation."):
+            method=="newer"?tr("Files with an equal or older modification time are skipped. No entries are deleted."):
+            tr("Matching files are replaced regardless of modification time. Other entries are kept."));
+    };
+    connect(mode,QOverload<int>::of(&QComboBox::currentIndexChanged),&d,change);change();
+    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&d);
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("Select…"));buttons->button(QDialogButtonBox::Cancel)->setText(tr("Cancel"));
+    form->addRow(buttons);connect(buttons,&QDialogButtonBox::accepted,&d,&QDialog::accept);
+    connect(buttons,&QDialogButtonBox::rejected,&d,&QDialog::reject);
+    if(d.exec()!=QDialog::Accepted)return;
+    QStringList sources;
+    if(folder->isChecked()){
+        const auto dir=QFileDialog::getExistingDirectory(this,tr("Select folder"),panel->currentPath(),QFileDialog::ShowDirsOnly|QFileDialog::DontResolveSymlinks);
+        if(dir.isEmpty())return;
+        sources.append(dir);
+    }else sources=QFileDialog::getOpenFileNames(this,tr("Add files to archive"),panel->currentPath());
+    if(sources.isEmpty()||panel->model()->archivePath()!=file||panel->property("revision").toString()!=rev||
+       panel->model()->prefix()!=prefix||!panel->property("chain").toJsonArray().isEmpty())return;
+    startJob({{"op","update"},{"action","add"},{"mode",mode->currentData().toString()},
+              {"paths",QJsonArray{file}},{"sources",QJsonArray::fromStringList(sources)},{"prefix",prefix},{"revision",rev}});
+}
+
+// Approximate codec workspace for the selected settings, not measured RSS.
+// Derived from the pinned SDK dictionary, match-finder, chunk and buffer rules.
+static QPair<qint64,qint64> memoryEstimate(QString fmt,QString method,int level,int dictionary,int threads){
+    constexpr qint64 MiB=1LL<<20;
+    if(fmt.startsWith("tar."))fmt=fmt.mid(4);
+    if(fmt=="tar")return {1,1};
+    if(fmt!="7z"&&fmt!="zip"&&fmt!="xz"&&fmt!="bz2"&&fmt!="gz")return {-1,-1};
+    if(!level&&(fmt=="7z"||fmt=="zip"))return {1,1};
+    if(fmt=="zip"||fmt=="gz")return {fmt=="zip"&&threads>1?68LL*threads:4LL,2};
+    if(fmt=="bz2"||(fmt=="7z"&&method=="BZip2"))return {10LL*threads,7};
+    if(fmt=="7z"&&method=="PPMd"){auto mem=((1LL<<(level+19))+MiB-1)/MiB+2;return {mem,mem};}
+    if(fmt=="xz"){method="LZMA2";dictionary=0;}
+    const qint64 dict=dictionary?dictionary*MiB:1LL<<(level<=4?level*2+16:qMin(28,level+20));
+    const bool paired=level>=5&&threads>=2;
+    const auto hash=qMax<qint64>(level<5?262144:65536,dict>=(32*MiB)?dict/4:dict/2);
+    const qint64 coder=hash*4+dict*(level<5?4:8)+(paired?8:2)*MiB;
+    const auto chunks=method=="LZMA"?1:qMax(1,threads/(paired?2:1));
+    const qint64 block=qBound<qint64>(MiB,dict*4,256*MiB);
+    qint64 working=chunks==1?coder+(dict+65536+(paired?MiB:0))*3/2:
+                     (coder+block)*chunks+(chunks+chunks/8+1)*block;
+    if(fmt=="7z"&&level==9)working+=29*MiB;
+    return {(working+MiB-1)/MiB,(dict+MiB-1)/MiB+2};
+}
+
 void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb) {
     if(m_jobs){statusBar()->showMessage(tr("Wait for the operation or cancel it first."));return;}
     if (paths.isEmpty()) { statusBar()->showMessage(tr("Select files to add")); if(cli) qApp->exit(2); return; }
@@ -853,7 +943,7 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
         }
     }
     bool multi=verb=="add-volume";
-    QDialog box(this);box.setMinimumWidth(655);
+    QDialog box(this);box.setMinimumWidth(750);
     box.setWindowTitle(multi?tr("Split archive into volumes…"):tr("Add to archive"));
     auto *layout = new QFormLayout(&box);
     auto &settings=Sez7::Settings::instance();
@@ -869,7 +959,7 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
     row->addWidget(profiles,1);row->addWidget(saveProfile);row->addWidget(removeProfile);
     layout->addRow(row);
     auto *name = new QLineEdit(suggest(verb=="add-zip"?"zip":"7z"),&box);
-    name->selectAll();
+    name->selectAll();name->setObjectName("archiveName");
     layout->addRow(tr("Archive name:"),name);
     auto *format = new QComboBox(&box);
     format->addItems({"7z","zip","tar","wim","gz","bz2","xz","zst","tar.gz","tar.bz2","tar.xz","tar.zst","lz4","br","lz","tar.lz4","tar.br","tar.lz"});
@@ -886,6 +976,19 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
     layout->addRow(tr("Dictionary (MiB, 0 = auto):"),dict);
     auto *threads = new QSpinBox(&box);threads->setRange(1,64);threads->setValue(qBound(1,QThread::idealThreadCount(),8));
     layout->addRow(tr("Threads:"),threads);
+    dict->setObjectName("dictionaryMiB");threads->setObjectName("compressionThreads");
+    auto *solid=new QComboBox(&box);solid->setObjectName("solidMiB");
+    solid->addItem(tr("Automatic"),-1);solid->addItem(tr("Non-solid"),0);
+    for(int size:{1,16,64,256,1024,4096})solid->addItem(QString::number(size)+tr(" MiB"),size);
+    auto *sfx=new QComboBox(&box);sfx->setObjectName("sfxTarget");
+    sfx->setToolTip(tr("7z console extractor. No automatic launch of files. Not available for split volumes or BZip2."));
+    sfx->addItem(tr("Standard archive"),QString());sfx->addItem("Linux x86_64 (.run)","linux");sfx->addItem("Windows (.exe, x86)","windows");
+    layout->addRow(tr("Solid block:"),solid);
+    if(!multi)layout->addRow(tr("Self-extracting (SFX):"),sfx);else sfx->hide();
+    auto *memory=new QLabel(&box);memory->setObjectName("compressionMemory");
+    memory->setWordWrap(true);
+    memory->setToolTip(tr("Estimated codec memory, not a limit. Actual use depends on the input."));
+    layout->addRow(tr("Estimated memory:"),memory);
     QComboBox *preset=nullptr;
     auto *volume=partSize(layout,&box,!multi,&preset);
     if(multi){volume->setFocus();volume->selectAll();}
@@ -893,29 +996,59 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
     for (auto *field : {pw,confirm}) { field->setEchoMode(QLineEdit::Password); field->setMaxLength(240); }
     layout->addRow(tr("AES-256 password (optional):"),pw);
     layout->addRow(tr("Confirm password:"),confirm);
+    pw->setObjectName("archivePassword");confirm->setObjectName("passwordConfirmation");
+    auto *hide=new QCheckBox(tr("Encrypt file names (7z)"),&box);hide->setChecked(true);hide->setObjectName("hideNames");
+    auto *show=new QCheckBox(tr("Show password"),&box);show->setObjectName("showPassword");
+    auto *privacy=new QHBoxLayout;privacy->addWidget(hide);privacy->addStretch(1);privacy->addWidget(show);layout->addRow(privacy);
+    connect(show,&QCheckBox::toggled,&box,[=](bool visible){
+        for(auto *field:{pw,confirm})field->setEchoMode(visible?QLineEdit::Normal:QLineEdit::Password);
+    });
+    auto extension=[&](){return sfx->currentIndex()==1?QString("run"):sfx->currentIndex()==2?QString("exe"):format->currentText();};
+    QString lastSuffix=format->currentText();
     auto update = [&]{
         auto fmt=format->currentText(); bool seven=fmt=="7z", aes=seven||fmt=="zip";
+        bool compress=seven&&level->currentIndex();
+        const bool canSfx=!multi && seven && (!compress||method->currentText()!="BZip2") && volume->value()==0;
+        if(!canSfx && sfx->currentIndex()!=0){QSignalBlocker g(sfx);sfx->setCurrentIndex(0);}
+        sfx->setEnabled(canSfx);solid->setEnabled(compress);
+        const auto next=extension();
+        if(lastSuffix!=next){
+            auto n=name->text();if(n.endsWith("."+lastSuffix,Qt::CaseInsensitive))n.chop(lastSuffix.size()+1);
+            lastSuffix=next;name->setText(n+"."+next);
+        }
         method->setEnabled(seven&&level->currentIndex());dict->setEnabled(method->isEnabled()&&method->currentText().startsWith("LZMA"));
         level->setEnabled(fmt!="tar"&&fmt!="wim");threads->setEnabled(level->isEnabled()&&!fmt.endsWith("zst"));
-        volume->setEnabled(aes);preset->setEnabled(aes);pw->setEnabled(aes);confirm->setEnabled(aes);
-        if(!aes){pw->clear();confirm->clear();volume->setValue(0);}
+        const bool volumes=aes && !sfx->currentIndex();
+        volume->setEnabled(volumes);preset->setEnabled(volumes);pw->setEnabled(aes);confirm->setEnabled(aes);
+        show->setEnabled(aes);hide->setEnabled(seven&&!pw->text().isEmpty());
+        if(!seven||pw->text().isEmpty())hide->setChecked(true);
+        if(!aes){show->setChecked(false);pw->clear();confirm->clear();volume->setValue(0);}
+        if(!seven && !pw->text().isEmpty() && fmt=="zip")hide->setToolTip(tr("ZIP encrypts data, not file names."));
+        else hide->setToolTip(QString());
+        auto estimate=memoryEstimate(fmt,method->currentText(),level->currentIndex(),dict->isEnabled()?dict->currentText().toInt():0,threads->value());
+        memory->setText(estimate.first<0?tr("Not available for this codec"):tr("Pack: ~%1 MiB   ·   Unpack: ~%2 MiB").arg(estimate.first).arg(estimate.second));
     };
-    connect(format,&QComboBox::currentTextChanged,&box,[&,prev=format->currentText()](QString fmt)mutable{
-        auto n=name->text();if(n.endsWith("."+prev,Qt::CaseInsensitive))n.chop(prev.size()+1);
-        name->setText(n+"."+fmt);prev=fmt;update();});
+    connect(format,&QComboBox::currentTextChanged,&box,update);
+    connect(volume,QOverload<int>::of(&QSpinBox::valueChanged),&box,update);
+    connect(threads,QOverload<int>::of(&QSpinBox::valueChanged),&box,update);
+    connect(dict,&QComboBox::currentTextChanged,&box,update);
+    connect(pw,&QLineEdit::textChanged,&box,update);
+    connect(sfx,QOverload<int>::of(&QComboBox::currentIndexChanged),&box,update);
     connect(method,&QComboBox::currentTextChanged,&box,update);
     connect(level,QOverload<int>::of(&QComboBox::currentIndexChanged),&box,update);update();
     format->setObjectName("archiveFormat");level->setObjectName("compressionLevel");
     auto current=[&]{return QJsonObject{{"format",format->currentText()},{"level",level->currentIndex()},
         {"method",method->currentText()},{"dict",dict->currentText().toInt()},{"threads",threads->value()},
-        {"volume",volume->value()}};};
+        {"solidMiB",solid->isEnabled()?solid->currentData().toInt():-1},{"volume",volume->value()}};};
     const auto defaults=current();
     auto last=settings.compression(multi);
     if(last.isEmpty())last=defaults;
     auto apply=[&](const QJsonObject &options){
         auto fmt=options["format"].toString();
         if(format->findText(fmt)<0)return;
+        sfx->setCurrentIndex(0);hide->setChecked(true);show->setChecked(false);
         format->setCurrentText(fmt);
+        solid->setCurrentIndex(qMax(0,solid->findData(options["solidMiB"].toInt(-1))));
         level->setCurrentIndex(qBound(0,options["level"].toInt(5),9));
         method->setCurrentText(options["method"].toString());
         dict->setCurrentText(QString::number(options["dict"].toInt()));
@@ -967,24 +1100,22 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
     connect(buttons,&QDialogButtonBox::accepted,&box,[&]{
         if (pw->text()!=confirm->text()) { notice(&box,tr("Passwords do not match")); return; }
         if (!validLeaf(name->text().trimmed())) { notice(&box,tr("Invalid name")); return; }
+        if(hide->isEnabled()&&!hide->isChecked()&&QMessageBox::question(&box,tr("Encryption"),
+              tr("File names will be visible without a password. Continue?"),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
         box.accept();
     });
     if (!box.exec()) { if(cli) qApp->exit(2); return; }
     settings.setCompression(multi,current());
     QString filename = name->text().trimmed();
-    if(!filename.endsWith("."+format->currentText(),Qt::CaseInsensitive)) filename+="."+format->currentText();
-    startJob({{"op","add"},{"paths",QJsonArray::fromStringList(paths)},
-              {"dest",cli ? QFileInfo(paths.first()).absolutePath() : activePanel()->currentPath()},
-              {"name",filename},{"level",level->currentIndex()},{"method",method->currentText()},
-              {"dict",dict->isEnabled()?dict->currentText().toInt():0},{"threads",threads->value()},
-              {"volume",volume->value()},{"password",pw->text()}},nullptr,cli);
+    if(!filename.endsWith("."+extension(),Qt::CaseInsensitive))filename+="."+extension();
+    QJsonObject req=current();req["op"]="add";req["paths"]=QJsonArray::fromStringList(paths);
+    req["dest"]=dest;req["name"]=filename;req["password"]=pw->text();
+    if(!dict->isEnabled())req["dict"]=0;
+    if(!method->isEnabled())req.remove("method");
+    if(hide->isEnabled())req["hideNames"]=hide->isChecked();
+    if(sfx->currentIndex())req["sfx"]=sfx->currentData().toString();
+    startJob(req,nullptr,cli);
     pw->clear(); confirm->clear();
-}
-
-void MainWindow::fileChecksum(const QString &type) {
-    const auto fi = firstSelectedInfo();
-    if (!fi.isFile()) { statusBar()->showMessage(tr("Select a file")); return; }
-    startJob({{"op","hash"},{"paths",QJsonArray{fi.absoluteFilePath()}},{"name",type}});
 }
 
 void MainWindow::cliRun(const QString &verb,const QStringList &args) {

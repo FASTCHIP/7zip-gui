@@ -1,0 +1,87 @@
+"""Only launch the extractor made from the pinned console stub, with inert fixtures."""
+from pathlib import Path
+import sys,hashlib,os,subprocess as sp,tempfile,json,re,secrets
+worker=Path(sys.argv[1]).resolve();cli=worker.with_name('7zz')
+which=sys.argv[2:] or ['sfx','hash','bench']
+secret=secrets.token_hex(12)
+def call(op,paths,err=None,**options):
+    data=json.dumps(dict(op=op,paths=list(map(str,paths)),**options))+'\n'+json.dumps({'action':'cancel'})+'\n'
+    p=sp.run([worker],input=data,text=True,capture_output=True,timeout=110)
+    assert secret not in p.stdout+p.stderr
+    events=[json.loads(x) for x in p.stdout.splitlines()];r=events[-1]
+    if err:assert p.returncode==1 and r.get('error') in err.split(),(op,err,r.get('error'))
+    else:assert not p.returncode and r.get('done'),(op,r.get('error'),p.returncode)
+    return r
+
+def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+with tempfile.TemporaryDirectory() as tmp:
+    root=Path(tmp);src=root/'src';src.mkdir();dest=root/'out';dest.mkdir()
+    a=src/'Тест [1].txt';b=src/'two.txt';empty=src/'empty';empty.touch();a.write_bytes(b'abc');b.write_bytes(b'123456789')
+    link=root/'link';link.symlink_to(b)
+    if 'sfx' in which:
+        def add(name,inputs=None,**kw):return call('add',inputs or [a,b],name=name,dest=str(dest),**kw)
+        for size,blocks in [(0,2),(16,1)]:
+            name=str(size)+'.7z';add(name,solidMiB=size)
+            values=sp.check_output([cli,'l','-slt','--',dest/name],text=True)
+            assert f'Blocks = {blocks}\n' in values,values[-300:]
+        for osname,ext,magic,stub in [('linux','run',b'\x7fELF','7zCon-linux.sfx'),('windows','exe',b'MZ','7zCon-windows.sfx')]:
+            name='bundle.'+ext;add(name,sfx=osname,solidMiB=16);archive=dest/name
+            raw=archive.read_bytes();prefix=worker.with_name(stub).read_bytes()
+            assert raw.startswith(magic) and raw.startswith(prefix) and raw[len(prefix):len(prefix)+6]==bytes.fromhex('377abcaf271c')
+            assert bool(archive.stat().st_mode & 0o111)==(osname=='linux')
+            assert {v['path'] for v in call('list',[archive])['items']}=={a.name,b.name}
+            out=root/osname;out.mkdir()
+            cmd=[archive,'x','-y'] if osname=='linux' else [cli,'x','-t7z','-y','--',archive]
+            sp.run(cmd,cwd=out,stdout=sp.DEVNULL,check=True,timeout=10)
+            assert (out/a.name).read_bytes()==a.read_bytes() and (out/b.name).read_bytes()==b.read_bytes()
+            call('test',[archive]);print('SFX OK',osname,digest(archive))
+        invalid=src/'name?.txt';invalid.write_bytes(b'wrong name')
+        add('bad.exe',inputs=[invalid],sfx='windows',err='path')
+        assert not (dest/'bad.exe').exists()
+        protected=dest/'private.run'
+        add(protected.name,password=secret,sfx='linux',hideNames=True)
+        call('list',[protected],err='password');call('test',[protected],password=secret)
+        for hide in (False,True):
+            name=str(hide)+'.7z';add(name,password=secret,hideNames=hide)
+            if hide:call('list',[dest/name],err='password')
+            else:assert call('list',[dest/name])['items'][0]['encrypted']
+            call('test',[dest/name],password=secret)
+            call('test',[dest/name],password='wrong',err='password backend')
+        for name,kw in [('x.run',dict(sfx='linux',volume=1)),('x.exe',dict(sfx='windows',method='BZip2')),
+                        ('x.run',dict(sfx='windows')),('x.exe',dict(sfx='other')),('x.7z',dict(solidMiB=True)),
+                        ('x.zip',dict(solidMiB=16)),('x.7z',dict(solidMiB=7)),('x.zip',dict(hideNames=True)),
+                        ('x.run',dict(sfx='linux',inputs=[link]))]:
+            add(name,err='format path special readonly',**kw);assert not (dest/name).exists()
+        assert not list(dest.glob('.7zip-*'))
+        print('OPTIONS OK: verified Solid blocks, encrypted headers, invalid combinations')
+    if 'hash' in which:
+        literal=src/'literal *.txt';literal.write_bytes(os.urandom(262147))
+        paths=[a,b,empty,literal]
+        for algo in ['CRC-32','CRC-64','MD5','SHA-1','SHA-256','SHA-384','SHA-512','SHA3-256','BLAKE2sp','XXH64']:
+            res=call('hash',paths,name=algo);rows=res['digests'];assert len(rows)==len(paths) and res['algorithm']==algo
+            key=algo if algo=='SHA3-256' else algo.replace('-','')
+            for p,row in zip(paths,rows):
+                value=sp.check_output([cli,'h','-ba','-scrc'+key,'-spd','--',p],text=True).split()[0].upper()
+                assert row==dict(path=str(p),size=p.stat().st_size,digest=value),(algo,row,value)
+                if algo.startswith('SHA'):
+                    h=hashlib.new('sha3_256' if key=='SHA3-256' else key.lower(),p.read_bytes()).hexdigest()
+                    assert h.upper()==value
+            print('HASH OK',algo,len(paths))
+        call('hash',[a,link],name='SHA-256',err='path special')
+        call('hash',[a,src],name='SHA-256',err='path special')
+        call('hash',[a],name='unknown',err='format')
+        call('hash',[a]*1025,name='CRC-32',err='limit')
+    if 'bench' in which:
+        for opt in [dict(threads=0),dict(threads=65),dict(dictLog=17),dict(dictLog=28),dict(threads=True),dict(dictLog=20.5)]:
+            call('benchmark',[root],err='format limit',**opt)
+        for nt in (1,2) if (os.cpu_count() or 1)>1 else (1,):
+            res=call('benchmark',[root],threads=nt,dictLog=19)
+            raw=res['text'];rows=res['rows'];assert [v['log'] for v in rows]==[18,19]
+            assert res['threads']==nt and res['memoryMiB']>0
+            for row in rows:
+                record=next(line for line in raw.splitlines() if line.strip().startswith(str(row['log'])+':'))
+                ints=list(map(int,re.findall(r'\d+',record)))
+                assert ints[1:]==row['compress']+row['decompress'] and min(ints)>0
+            total=list(map(int,re.findall(r'\d+',next(s for s in raw.splitlines() if s.startswith('Tot:')))))
+            assert total[-1]==res['mips'] and total[0]==res['usage']
+            print('BENCH OK',nt,'threads:',res['mips'],'MIPS',res['usage'],'% CPU')
