@@ -116,6 +116,8 @@ int main(int argc, char **argv) {
             if(!d)return;
             auto *text=d->findChild<QPlainTextEdit*>("archivePreview");
             viewed=text && text->isReadOnly() && text->toPlainText()=="hello";
+            if(viewed && qEnvironmentVariableIsSet("ABOUT_SHOT_DIR"))
+                d->grab().save(qEnvironmentVariable("ABOUT_SHOT_DIR")+"/preview.png");
             d->reject();
         });
         poll.start(25);

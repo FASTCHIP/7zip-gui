@@ -2,6 +2,8 @@
 
 F9 toggles the second panel. Tab switches panels. Enter opens an item, Backspace goes up. Ctrl+PgDn opens as archive. Shift+Enter opens folders and archives in a separate window.
 
+Inside an archive use Enter or F3 on one file for a read-only preview without launching another program. Limit: 1 MiB per file. UTF-8 is plain text; binary data is hexadecimal (first 64 KiB).
+
 Edit → Select accepts semicolon-separated masks, e.g. *.txt;*.md. Select by type matches the current extension or all directories.
 
 F5 copies local items or extracts selected entries. F6 moves local items. Cancellation does not roll back completed operations.
