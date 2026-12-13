@@ -1,9 +1,17 @@
 """Build-time only: stage relocatable private Qt runtime and optional host menus."""
 from pathlib import Path
-import shutil, subprocess, sys, os, hashlib, tarfile
+import shutil, subprocess, sys, os, hashlib, tarfile, re
 from qt import inputs, MODULES, FLAGS, sha, VERSION
 build,root=map(lambda p:Path(p).resolve(),sys.argv[1:3])
 source=Path(__file__).resolve().parents[1]
+app_match=re.search(r'add_compile_definitions\(SEZ7_VERSION="([^"]+)"',(source/'CMakeLists.txt').read_text())
+if not app_match: raise SystemExit('Missing SEZ7_VERSION in CMakeLists.txt')
+app_version=app_match.group(1)
+placeholder=re.search(r'\$\{(\w+)\}',app_version)
+if placeholder:
+    cache={line.split('=',1)[0].split(':')[0]:line.split('=',1)[1] for line in (build/'CMakeCache.txt').read_text().splitlines() if '=' in line and not line.startswith(('#','/'))}
+    app_version=app_version.replace('${'+placeholder.group(1)+'}',cache.get('CMAKE_'+placeholder.group(1),''))
+if '$' in app_version or not app_version: raise SystemExit('Unresolved app version')
 portable='--appimage' in sys.argv
 if 'BUILD_TESTING:BOOL=OFF' not in (build/'CMakeCache.txt').read_text().splitlines():
     raise SystemExit('Bundle requires -DBUILD_TESTING=OFF')
@@ -106,7 +114,7 @@ if portable:
     runtime=(source/'third_party/runtime-x86_64').read_bytes()
     if hashlib.sha256(runtime).hexdigest()!='617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46':
         raise SystemExit('Unexpected AppImage runtime digest')
-    image=root.parent/'7zip-gui-1.0.0-rc12-x86_64.AppImage'
+    image=root.parent/f'7zip-gui-{app_version}-x86_64.AppImage'
     image.write_bytes(runtime)
     subprocess.run(['mksquashfs',str(root),str(image),'-offset',str(len(runtime)),'-noappend','-comp','zstd','-Xcompression-level','19','-b','1M','-processors','2','-all-root','-no-progress'],check=True)
     with image.open("r+b") as f: f.write(runtime)
