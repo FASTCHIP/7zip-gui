@@ -165,14 +165,14 @@ void MainWindow::findInArchive(){
     auto current=[=]{return panel->model()->archivePath()==file && panel->property("revision").toString()==rev &&
         panel->property("chain").toJsonArray()==chain && panel->property("outer").toBool()==outer;};
     connect(search,&ArchiveSearch::requested,search,[=](QJsonObject fields){
-        if(m_jobs||!current()){search->setBusy(false);return;}
+        if(m_jobs||!current()){search->searchFailed();return;}
         fields["op"]="search";fields["ticket"]=ticket;fields["paths"]=QJsonArray{file};
         fields["revision"]=rev;fields["chain"]=chain;fields["outer"]=outer;
         startJob(fields);
     });
     connect(this,&MainWindow::archiveSearchFinished,search,[=](const QString &id,const QJsonObject &result,bool ok){
         if(id!=ticket)return;
-        if(ok&&current())search->setResults(result);else search->setBusy(false);
+        if(ok&&current())search->setResults(result);else search->searchFailed();
     });
     connect(search,&ArchiveSearch::chosen,search,[=](const QString &path,bool folder){
         if(!current()||!panel->revealMember(path,folder))statusBar()->showMessage(tr("Source changed during operation."));
@@ -763,7 +763,10 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
     QPointer<ArchiveSearch> search;
     if(op=="search"){
         for(auto *dialog:findChildren<ArchiveSearch*>())if(dialog->property("ticket").toString()==req.value("ticket").toString())search=dialog;
-        if(search)connect(search,&QDialog::rejected,proc,[proc]{if(proc->state()==QProcess::Running)proc->terminate();});
+        if(search){
+            connect(search.data(),&ArchiveSearch::stopRequested,dlg,&JobRow::cancel);
+            connect(search.data(),&QDialog::rejected,dlg,&JobRow::cancel);
+        }
     }
     const bool tried = !req.value("password").toString().isEmpty();
     QByteArray payload = line(req);

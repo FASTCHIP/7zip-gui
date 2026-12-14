@@ -12,8 +12,8 @@ class QPushButton;
 class QShowEvent;
 
 // Standalone search over the open container. The dialog never runs work
-// itself: it emits requested({query,content,caseSensitive,wildcard}) and
-// renders the parent's {matches:[{path,folder,size}],skipped,truncated} reply.
+// itself: it emits requested({query,content,caseSensitive,wildcard,cursor?}) and
+// renders the parent's {matches:[{path,folder,size}],skipped,truncated,next?} reply.
 // Member paths are shown as plain text and kept verbatim in the item data;
 // nothing from a member is interpreted as markup.
 class ArchiveSearch final : public QDialog {
@@ -22,14 +22,19 @@ public:
     explicit ArchiveSearch(QWidget *parent = nullptr);
     // Renders one finished reply. Calling it ends the busy state.
     void setResults(const QJsonObject &result);
-    void setBusy(bool value);
+    void searchFailed();
 signals:
     void requested(QJsonObject fields);
+    void stopRequested();
     void chosen(QString path, bool folder);
 protected:
     void showEvent(QShowEvent *event) override;
 private:
-    void submit();
+    void submit(bool append=false);
+    QString nextCursor;
+    bool appending = false;
+    QPushButton *more;
+    void setBusy(bool value);
     void clearResults();
     void updateStatus();
     void activate(QListWidgetItem *item);

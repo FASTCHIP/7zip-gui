@@ -308,6 +308,50 @@ int main(int argc, char **argv) {
         while(!ok()&&wait.elapsed()<4500)app.processEvents(QEventLoop::AllEvents,25);
         return ok();
     };
+    {
+        CHECK(dir.mkdir("pages"));
+        const auto zip=dir.filePath("pages.zip");
+        bool created=true;
+        for(int i=0;i<1001;++i){
+            const auto path=QString("pages/запись-%1.txt").arg(i,4,10,QChar('0'));
+            if(!create(dir.filePath(path),"test")){created=false;break;}
+        }
+        CHECK(created&&SevenZZ::createArchive(zip,{dir.filePath("pages")},"zip",{},&err));
+        right->navigateTo(zip);
+        CHECK(waitUntil([&]{return right->model()->archivePath()==zip;}));
+        right->focusView();app.processEvents();window.findChild<QAction*>("findInArchive")->trigger();app.processEvents();
+        auto *d=app.activeModalWidget();CHECK(d&&d->objectName()=="archiveSearch");
+        auto *q=d->findChild<QLineEdit*>("searchQuery");
+        auto *run=d->findChild<QPushButton*>("searchRun");
+        auto *more=d->findChild<QPushButton*>("searchMore");
+        auto *list=d->findChild<QListWidget*>("searchResults");
+        CHECK(q&&run&&list&&more&&!more->isVisible());
+        q->setText("запись-");run->click();CHECK(waitUntil([&]{return run->isEnabled();}));
+        CHECK(list->count()==1000&&more->isVisible());
+        q->setText("запись-1");CHECK(!more->isVisible()&&list->count()==0);
+        q->setText("запись-");run->click();CHECK(waitUntil([&]{return run->isEnabled();}));
+        CHECK(more->isVisible()&&more->isEnabled());
+        if(qEnvironmentVariableIsSet("ABOUT_SHOT_DIR")){
+            CHECK(d->grab().save(qEnvironmentVariable("ABOUT_SHOT_DIR")+"/pages.png"));
+        }
+        auto *cancelSearch=d->findChild<QPushButton*>("searchClose");CHECK(cancelSearch);
+        more->click();CHECK(!more->isEnabled()&&!run->isEnabled());
+        const bool canCancel=cancelSearch->text()==QStringLiteral("Отмена");
+        if(canCancel)cancelSearch->click();
+        CHECK(waitUntil([&]{return run->isEnabled();}));CHECK(canCancel);
+        CHECK(d->isVisible()&&list->count()==0&&!more->isVisible()&&!manager->property("activeCount").toInt());
+        run->click();CHECK(waitUntil([&]{return run->isEnabled();}));
+        CHECK(more->isVisible()&&list->count()==1000);more->click();
+        CHECK(waitUntil([&]{return run->isEnabled();}));
+        CHECK(list->count()==1001&&!more->isVisible()&&list->currentRow()==1000);
+        const auto last=list->currentItem()->data(Qt::UserRole).toString();
+        CHECK(last.endsWith("запись-1000.txt"));
+        QKeyEvent enter(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
+        list->setFocus();QApplication::sendEvent(list,&enter);app.processEvents();
+        CHECK(!app.activeModalWidget()&&right->selectedRows().size()==1&&
+              right->model()->entryAt(right->selectedRows().first().row()).internalPath==last);
+        right->navigateTo(archive);CHECK(waitUntil([&]{return right->model()->archivePath()==archive;}));
+    }
     // --- built-in editor find / replace ---
     {
         const QString original=QString::fromUtf8("альфа\nбета\nальфа");

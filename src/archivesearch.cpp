@@ -93,6 +93,11 @@ ArchiveSearch::ArchiveSearch(QWidget *parent) : QDialog(parent) {
     closeButton->setAutoDefault(false);
     closeButton->setDefault(false);
     auto *footer = new QHBoxLayout;
+    more = new QPushButton(tr("Show more"), this);
+    more->setObjectName(QStringLiteral("searchMore"));
+    more->setAutoDefault(false);
+    more->hide();
+    footer->addWidget(more);
     footer->addStretch(1);
     footer->addWidget(closeButton);
     box->addLayout(footer);
@@ -102,9 +107,11 @@ ArchiveSearch::ArchiveSearch(QWidget *parent) : QDialog(parent) {
     setTabOrder(content, wildcard);
     setTabOrder(wildcard, caseSensitive);
     setTabOrder(caseSensitive, results);
-    setTabOrder(results, closeButton);
+    setTabOrder(results, more);
+    setTabOrder(more, closeButton);
 
-    connect(run, &QPushButton::clicked, this, &ArchiveSearch::submit);
+    connect(run, &QPushButton::clicked, this, [this]{submit();});
+    connect(more, &QPushButton::clicked, this, [this]{submit(true);});
     auto reset=[this]{
         if(busy)return;
         clearResults();searched=false;updateStatus();
@@ -123,8 +130,12 @@ ArchiveSearch::ArchiveSearch(QWidget *parent) : QDialog(parent) {
         reset();
     });
     connect(content,&QCheckBox::toggled,this,[this](bool){syncOptions();});
-    connect(query, &QLineEdit::returnPressed, this, &ArchiveSearch::submit);
-    connect(closeButton, &QPushButton::clicked, this, &QDialog::reject);
+    connect(query, &QLineEdit::returnPressed, this, [this]{submit();});
+    connect(closeButton, &QPushButton::clicked, this, [this]{
+        if (!busy) { reject(); return; }
+        closeButton->setEnabled(false);
+        emit stopRequested();
+    });
     // Enter on the focused row and double-click both arrive here once.
     connect(results, &QListWidget::itemActivated, this, &ArchiveSearch::activate);
     auto *find = new QShortcut(QKeySequence::Find, this);
@@ -143,17 +154,19 @@ void ArchiveSearch::showEvent(QShowEvent *event) {
     query->selectAll();
 }
 
-void ArchiveSearch::submit() {
+void ArchiveSearch::submit(bool append) {
     if (busy) return;
     if (query->text().trimmed().isEmpty()) {
         status->setText(tr("Enter a search query."));
         query->setFocus(Qt::OtherFocusReason);
         return;
     }
-    // A new request must never leave the previous reply activatable.
-    clearResults();
+    if (append && (nextCursor.isEmpty() || content->isChecked())) return;
+    if (!append) clearResults();
+    appending = append;
     setBusy(true);
     QJsonObject fields;
+    if (append) fields.insert(QStringLiteral("cursor"), nextCursor);
     fields.insert(QStringLiteral("query"), query->text());
     fields.insert(QStringLiteral("content"), content->isChecked());
     fields.insert(QStringLiteral("caseSensitive"), caseSensitive->isChecked());
@@ -166,6 +179,9 @@ void ArchiveSearch::setBusy(bool value) {
     query->setReadOnly(value);
     syncOptions();
     run->setEnabled(!value);
+    more->setEnabled(!value);
+    closeButton->setEnabled(true);
+    closeButton->setText(value ? tr("Cancel") : tr("Close"));
     if (value) status->setText(tr("Searching..."));
     else updateStatus();
 }
@@ -177,13 +193,26 @@ void ArchiveSearch::syncOptions() {
 }
 
 void ArchiveSearch::clearResults() {
+    nextCursor.clear();
+    appending = false;
+    more->hide();
     results->clear();
     skipped = 0;
     truncated = false;
 }
 
-void ArchiveSearch::setResults(const QJsonObject &result) {
+void ArchiveSearch::searchFailed() {
+    // A cancelled or stale continuation must not leave the old list activatable.
     clearResults();
+    searched = false;
+    setBusy(false);
+    status->setText(tr("Search stopped. Run the search again."));
+}
+
+void ArchiveSearch::setResults(const QJsonObject &result) {
+    if (!appending) clearResults();
+    const int first = results->count();
+    appending = false;
     const QJsonArray matches = result.value(QStringLiteral("matches")).toArray();
     for (const QJsonValue &value : matches) {
         const QJsonObject entry = value.toObject();
@@ -201,11 +230,14 @@ void ArchiveSearch::setResults(const QJsonObject &result) {
     }
     skipped = result.value(QStringLiteral("skipped")).toInt();
     truncated = result.value(QStringLiteral("truncated")).toBool();
+    nextCursor = result.value(QStringLiteral("next")).toString();
+    more->setVisible(truncated && !content->isChecked() && !nextCursor.isEmpty());
     searched = true;
     // Results always end the pending request; the parent may still call
     // setBusy(false) afterwards without changing what is shown.
     setBusy(false);
-    results->setCurrentRow(results->count() > 0 ? 0 : -1);
+    results->setCurrentRow(results->count() > first ? first : -1);
+    if (results->currentItem()) results->scrollToItem(results->currentItem());
     updateStatus();
     if (results->count() > 0 && !query->hasFocus())
         results->setFocus(Qt::OtherFocusReason);
@@ -225,7 +257,8 @@ void ArchiveSearch::updateStatus() {
     QStringList parts;
     parts << (results->count() > 0 ? tr("Matches: %1").arg(results->count()) : tr("No matches."));
     if (skipped > 0) parts << tr("Skipped: %1").arg(skipped);
-    if (truncated) parts << tr("Results truncated.");
+    if (truncated && nextCursor.isEmpty()) parts << tr("Results truncated.");
+    if (skipped && content->isChecked()) parts << tr("Some entries were too large, linked, binary or not UTF-8.");
     status->setText(parts.join(QStringLiteral("  ·  ")));
 }
 

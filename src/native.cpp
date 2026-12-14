@@ -452,7 +452,7 @@ struct Archive {
             entries.append(e);
         }
     }
-    Obj search(const Obj &r,const Str &pw,qint64 cap){
+    Obj search(const Obj &r,const Str &pw,qint64 cap,const Str &source){
         ArchiveFinder f;
         f.query=r["query"].toString();
         check(!f.query.trimmed().isEmpty() && f.query.size()<=256 && !f.query.contains(QChar(0)) &&
@@ -466,15 +466,32 @@ struct Archive {
             check(!content,"query");
             f.mask=f.query.toUcs4();
         }
+        // The cursor points at the first unreported matching entry, not a
+        // count of hits. Bind it to the exact container, query and revision.
+        const auto cursorAt=[&](int i){
+            const Arr key{source,r["paths"].toArray(),r["chain"].toArray(),r["outer"].toBool(),
+                          f.query,r["caseSensitive"].toBool(),r["wildcard"].toBool(),i};
+            const auto payload=QJsonDocument(key).toJson(QJsonDocument::Compact);
+            return Str::number(i)+":"+Str::fromLatin1(QCryptographicHash::hash(payload,QCryptographicHash::Sha256).toHex());
+        };
+        int start=0;
+        if(r.contains("cursor")){
+            const auto token=r["cursor"].toString();
+            const int sep=token.indexOf(':');
+            check(!content&&sep>0&&sep<=6&&token.size()==sep+65,"query");
+            bool valid=false;start=token.left(sep).toInt(&valid);
+            check(valid&&start>=1000&&start<200000,"query");
+            check(token==cursorAt(start)&&start<entries.size()&&f.nameMatches(entries.at(start)),"changed");
+        }
         QVector<UInt32> indices;
         const auto budget=qMin(cap,ArchiveFinder::scanLimit);
         qint64 left=budget;
-        for(int i=0;i<entries.size();++i){
+        for(int i=start;i<entries.size();++i){
             check(true);
             const auto &e=entries.at(i);
             if(!content){
                 if(f.nameMatches(e))f.match(e);
-                if(f.truncated)break;
+                if(f.truncated){auto page=f.result();page["next"]=cursorAt(i);return page;}
                 continue;
             }
             if(e.folder)continue;
@@ -1304,7 +1321,10 @@ Obj job(Obj r) {
     const bool numbered=numberedArchive(first)&&(searching||viewing||testing||op=="extract"||op=="list");
     NumberedSet volumes;
     if(numbered)volumes=NumberedSet::scan(first,true);
-    if(r.contains("revision"))check((numbered?volumes.token:revision(first))==r["revision"].toString(),"changed");
+    const Str sourceRevision=(searching||r.contains("revision"))?(numbered?volumes.token:revision(first)):Str();
+    if(r.contains("revision"))check(sourceRevision==r["revision"].toString(),"changed");
+    QCryptographicHash searchIdentity(QCryptographicHash::Sha256);
+    if(searching)searchIdentity.addData(sourceRevision.toUtf8());
     const auto verifyRead=[&]{if(numbered)volumes.unchanged();else verifyInputs();};
     QTemporaryDir temp;
     check(temp.isValid());
@@ -1384,6 +1404,7 @@ Obj job(Obj r) {
                 if (!exists(file))
                     break;
                 check(remember(file), "path");
+                if(searching)searchIdentity.addData(";"+revision(file).toUtf8());
                 QFile in(file);
                 check(!QFileInfo(file).isSymLink() && QFileInfo(file).isFile() &&
                       in.open(QIODevice::ReadOnly));
@@ -1475,7 +1496,8 @@ Obj job(Obj r) {
         verifyRead();
         }
         if(searching){
-            auto result=inner->search(r,pw,cap);verifyRead();return result;
+            auto result=inner->search(r,pw,cap,Str::fromLatin1(searchIdentity.result().toHex()));
+            verifyRead();return result;
         }
         if (viewing) {
             QByteArray bytes;
