@@ -28,7 +28,7 @@ Editing is limited to 16 GiB joined and 50,000 entries, with a separate unpacked
 
 Enter the current password for protected sets. All nonempty files must be encrypted with the same password. Changing it creates a new copy. The old password still opens the original. Repacking may use unencrypted temporary files; use a trusted disk.
 
-For 7z LZMA or LZMA2, select a word size from 5 to 273 fast bytes or keep Automatic. Larger values may slow compression.
+For 7z LZMA or LZMA2, select a word size from 5 to 273 fast bytes and match finder cycles (mc) from 4 to 1000, or keep Automatic for either. Larger values may improve compression but slow it down. PPMd, BZip2, ZIP and the stream formats ignore both options.
 
 Edit → Compare folders by metadata selects differences between two visible local folders by exact name, type, file size and modification time. Subfolders and file contents are not scanned. Matching metadata does not guarantee identical bytes. Always back up important data first.
 Edit → Compare folders by content compares visible files with matching names byte by byte, ignoring modification time. Both panels highlight differences, missing items and type mismatches. Subfolders are not scanned. Links, special files and read errors stop the comparison. Cancellation discards partial results.

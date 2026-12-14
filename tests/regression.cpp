@@ -664,7 +664,9 @@ int main(int argc, char **argv) {
         auto *pw=d->findChild<QLineEdit*>("archivePassword");auto *dict=d->findChild<QComboBox*>("dictionaryMiB");
         auto *size=d->findChild<QSpinBox*>("volumeMiB");auto *name=d->findChild<QLineEdit*>("archiveName");
         auto *fast=d->findChild<QComboBox*>("fastBytes");
-        if(!fast||!fast->isEnabled()||fast->findData(273)<0||!solid||!sfx||!memory||!hide||!pw||!dict||!size||!name){d->reject();return;}
+        auto *cycles=d->findChild<QComboBox*>("searchCycles");
+        if(!fast||!cycles||!fast->isEnabled()||!cycles->isEnabled()||fast->findData(273)<0||
+           cycles->findData(1000)<0||!solid||!sfx||!memory||!hide||!pw||!dict||!size||!name){d->reject();return;}
         dict->setCurrentText("1");auto low=memory->text();dict->setCurrentText("16");
         pw->setText("notstored-123");solid->setCurrentIndex(solid->findData(16));sfx->setCurrentIndex(1);
         tuningChecked=!low.isEmpty()&&low!=memory->text()&&hide->isChecked()&&hide->isEnabled()&&
@@ -702,8 +704,9 @@ int main(int argc, char **argv) {
     QSettings ini(QSettings::IniFormat,QSettings::UserScope,"7zip-gui","7zip-gui");ini.sync();
     CHECK(!read(ini.fileName()).contains("notstored-123")&&!read(ini.fileName()).contains(archive.toUtf8()));
     auto &config=Sez7::Settings::instance();
-    config.setCompression(false,{{"format","7z"},{"solidMiB",64},{"fastBytes",128},{"hideNames",false},{"sfx","linux"},{"mode","sync"}});
+    config.setCompression(false,{{"format","7z"},{"solidMiB",64},{"fastBytes",128},{"searchCycles",96},{"hideNames",false},{"sfx","linux"},{"mode","sync"}});
     CHECK(config.compression(false)["fastBytes"].toInt()==128);
+    CHECK(config.compression(false)["searchCycles"].toInt()==96);
     CHECK(config.compression(false)["solidMiB"].toInt()==64 && !config.compression(false).contains("hideNames")&&
           !config.compression(false).contains("mode")&&!config.compression(false).contains("sfx"));
     config.setCompression(false,{{"format","zip"},{"level",3},{"threads",2},{"volume",11},{"password","never-persist"},{"name","secret-file"}});

@@ -27,7 +27,7 @@ Settings::Settings() {
 static QJsonObject tuning(const QJsonObject &value) {
     // Never serialize the job, input names, destination or credentials.
     QJsonObject result;
-    for(auto key:{"level","threads","dict","volume","solidMiB","fastBytes"})
+    for(auto key:{"level","threads","dict","volume","solidMiB","fastBytes","searchCycles"})
         if(value[key].isDouble())result[key]=value[key].toInt();
     for(auto key:{"format","method"})
         if(value[key].isString())result[key]=value[key].toString().left(16);

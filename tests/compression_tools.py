@@ -28,6 +28,17 @@ with tempfile.TemporaryDirectory() as tmp:
                 file=codec+str(fast)+'.7z';add(file,method=codec,fastBytes=fast)
                 assert sp.check_output([cli,'x','-so','--',dest/file,b.name])==b.read_bytes()
         print('FAST BYTES OK')
+        for bad in (True,3,1001,1.5,'32'):
+            add('bad.7z',searchCycles=bad,err='format')
+        add('bad.zip',searchCycles=64,err='format');add('bad.7z',method='PPMd',searchCycles=32,err='format')
+        add('bad.7z',level=0,searchCycles=32,err='format')
+        for codec in ('LZMA','LZMA2'):
+            for cycles in (4,64,1000):
+                file='mc'+codec+str(cycles)+'.7z';add(file,method=codec,searchCycles=cycles)
+                assert sp.check_output([cli,'x','-so','--',dest/file,b.name])==b.read_bytes()
+                call('test',[dest/file])
+        add('mc-auto.7z',method='LZMA2',searchCycles=0)
+        print('SEARCH CYCLES OK')
         for size,blocks in [(0,2),(16,1)]:
             name=str(size)+'.7z';add(name,solidMiB=size)
             values=sp.check_output([cli,'l','-slt','--',dest/name],text=True)

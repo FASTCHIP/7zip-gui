@@ -1217,6 +1217,11 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
     for(int n:{5,8,12,16,24,32,48,64,96,128,192,256,273})fast->addItem(QString::number(n),n);
     fast->setToolTip(tr("Longer matches can improve compression but take more time."));
     layout->addRow(tr("Word size (fast bytes):"),fast);
+    auto *cycles=new QComboBox(&box);cycles->setObjectName("searchCycles");
+    cycles->addItem(tr("Automatic"),0);
+    for(int n:{4,8,16,32,48,64,96,128,256,512,1000})cycles->addItem(QString::number(n),n);
+    cycles->setToolTip(tr("LZMA/LZMA2 match finder cycles. More cycles can find better matches and take more time."));
+    layout->addRow(tr("Search cycles (mc):"),cycles);
     auto *memory=new QLabel(&box);memory->setObjectName("compressionMemory");
     memory->setWordWrap(true);
     memory->setToolTip(tr("Estimated codec memory, not a limit. Actual use depends on the input."));
@@ -1249,7 +1254,7 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
             lastSuffix=next;name->setText(n+"."+next);
         }
         method->setEnabled(seven&&level->currentIndex());dict->setEnabled(method->isEnabled()&&method->currentText().startsWith("LZMA"));
-        fast->setEnabled(dict->isEnabled());
+        fast->setEnabled(dict->isEnabled());cycles->setEnabled(fast->isEnabled());
         level->setEnabled(fmt!="tar"&&fmt!="wim");threads->setEnabled(level->isEnabled()&&!fmt.endsWith("zst"));
         const bool volumes=aes && !sfx->currentIndex();
         volume->setEnabled(volumes);preset->setEnabled(volumes);pw->setEnabled(aes);confirm->setEnabled(aes);
@@ -1273,6 +1278,7 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
     auto current=[&]{return QJsonObject{{"format",format->currentText()},{"level",level->currentIndex()},
         {"method",method->currentText()},{"dict",dict->currentText().toInt()},{"threads",threads->value()},
         {"fastBytes",fast->isEnabled()?fast->currentData().toInt():0},
+        {"searchCycles",cycles->isEnabled()?cycles->currentData().toInt():0},
         {"solidMiB",solid->isEnabled()?solid->currentData().toInt():-1},{"volume",volume->value()}};};
     const auto defaults=current();
     auto last=settings.compression(multi);
@@ -1283,6 +1289,7 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
         sfx->setCurrentIndex(0);hide->setChecked(true);show->setChecked(false);
         format->setCurrentText(fmt);
         fast->setCurrentIndex(qMax(0,fast->findData(options["fastBytes"].toInt())));
+        cycles->setCurrentIndex(qMax(0,cycles->findData(options["searchCycles"].toInt())));
         solid->setCurrentIndex(qMax(0,solid->findData(options["solidMiB"].toInt(-1))));
         level->setCurrentIndex(qBound(0,options["level"].toInt(5),9));
         method->setCurrentText(options["method"].toString());

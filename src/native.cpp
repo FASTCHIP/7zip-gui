@@ -959,11 +959,17 @@ void create(Obj r, List paths, Str stage, Str pw) {
     const int fast=r.value("fastBytes").toInt(-1);
     check(!r.contains("fastBytes")||fast==0||(ext=="7z"&&mx&&fast>=5&&fast<=273&&
           List{"LZMA","LZMA2"}.contains(r.value("method").toString("LZMA2"))),"format");
+    // Match finder cycles: 0 keeps the engine default. The engine accepts any
+    // value, so the range and the LZMA-only rule are enforced here.
+    const int cycles=r.value("searchCycles").toInt(-1);
+    check(!r.contains("searchCycles")||cycles==0||(ext=="7z"&&mx&&cycles>=4&&cycles<=1000&&
+          List{"LZMA","LZMA2"}.contains(r.value("method").toString("LZMA2"))),"format");
     if (ext == "7z" && mx) {
         Str method = r["method"].toString("LZMA2");
         check(List{"LZMA2", "LZMA", "PPMd", "BZip2"}.contains(method), "format");
         args << "-m0=" + method;
         if(fast>0)args<<Str("-mfb=%1").arg(fast);
+        if(cycles>0)args<<Str("-mmc=%1").arg(cycles);
         if (dict && dict <= 256 && dict > 0 && method.startsWith("LZMA"))
             args << Str("-md=%1m").arg(dict);
     }

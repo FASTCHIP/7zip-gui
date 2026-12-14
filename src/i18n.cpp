@@ -390,6 +390,8 @@ const QHash<QString, QString> &ruSimple() {
         {QStringLiteral("Differences: left %1, right %2. File contents were not compared."),QStringLiteral("Различия: слева %1, справа %2. Содержимое файлов не сравнивалось.")},
         {QStringLiteral("Word size (fast bytes):"),QStringLiteral("Размер слова (байт):")},
         {QStringLiteral("Longer matches can improve compression but take more time."),QStringLiteral("Поиск более длинных совпадений может улучшить сжатие, но требует больше времени.")},
+        {QStringLiteral("Search cycles (mc):"),QStringLiteral("Циклы поиска (mc):")},
+        {QStringLiteral("LZMA/LZMA2 match finder cycles. More cycles can find better matches and take more time."),QStringLiteral("Циклы поиска совпадений LZMA/LZMA2. Большее значение может улучшить сжатие, но требует больше времени.")},
         {QStringLiteral("No split"),QStringLiteral("Не разбивать")},
         {QStringLiteral("Invalid format or options"),QStringLiteral("Неверный формат или параметры")},
         {QStringLiteral("Select one file or use a TAR format."),QStringLiteral("Выберите один файл или формат на основе TAR.")},
