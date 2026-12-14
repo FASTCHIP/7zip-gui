@@ -160,7 +160,7 @@ Obj changeArchive(const Str &file,const Obj &r,bool internal=false,bool child=fa
                        : (magic.startsWith("PK\003\004") || magic.startsWith("PK\005\006"))),
           "readonly");
     const auto parentPath=updateParent(file,r);
-    QTemporaryDir tmp(parentPath + "/.7zip-change-XXXXXX");
+    MarkedDir tmp(parentPath + "/.7zip-change-XXXXXX");
     check(tmp.isValid(), "readonly");
     const Str copy = tmp.filePath("update." + type), base = tmp.filePath("data");
     check(QDir().mkdir(base));

@@ -203,7 +203,7 @@ Obj recoverZip(const Str &file, const Obj &r) {
     check(outSize <= 0xFFFFFF00LL, "limit");
     ensureSpace(folder, outSize);
 
-    QTemporaryDir tmp(folder + "/.7zip-recover-XXXXXX");
+    MarkedDir tmp(folder + "/.7zip-recover-XXXXXX");
     check(tmp.isValid(), "readonly");
     const Str copy = tmp.filePath("recovered.zip");
     QFile out(copy);

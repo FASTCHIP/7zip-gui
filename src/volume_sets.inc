@@ -146,7 +146,7 @@ Obj changeVolumeSet(const Str &first,const Obj &r){
     struct stat parentStat{};
     check(!::stat(parent.toUtf8(),&parentStat)&&S_ISDIR(parentStat.st_mode),"path");
     ensureSpace(base,src.total*2);
-    QTemporaryDir tmp(base+"/.7zip-volumes-XXXXXX");
+    MarkedDir tmp(base+"/.7zip-volumes-XXXXXX");
     check(tmp.isValid()&&QFileInfo(tmp.path()).canonicalFilePath()==tmp.path(),"readonly");
     const auto stem=bn(first.chopped(4));const auto joined=tmp.filePath(stem);
     src.join(joined,qint64(limit));

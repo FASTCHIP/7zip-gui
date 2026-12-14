@@ -82,7 +82,7 @@ Obj changeNested(const Str &file, const Obj &r) {
             if(r.contains("workspace"))check(real!=parentPath && !real.startsWith(parentPath+"/"),"special");
         }
     }
-    QTemporaryDir session(parentPath + "/.7zip-layer-XXXXXX");
+    MarkedDir session(parentPath + "/.7zip-layer-XXXXXX");
     check(session.isValid() && QFileInfo(session.path()).canonicalFilePath() == session.path(), "readonly");
     ensureSpace(parentPath, st.st_size * 2);
     qint64 budget = maxBytes;

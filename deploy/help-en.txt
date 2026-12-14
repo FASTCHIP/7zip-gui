@@ -37,7 +37,7 @@ Ordinary TAR, TAR.GZ and TAR.XZ archives without special entries, sparse files o
 
 Ctrl+F searches literal paths in the current container or, optionally, UTF-8 contents. Turn on "Wildcards (* and ?)" to match whole member names: * stands for any run of characters and ? for exactly one; neither crosses a directory separator, and contents search is unavailable while a pattern is on. Text search requires at most 64 MiB total, skipping files over 1 MiB. Up to 1,000 matches. Press Enter in the list to locate the item on the panel.
 
-Tools → Change archive password requires the existing password for a single-volume encrypted ZIP or 7z. Repacking creates private temporary plaintext files which may survive a crash. Use F4 for text inside encrypted archives. External editing and mixed encryption are not supported there.
+Tools → Change archive password requires the existing password for a single-volume encrypted ZIP or 7z. Repacking creates private temporary plaintext files which may survive a crash. Such a directory carries a private lock marker: the next operation in the same folder removes only confirmed leftovers of this application that have no live owner. Unmarked files and directories are never touched. Use F4 for text inside encrypted archives. External editing and mixed encryption are not supported there.
 
 Tools → Recover ZIP to a copy rebuilds a missing ZIP32 central directory from intact contiguous stored or deflated records with known sizes and CRCs. Choose a new name. ZIP64, encryption, data descriptors and damaged payloads are unsupported; the original is never overwritten.
 

@@ -60,6 +60,7 @@ void verifyInputs() {
     for (auto it = inputs.cbegin(); it != inputs.cend(); ++it)
         check(it.value().matches(it.key()), "changed");
 }
+#include "workdir.inc"
 Obj receive() {
     QByteArray data;
     char buf[8192];
@@ -996,7 +997,7 @@ void create(Obj r, List paths, Str stage, Str pw) {
         args << Str("-v%1m").arg(volume);
     if (!pw.isEmpty())
         args << "-p" << (ext=="zip"?"-mem=AES256":r.value("hideNames").toBool(true)?"-mhe=on":"-mhe=off");
-    QTemporaryDir tmp(stage + "/.prep-XXXXXX");
+    MarkedDir tmp(stage + "/.7zip-prep-XXXXXX");
     check(tmp.isValid());
     if (tar) {
         Str t = tmp.filePath(QFileInfo(name).completeBaseName());
@@ -1095,6 +1096,28 @@ Obj job(Obj r) {
         check(f.isAbsolute() && f.exists() && !p.contains(QChar(0)), "path");
         pub.sources.insert(f.canonicalFilePath());
     }
+    if(op=="cleanup"){
+        // Removes only leftovers that carry a matching marker of this user and
+        // are not locked by a live operation; everything else stays.
+        check(paths.size()==1&&!r.contains("password")&&!r.contains("chain"),"single");
+        const QFileInfo dir(first);
+        check(dir.isAbsolute()&&dir.isDir()&&!dir.isSymLink()&&dir.canonicalFilePath()==first,"path");
+        return Obj{{"removed",sweepLeftovers(first)},{"done",true}};
+    }
+#ifdef SEZ7_TEST_HOOKS
+    if(op=="workdir-probe"){
+        check(paths.size()==1&&!r.contains("password")&&!r.contains("chain"),"single");
+        const QFileInfo dir(first);
+        check(dir.isAbsolute()&&dir.isDir()&&!dir.isSymLink()&&dir.canonicalFilePath()==first,"path");
+        MarkedDir probe(first+"/.7zip-change-XXXXXX");
+        check(probe.isValid(),"readonly");
+        const auto mode=r.value("mode").toString();
+        check(mode.isEmpty()||mode=="crash"||mode=="hold","format");
+        if(mode=="crash")::_exit(9);       // leftover with a real marker, no owner
+        if(mode=="hold")::sleep(10);       // live operation holding the marker lock
+        return Obj{{"path",probe.path()},{"done",true}};
+    }
+#endif
     if(op=="recover"){
         check(paths.size()==1&&!r.contains("chain")&&!r.contains("password"),"single");
         return recoverZip(first,r);
@@ -1146,11 +1169,11 @@ Obj job(Obj r) {
     check(temp.isValid());
     Str stage, dest;
     if (op != "list" && !testing && !viewing && !searching) {
-        QFileInfo d(r["dest"].toString());
+        const QFileInfo d(r["dest"].toString());
         check(d.isAbsolute() && d.isDir() && !d.isSymLink(), "path");
         dest = d.canonicalFilePath();
     }
-    QTemporaryDir output((dest.isEmpty() ? temp.path() : dest) + "/.7zip-XXXXXX");
+    MarkedDir output((dest.isEmpty() ? temp.path() : dest) + "/.7zip-extract-XXXXXX");
     check(output.isValid());
     stage = output.path();
     if (op == "split" || op == "combine") {

@@ -294,7 +294,7 @@ Obj changeTar(const Str &file, const Obj &r) {
     else if (codec == "xz")
         check(magic.startsWith(QByteArray::fromHex("fd377a585a00")), "readonly");
     const Str parent = updateParent(file, r);
-    QTemporaryDir tmp(parent + "/.7zip-change-XXXXXX");
+    MarkedDir tmp(parent + "/.7zip-change-XXXXXX");
     check(tmp.isValid(), "readonly");
     for (auto src : sources) {
         const Str real = QFileInfo(src).canonicalFilePath();
