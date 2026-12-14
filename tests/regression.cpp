@@ -670,10 +670,12 @@ int main(int argc, char **argv) {
            fast->findData(273)<0||cycles->findData(1000)<0||finder->findData("hc4")!=finder->count()-1||
            !solid||!sfx||!memory||!hide||!pw||!dict||!size||!name){d->reject();return;}
         dict->setCurrentText("1");auto low=memory->text();dict->setCurrentText("16");
-        pw->setText("notstored-123");solid->setCurrentIndex(solid->findData(16));sfx->setCurrentIndex(1);
-        tuningChecked=!low.isEmpty()&&low!=memory->text()&&hide->isChecked()&&hide->isEnabled()&&
-            !size->isEnabled()&&name->text().endsWith(".run")&&solid->currentData()==16;
-        sfx->setCurrentIndex(2);tuningChecked&=name->text().endsWith(".exe");
+        pw->setText("notstored-123");solid->setCurrentIndex(solid->findData(16));sfx->setCurrentIndex(sfx->findData("linux"));
+                tuningChecked=!low.isEmpty()&&low!=memory->text()&&hide->isChecked()&&hide->isEnabled()&&
+                    !size->isEnabled()&&name->text().endsWith(".run")&&solid->currentData()==16;
+                sfx->setCurrentIndex(sfx->findData("linux-gui"));tuningChecked&=name->text().endsWith(".run");
+                sfx->setCurrentIndex(sfx->findData("windows"));tuningChecked&=name->text().endsWith(".exe");
+                sfx->setCurrentIndex(0);tuningChecked&=name->text().endsWith(".7z");
         if(qEnvironmentVariableIsSet("ABOUT_SHOT_DIR"))d->grab().save(qEnvironmentVariable("ABOUT_SHOT_DIR")+"/compression10.png");
         d->reject();
     });

@@ -54,17 +54,36 @@ with tempfile.TemporaryDirectory() as tmp:
             name=str(size)+'.7z';add(name,solidMiB=size)
             values=sp.check_output([cli,'l','-slt','--',dest/name],text=True)
             assert f'Blocks = {blocks}\n' in values,values[-300:]
-        for osname,ext,magic,stub in [('linux','run',b'\x7fELF','7zCon-linux.sfx'),('windows','exe',b'MZ','7zCon-windows.sfx')]:
-            name='bundle.'+ext;add(name,sfx=osname,solidMiB=16);archive=dest/name
+        for osname,ext,magic,stub,gui in [('linux','run',b'\x7fELF','7zCon-linux.sfx',False),
+                                  ('linux-gui','run',b'\x7fELF','7zGui-linux.sfx',True),
+                                  ('windows','exe',b'MZ','7zCon-windows.sfx',False)]:
+            name='bundle.'+ext if osname=='windows' else ('graphical' if gui else 'console')+'.'+ext
+            add(name,sfx=osname,solidMiB=16);archive=dest/name
             raw=archive.read_bytes();prefix=worker.with_name(stub).read_bytes()
             assert raw.startswith(magic) and raw.startswith(prefix) and raw[len(prefix):len(prefix)+6]==bytes.fromhex('377abcaf271c')
-            assert bool(archive.stat().st_mode & 0o111)==(osname=='linux')
+            assert bool(archive.stat().st_mode & 0o111)==(osname!='windows')
             assert {v['path'] for v in call('list',[archive])['items']}=={a.name,b.name}
             out=root/osname;out.mkdir()
-            cmd=[archive,'x','-y'] if osname=='linux' else [cli,'x','-t7z','-y','--',archive]
-            sp.run(cmd,cwd=out,stdout=sp.DEVNULL,check=True,timeout=10)
+            if gui:
+                done=sp.run([archive,'--extract-to',str(out)],capture_output=True,text=True,timeout=20)
+                assert done.returncode==0 and 'SFX_EXTRACT_OK files=2' in done.stdout,(done.returncode,done.stdout,done.stderr)
+            else:
+                cmd=[archive,'x','-y'] if osname=='linux' else [cli,'x','-t7z','-y','--',archive]
+                sp.run(cmd,cwd=out,stdout=sp.DEVNULL,check=True,timeout=10)
             assert (out/a.name).read_bytes()==a.read_bytes() and (out/b.name).read_bytes()==b.read_bytes()
             call('test',[archive]);print('SFX OK',osname,digest(archive))
+            if gui:
+                # Refusals of the graphical front-end are checked on the created stub.
+                blocked=root/'gui-collision';blocked.mkdir();(blocked/a.name).write_bytes(b'keep')
+                hit=sp.run([archive,'--extract-to',str(blocked)],capture_output=True,text=True,timeout=20)
+                assert hit.returncode==1 and 'SFX_EXTRACT_FAILED exists' in hit.stdout,(hit.returncode,hit.stdout)
+                assert sorted(p.name for p in blocked.iterdir())==[a.name] and (blocked/a.name).read_bytes()==b'keep'
+                bad=sp.run([archive,'--extract-to','/proc/not-writable/x'],capture_output=True,text=True,timeout=20)
+                assert bad.returncode==1 and 'SFX_EXTRACT_FAILED' in bad.stdout,(bad.returncode,bad.stdout)
+                unknown=sp.run([archive,'x','-y'],capture_output=True,text=True,timeout=20)
+                assert unknown.returncode==3 and 'unknown argument' in unknown.stderr,(unknown.returncode,unknown.stderr)
+                assert '7zip-gui SFX' in sp.run([archive,'--version'],capture_output=True,text=True).stdout
+                print('SFX GUI REFUSALS OK: collision, unwritable destination, unknown argument')
         invalid=src/'name?.txt';invalid.write_bytes(b'wrong name')
         add('bad.exe',inputs=[invalid],sfx='windows',err='path')
         assert not (dest/'bad.exe').exists()

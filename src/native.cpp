@@ -935,9 +935,13 @@ void create(Obj r, List paths, Str stage, Str pw) {
     Str ext = QFileInfo(name).suffix().toLower();
     const auto sfx=r.value("sfx").toString();
     const bool asSfx=!sfx.isEmpty();
+    // Two front-ends per platform: the console extractor and the graphical one.
+    const bool guiSfx=sfx.endsWith("-gui");
+    const Str sfxOs=guiSfx?sfx.left(sfx.size()-4):sfx;
     check(!r.contains("sfx")||r.value("sfx").isString(),"format");
     if(asSfx){
-        check((sfx=="linux" && ext=="run")||(sfx=="windows" && ext=="exe"),"format");
+        check(((sfxOs=="linux" && ext=="run")||(sfxOs=="windows" && ext=="exe")) &&
+              (sfxOs=="linux"||!guiSfx),"format");
         ext="7z";
     }
     bool tar = name.toLower().contains(".tar.");
@@ -983,11 +987,11 @@ void create(Obj r, List paths, Str stage, Str pw) {
     }
     if(solid>=0)args<<(solid?Str("-ms=%1m").arg(solid):Str("-ms=off"));
     if(asSfx){
-        const Str module=QCoreApplication::applicationDirPath()+"/7zCon-"+sfx+".sfx";
+        const Str module=QCoreApplication::applicationDirPath()+"/"+(guiSfx?"7zGui-":"7zCon-")+sfxOs+".sfx";
         QFile stub(module);QFileInfo info(module);
         check(info.isFile()&&!info.isSymLink()&&info.size()>0&&info.size()<(4<<20)&&stub.open(QIODevice::ReadOnly),"backend");
         const auto stubBytes=stub.readAll();
-        if(sfx=="windows")check(QCryptographicHash::hash(stubBytes,QCryptographicHash::Sha256).toHex()==
+        if(sfxOs=="windows")check(QCryptographicHash::hash(stubBytes,QCryptographicHash::Sha256).toHex()==
             "0aee2fc9478ca520068fc758d6b21854fd9993034a045364a8991e068080706c","verify");
         else check(stubBytes.startsWith(QByteArray::fromHex("7f454c46")),"verify");
         for(const auto &path:paths)check(!QFileInfo(path).isSymLink(),"special");
@@ -1028,7 +1032,7 @@ void create(Obj r, List paths, Str stage, Str pw) {
         QSet<Str> sfxNames;
         for(const auto &e:verify.entries){
             check(!e.link && e.size>=0,"special");legalMember(e.path);
-            if(sfx!="windows")continue;
+            if(sfxOs!="windows")continue;
             const auto folded=e.path.toCaseFolded();check(!sfxNames.contains(folded),"occupied");sfxNames.insert(folded);
             for(const auto &part:e.path.split('/')){
                 static const QRegularExpression invalid(R"rx([<>:"|?*\x00-\x1f]|[. ]$|^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$))rx",QRegularExpression::CaseInsensitiveOption);
@@ -1036,7 +1040,7 @@ void create(Obj r, List paths, Str stage, Str pw) {
             }
         }
         verify.unpack(pw,{},{},maxBytes,50000);
-        check(!::chmod(first.toUtf8(),sfx=="linux"?0700:0600));
+        check(!::chmod(first.toUtf8(),sfxOs=="linux"?0700:0600));
     }
     if (!pw.isEmpty()) {
         Archive a;

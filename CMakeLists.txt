@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Explicit test-only configuration: no Qt, archiver or installer is built.
 function(sez7_portable_tests)
-    foreach(name IN ITEMS archivemask contentcompare)
+    foreach(name IN ITEMS archivemask contentcompare sfx_paths)
         add_executable(${name}_test tests/${name}.cpp)
         set_target_properties(${name}_test PROPERTIES AUTOMOC OFF)
         if(MSVC)

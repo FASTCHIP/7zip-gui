@@ -40,9 +40,22 @@ add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/7zCon-linux.sfx
   DEPENDS ${CMAKE_SOURCE_DIR}/third_party/7z2606-src.tar.xz VERBATIM)
 add_custom_target(console_sfx DEPENDS ${CMAKE_BINARY_DIR}/7zCon-linux.sfx)
 add_dependencies(console_sfx engine)
-install(FILES ${CMAKE_BINARY_DIR}/7zCon-linux.sfx ${CMAKE_BINARY_DIR}/7zCon-windows.sfx DESTINATION bin)
+# Graphical self-extractor front-end: plain Xlib, no toolkit, built from src/sfxgui.
+set(sfxgui_dir "${bundles}/SFXGui")
+file(GLOB sfxgui_sources CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/sfxgui/*)
+add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/7zGui-linux.sfx
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${sfxgui_dir}
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/src/sfxgui ${sfxgui_dir}
+  COMMAND make -C ${sfxgui_dir} -f makefile.gcc -j3
+  COMMAND ${CMAKE_COMMAND} -E copy ${sfxgui_dir}/_o/7zGui ${CMAKE_BINARY_DIR}/7zGui-linux.sfx
+  DEPENDS ${CMAKE_SOURCE_DIR}/third_party/7z2606-src.tar.xz ${sfxgui_sources} VERBATIM)
+add_custom_target(gui_sfx DEPENDS ${CMAKE_BINARY_DIR}/7zGui-linux.sfx)
+add_dependencies(gui_sfx engine)
+install(FILES ${CMAKE_BINARY_DIR}/7zCon-linux.sfx ${CMAKE_BINARY_DIR}/7zCon-windows.sfx
+        ${CMAKE_BINARY_DIR}/7zGui-linux.sfx DESTINATION bin)
 add_executable(worker src/native.cpp)
 add_dependencies(worker console_sfx)
+add_dependencies(worker gui_sfx)
 add_dependencies(worker engine)
 target_include_directories(worker PRIVATE ${deps}/engine/CPP ${zstd}/lib)
 target_link_directories(worker PRIVATE ${CMAKE_BINARY_DIR})

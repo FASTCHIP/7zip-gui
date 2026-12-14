@@ -1208,8 +1208,11 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
     solid->addItem(tr("Automatic"),-1);solid->addItem(tr("Non-solid"),0);
     for(int size:{1,16,64,256,1024,4096})solid->addItem(QString::number(size)+tr(" MiB"),size);
     auto *sfx=new QComboBox(&box);sfx->setObjectName("sfxTarget");
-    sfx->setToolTip(tr("7z console extractor. No automatic launch of files. Not available for split volumes or BZip2."));
-    sfx->addItem(tr("Standard archive"),QString());sfx->addItem("Linux x86_64 (.run)","linux");sfx->addItem("Windows (.exe, x86)","windows");
+        sfx->setToolTip(tr("Self-extracting module. Extraction only, files are never launched. Not available for split volumes or BZip2."));
+            sfx->addItem(tr("Standard archive"),QString());
+            sfx->addItem(tr("Linux x86_64, console (.run)"),"linux");
+            sfx->addItem(tr("Linux x86_64, graphical (.run)"),"linux-gui");
+            sfx->addItem(tr("Windows (.exe, x86)"),"windows");
     layout->addRow(tr("Solid block:"),solid);
     if(!multi)layout->addRow(tr("Self-extracting (SFX):"),sfx);else sfx->hide();
     auto *fast=new QComboBox(&box);fast->setObjectName("fastBytes");
@@ -1245,7 +1248,12 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
     connect(show,&QCheckBox::toggled,&box,[=](bool visible){
         for(auto *field:{pw,confirm})field->setEchoMode(visible?QLineEdit::Normal:QLineEdit::Password);
     });
-    auto extension=[&](){return sfx->currentIndex()==1?QString("run"):sfx->currentIndex()==2?QString("exe"):format->currentText();};
+    auto extension=[&](){
+        const auto kind=sfx->currentData().toString();
+        if(kind=="linux"||kind=="linux-gui")return QString("run");
+        if(kind=="windows"||kind=="windows-gui")return QString("exe");
+        return format->currentText();
+    };
     QString lastSuffix=format->currentText();
     auto update = [&]{
         auto fmt=format->currentText(); bool seven=fmt=="7z", aes=seven||fmt=="zip";
