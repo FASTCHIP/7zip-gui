@@ -656,6 +656,68 @@ int main(int argc, char **argv) {
         CHECK(!window.statusBar()->currentMessage().isEmpty());
         CHECK(left->selectedRows().size()==2&&right->selectedRows().isEmpty());
     }
+    {
+        auto *left=window.leftPanel();
+        const QString l=dir.filePath("treeL"),r=dir.filePath("treeR");
+        const QString leaf=QStringLiteral("А/Б/план.txt");
+        for(const auto &root:{l,r}){
+            CHECK(dir.mkpath(root+"/А/Б"));
+            CHECK(create(root+"/А/Б/same","yes"));
+            CHECK(create(root+"/"+leaf,root==l?"abc":"abd"));
+            QFile f(root+"/"+leaf);CHECK(f.open(QIODevice::ReadWrite));
+            CHECK(f.setFileTime(QDateTime::fromSecsSinceEpoch(1700000000),QFileDevice::FileModificationTime));
+        }
+        CHECK(dir.mkpath(l+"/А/empty")&&create(r+"/А/right.txt","new"));
+        CHECK(dir.mkpath(l+"/А/kind")&&create(r+"/А/kind","file"));
+        left->navigateTo(l);right->navigateTo(r);app.processEvents();
+        window.findChild<QAction*>("compareContents")->trigger();
+        CHECK(left->selectedRows().isEmpty()&&right->selectedRows().isEmpty());
+        auto *tree=window.findChild<QAction*>("compareTree");CHECK(tree);
+        auto results=[&](){return window.findChild<QTableView*>("treeDifferences");};
+        left->selectAllItems();
+        QTimer::singleShot(0,&window,[&]{
+            if(auto *d=window.findChild<QDialog*>("contentProgress"))d->reject();
+        });
+        tree->trigger();CHECK(!results()&&left->selectedRows().size()==1);
+        tree->trigger();app.processEvents();auto *t=results();CHECK(t&&t->model()->rowCount()==4);
+        if(qEnvironmentVariableIsSet("ABOUT_SHOT_DIR")){
+            CHECK(t->window()->grab().save(qEnvironmentVariable("ABOUT_SHOT_DIR")+"/tree.png"));
+        }
+        QHash<QString,int> rows;
+        for(int i=0;i<t->model()->rowCount();++i)rows.insert(t->model()->index(i,0).data().toString(),i);
+        CHECK(rows.contains(leaf)&&rows.contains("А/empty")&&rows.contains("А/right.txt")&&rows.contains("А/kind"));
+        CHECK(t->model()->index(rows[leaf],1).data().toString()==QStringLiteral("Разное содержимое"));
+        CHECK(t->model()->index(rows["А/empty"],1).data().toString()==QStringLiteral("Только слева"));
+        CHECK(t->model()->index(rows["А/right.txt"],1).data().toString()==QStringLiteral("Только справа"));
+        CHECK(t->model()->index(rows["А/kind"],1).data().toString()==QStringLiteral("Разный тип"));
+        t->doubleClicked(t->model()->index(rows["А/right.txt"],0));app.processEvents();
+        QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
+        CHECK(!results()&&right->model()->path()==r+"/А"&&left->model()->path()==l);
+        CHECK(right->selectedPaths()==QStringList{r+"/А/right.txt"});
+        right->navigateTo(r);app.processEvents();tree->trigger();t=results();CHECK(t);
+        { QFile changed(l+"/"+leaf);CHECK(changed.open(QIODevice::Append)&&changed.write("!")==1); }
+        t->doubleClicked(t->model()->index(rows[leaf],0));app.processEvents();
+        QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
+        CHECK(!results()&&left->model()->path()==l&&right->model()->path()==r);
+        CHECK(QFile::link(r,l+"/А/Б/link"));
+        left->selectAllItems();right->deselectAllItems();window.statusBar()->clearMessage();
+        tree->trigger();CHECK(!results()&&!window.statusBar()->currentMessage().isEmpty());
+        CHECK(left->selectedRows().size()==1&&right->selectedRows().isEmpty());
+        CHECK(QFile::remove(l+"/А/Б/link"));
+        QTimer::singleShot(0,&window,[&]{right->navigateTo(l);});
+        tree->trigger();CHECK(!results()&&right->model()->path()==l);
+        right->navigateTo(r);app.processEvents();
+        const QString deny=l+"/А/empty";
+        const auto previous=QFile::permissions(deny);
+        CHECK(QFile::setPermissions(deny,{}));
+        window.statusBar()->clearMessage();tree->trigger();
+        CHECK(QFile::setPermissions(deny,previous));
+        CHECK(!results()&&!window.statusBar()->currentMessage().isEmpty());
+        const QString deep=l+"/А"+QString("/x").repeated(128);
+        CHECK(dir.mkpath(deep));window.statusBar()->clearMessage();tree->trigger();
+        CHECK(!results()&&window.statusBar()->currentMessage().contains(QStringLiteral("предел")));
+        left->navigateTo(dir.filePath("left14"));right->navigateTo(dir.filePath("right14"));app.processEvents();
+    }
     bool tuningChecked=false;
     QTimer::singleShot(85,[&]{
         auto *d=qobject_cast<QDialog*>(app.activeModalWidget());if(!d)return;

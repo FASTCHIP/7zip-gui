@@ -228,6 +228,21 @@ void Panel::focusView() {
     activeView()->setFocus();
 }
 
+bool Panel::revealLocal(const QString &directory,const QString &name){
+    if(!m_model->archivePath().isEmpty()||m_model->recursive()||!QFileInfo(directory).isDir())return false;
+    navigateTo(directory);
+    if(m_model->path()!=directory||!m_model->archivePath().isEmpty())return false;
+    auto *view=activeView();
+    for(int row=0;row<m_model->rowCount();++row){
+        if(m_model->entryAt(row).name!=name)continue;
+        const auto index=m_model->index(row,0);
+        view->selectionModel()->setCurrentIndex(index,QItemSelectionModel::ClearAndSelect|QItemSelectionModel::Rows);
+        view->scrollTo(index,QAbstractItemView::PositionAtCenter);
+        return true;
+    }
+    return false;
+}
+
 bool Panel::revealMember(const QString &path,bool folder){
     if(m_model->archivePath().isEmpty()||path.isEmpty())return false;
     const auto previous=m_model->prefix();

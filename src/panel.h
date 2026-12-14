@@ -55,6 +55,7 @@ public:
 
     void focusPathBar();
     void focusView();
+    bool revealLocal(const QString &directory,const QString &name);
     bool revealMember(const QString &path,bool folder);
 
 signals:

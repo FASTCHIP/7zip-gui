@@ -34,6 +34,7 @@ Creating `.tar.*` is a single pass: the TAR stream is compressed as it is produc
 
 Edit → Compare folders by metadata selects differences between two visible local folders by exact name, type, file size and modification time. Subfolders and file contents are not scanned. Matching metadata does not guarantee identical bytes. Always back up important data first.
 Edit → Compare folders by content compares visible files with matching names byte by byte, ignoring modification time. Both panels highlight differences, missing items and type mismatches. Subfolders are not scanned. Links, special files and read errors stop the comparison. Cancellation discards partial results.
+Edit → Compare including subfolders compares local folders by relative path, type and file bytes. It respects the hidden files setting. Double-click a difference to open its parent and select the item on each side where it exists. Nothing is copied or deleted. Each side is limited to 128 levels, 50,000 entries and a bounded total path length. Cancellation, limits, changed entries, links or read errors discard partial results.
 
 Ordinary TAR, TAR.GZ and TAR.XZ archives without special entries, sparse files or links can also be updated. Leave space for uncompressed working copies. Compression settings, edited member permissions, extended metadata, signatures and comments may not be retained. Keep backups.
 

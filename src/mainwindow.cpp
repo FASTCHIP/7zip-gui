@@ -367,10 +367,13 @@ void MainWindow::createMenus() {
     compareFolders->setObjectName("compareFolders");
     auto *compareContents=addAction(edit,tr("Compare folders by content"),{},[this]{compareFolderContents();});
     compareContents->setObjectName("compareContents");
-    connect(edit,&QMenu::aboutToShow,this,[this,compareFolders,compareContents]{
+    auto *tree=addAction(edit,tr("Compare including subfolders"),{},[this]{compareFolderContents(true);});
+    tree->setObjectName("compareTree");
+    connect(edit,&QMenu::aboutToShow,this,[this,compareFolders,compareContents,tree]{
         compareFolders->setEnabled(m_right->isVisible()&&m_left->model()->archivePath().isEmpty()&&
             m_right->model()->archivePath().isEmpty()&&!m_left->model()->recursive()&&!m_right->model()->recursive());
         compareContents->setEnabled(compareFolders->isEnabled());
+        tree->setEnabled(compareFolders->isEnabled());
     });
     addAction(edit, tr("Select &All"), QKeySequence(), [this] { editSelectAll(); });
     addAction(edit, tr("Deselect All"), QKeySequence(), [this] { editDeselectAll(); });

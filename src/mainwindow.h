@@ -73,7 +73,7 @@ private:
     void fileCreateFolder();
     void fileCreateFile();
     void fileUtility(const QString &op);
-    void compareFolderContents();
+    void compareFolderContents(bool recursive=false);
     void markFiles(bool select, bool type);
     // 7zz backend operations
     QFileInfo firstSelectedInfo();
