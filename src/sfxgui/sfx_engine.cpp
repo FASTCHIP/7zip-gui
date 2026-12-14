@@ -6,14 +6,20 @@
 #include "sfx_engine.h"
 #include "sfx_paths.h"
 
-#include <dirent.h>
-#include <sys/stat.h>
-#include <unistd.h>
-
 #include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
+
+#if defined(_WIN32)
+#include <windows.h>
+
+#include <cwchar>
+#else
+#include <dirent.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #include "../../../../C/CpuArch.h"
 #include "../../../Common/MyWindows.h"
@@ -26,6 +32,7 @@
 #include "../../../Windows/FileName.h"
 #include "../../../Windows/PropVariant.h"
 #include "../../Common/FileStreams.h"
+#include "../../../Common/StringConvert.h"
 #include "../../UI/Common/LoadCodecs.h"
 #include "../../UI/Common/OpenArchive.h"
 #include "../../IPassword.h"
@@ -38,6 +45,139 @@ namespace sez7sfx
 {
 namespace
 {
+FString JoinPath(const FString &base, const FChar *leaf)
+{
+  FString result = base;
+  result.Add_PathSepar();
+  result += leaf;
+  return result;
+}
+
+// ------------------------------------------------------ text and file system
+// FString holds wchar_t on Windows and char elsewhere, so every path crosses
+// the boundary through these helpers instead of a #ifdef at each call site.
+#if defined(_WIN32)
+const bool kWindowsRules = true;
+
+inline FString FromUtf8(const std::string &text)
+{
+  AString ansi;
+  ansi = text.c_str();
+  return MultiByteToUnicodeString(ansi, CP_UTF8);
+}
+
+inline std::string ToUtf8(const FString &path)
+{
+  const AString ansi = UnicodeStringToMultiByte(UString(path), CP_UTF8);
+  return std::string(ansi.Ptr(), ansi.Len());
+}
+
+inline bool OsExists(const FString &path)
+{
+  return GetFileAttributesW(path.Ptr()) != INVALID_FILE_ATTRIBUTES;
+}
+
+inline bool OsIsDir(const FString &path)
+{
+  const DWORD attributes = GetFileAttributesW(path.Ptr());
+  return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
+inline bool OsUnlink(const FString &path) { return DeleteFileW(path.Ptr()) != 0; }
+inline bool OsRmdir(const FString &path) { return RemoveDirectoryW(path.Ptr()) != 0; }
+inline bool OsMkdir(const FString &path) { return CreateDirectoryW(path.Ptr(), NULL) != 0; }
+inline bool OsRename(const FString &from, const FString &to)
+{
+  return MoveFileExW(from.Ptr(), to.Ptr(), MOVEFILE_WRITE_THROUGH) != 0;
+}
+
+struct DirEntry
+{
+  FString name;
+  bool isDir = false;
+};
+
+inline bool ListDir(const FString &dir, std::vector<DirEntry> &entries)
+{
+  entries.clear();
+  FString pattern = dir;
+  pattern.Add_PathSepar();
+  pattern += FTEXT("*");
+  WIN32_FIND_DATAW found;
+  HANDLE handle = FindFirstFileW(pattern.Ptr(), &found);
+  if (handle == INVALID_HANDLE_VALUE)
+    return false;
+  do
+  {
+    if (wcscmp(found.cFileName, L".") == 0 || wcscmp(found.cFileName, L"..") == 0)
+      continue;
+    DirEntry entry;
+    entry.name = found.cFileName;
+    entry.isDir = (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    entries.push_back(entry);
+  } while (FindNextFileW(handle, &found));
+  FindClose(handle);
+  return true;
+}
+
+inline unsigned long ProcessId() { return (unsigned long)GetCurrentProcessId(); }
+#else
+const bool kWindowsRules = false;
+
+inline FString FromUtf8(const std::string &text) { return FString(text.c_str()); }
+inline std::string ToUtf8(const FString &path) { return std::string(path.Ptr()); }
+
+inline bool OsExists(const FString &path)
+{
+  struct stat st;
+  return lstat(path.Ptr(), &st) == 0;
+}
+
+inline bool OsIsDir(const FString &path)
+{
+  struct stat st;
+  return lstat(path.Ptr(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+inline bool OsUnlink(const FString &path) { return unlink(path.Ptr()) == 0; }
+inline bool OsRmdir(const FString &path) { return rmdir(path.Ptr()) == 0; }
+inline bool OsMkdir(const FString &path) { return mkdir(path.Ptr(), 0777) == 0; }
+inline bool OsRename(const FString &from, const FString &to) { return rename(from.Ptr(), to.Ptr()) == 0; }
+
+struct DirEntry
+{
+  FString name;
+  bool isDir = false;
+};
+
+// lstat, so a symbolic link counts as a file: it is removed, never followed.
+inline bool ListDir(const FString &dir, std::vector<DirEntry> &entries)
+{
+  entries.clear();
+  DIR *handle = opendir(dir.Ptr());
+  if (!handle)
+    return false;
+  for (;;)
+  {
+    const struct dirent *item = readdir(handle);
+    if (!item)
+      break;
+    if (strcmp(item->d_name, ".") == 0 || strcmp(item->d_name, "..") == 0)
+      continue;
+    DirEntry entry;
+    entry.name = item->d_name;
+    const FString child = JoinPath(dir, item->d_name);
+    struct stat st;
+    entry.isDir = lstat(child.Ptr(), &st) == 0 && S_ISDIR(st.st_mode);
+    entries.push_back(entry);
+  }
+  closedir(handle);
+  return true;
+}
+
+inline unsigned long ProcessId() { return (unsigned long)getpid(); }
+#endif
+
 struct CProcessedFileInfo
 {
   FILETIME MTime;
@@ -166,9 +306,8 @@ Z7_COM7F_IMF(CSfxExtractCallback::GetStream(UInt32 index,
     }
   }
 
-  const AString nameFs = us2fs(fullPath);
-  const std::string name(nameFs.Ptr());
-  const NameVerdict verdict = CheckEntryName(name, false);
+  const std::string name = ToUtf8(us2fs(fullPath));
+  const NameVerdict verdict = CheckEntryName(name, kWindowsRules);
   if (!verdict.ok)
   {
     FailCode = "unsafe";
@@ -198,8 +337,8 @@ Z7_COM7F_IMF(CSfxExtractCallback::GetStream(UInt32 index,
     }
   }
 
-  FString fullProcessedPath = _directoryPath + nameFs;
-  _diskFilePath.assign(nameFs.Ptr());
+  FString fullProcessedPath = _directoryPath + FromUtf8(name);
+  _diskFilePath.assign(name);
 
   if (_processedFileInfo.IsDir)
   {
@@ -316,51 +455,27 @@ HRESULT CSfxExtractCallback::Open_CryptoGetTextPassword(BSTR *password)
 
 // ---------------------------------------------------------------- file system
 
-bool PathExists(const FString &path)
-{
-  struct stat st;
-  return lstat(path.Ptr(), &st) == 0;
-}
-
-FString JoinPath(const FString &base, const char *leaf)
-{
-  FString result = base;
-  result.Add_PathSepar();
-  result += FString(leaf);
-  return result;
-}
+bool PathExists(const FString &path) { return OsExists(path); }
 
 bool RemoveTree(const FString &path)
 {
-  bool ok = true;
-  DIR *dir = opendir(path.Ptr());
-  if (!dir)
+  std::vector<DirEntry> entries;
+  if (!ListDir(path, entries))
     return false;
-  for (;;)
+  bool ok = true;
+  for (size_t i = 0; i < entries.size(); ++i)
   {
-    const struct dirent *entry = readdir(dir);
-    if (!entry)
-      break;
-    if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
-      continue;
-    const FString child = JoinPath(path, entry->d_name);
-    struct stat st;
-    if (lstat(child.Ptr(), &st) != 0)
-    {
-      ok = false;
-      continue;
-    }
-    if (S_ISDIR(st.st_mode))
+    const FString child = JoinPath(path, entries[i].name.Ptr());
+    if (entries[i].isDir)
     {
       if (!RemoveTree(child))
         ok = false;
       continue;
     }
-    if (unlink(child.Ptr()) != 0)
+    if (!OsUnlink(child))
       ok = false;
   }
-  closedir(dir);
-  if (rmdir(path.Ptr()) != 0)
+  if (!OsRmdir(path))
     ok = false;
   return ok;
 }
@@ -368,57 +483,44 @@ bool RemoveTree(const FString &path)
 // Merges the staged tree into the destination, refusing every existing file.
 bool MergeTree(const FString &from, const FString &to, std::string &blocked)
 {
-  DIR *dir = opendir(from.Ptr());
-  if (!dir)
+  std::vector<DirEntry> entries;
+  if (!ListDir(from, entries))
     return false;
   bool ok = true;
-  for (;;)
+  for (size_t i = 0; i < entries.size(); ++i)
   {
-    const struct dirent *entry = readdir(dir);
-    if (!entry)
-      break;
-    if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
-      continue;
-    const FString source = JoinPath(from, entry->d_name);
-    const FString target = JoinPath(to, entry->d_name);
-    struct stat st;
-    if (lstat(source.Ptr(), &st) != 0)
+    const FString source = JoinPath(from, entries[i].name.Ptr());
+    const FString target = JoinPath(to, entries[i].name.Ptr());
+    if (entries[i].isDir)
     {
-      ok = false;
-      continue;
-    }
-    if (S_ISDIR(st.st_mode))
-    {
-      struct stat dst;
-      if (lstat(target.Ptr(), &dst) == 0)
+      if (OsExists(target))
       {
-        if (!S_ISDIR(dst.st_mode))
+        if (!OsIsDir(target))
         {
-          blocked = std::string(entry->d_name);
+          blocked = ToUtf8(entries[i].name);
           ok = false;
           continue;
         }
       }
-      else if (mkdir(target.Ptr(), 0777) != 0)
+      else if (!OsMkdir(target))
       {
         ok = false;
         continue;
       }
       if (!MergeTree(source, target, blocked))
         ok = false;
-      rmdir(source.Ptr());
+      OsRmdir(source);
       continue;
     }
     if (PathExists(target))
     {
-      blocked = std::string(entry->d_name);
+      blocked = ToUtf8(entries[i].name);
       ok = false;
       continue;
     }
-    if (rename(source.Ptr(), target.Ptr()) != 0)
+    if (!OsRename(source, target))
       ok = false;
   }
-  closedir(dir);
   return ok;
 }
 
@@ -447,14 +549,14 @@ bool ReadItem(IInArchive *archive, UInt32 index, UString &path, bool &isDir, UIn
 Result Extract(const std::string &archivePath, const std::string &destDir, Ui *ui)
 {
   Result result;
-  if (!CheckDestination(destDir).ok)
+  if (!CheckDestination(destDir, kWindowsRules).ok)
   {
     result.kind = Result::Failed;
     result.code = "dest";
     result.arg = destDir;
     return result;
   }
-  const FString destFs(destDir.c_str());
+  const FString destFs = FromUtf8(destDir);
 
   CCodecs *codecsSpec = new CCodecs;
   CMyComPtr<IUnknown> codecsRef = codecsSpec;
@@ -514,9 +616,8 @@ Result Extract(const std::string &archivePath, const std::string &destDir, Ui *u
       result.code = "open";
       return result;
     }
-    const AString nameFs = us2fs(path);
-    const std::string name(nameFs.Ptr());
-    const NameVerdict verdict = CheckEntryName(name, false);
+    const std::string name = ToUtf8(us2fs(path));
+    const NameVerdict verdict = CheckEntryName(name, kWindowsRules);
     if (!verdict.ok || isAnti)
     {
       result.kind = Result::Failed;
@@ -530,7 +631,7 @@ Result Extract(const std::string &archivePath, const std::string &destDir, Ui *u
     ++fileCount;
     FString target = destFs;
     target.Add_PathSepar();
-    target += FString(name.c_str());
+    target += FromUtf8(name);
     if (PathExists(target))
     {
       result.kind = Result::Failed;
@@ -544,11 +645,11 @@ Result Extract(const std::string &archivePath, const std::string &destDir, Ui *u
   // Stage everything inside the destination so the final move is a rename.
   FString staging = destFs;
   staging.Add_PathSepar();
-  staging += FString(".7zip-gui-sfx.");
+  staging += FromUtf8(".7zip-gui-sfx.");
   {
     char suffix[32];
-    std::snprintf(suffix, sizeof(suffix), "%ld", (long)getpid());
-    staging += FString(suffix);
+    std::snprintf(suffix, sizeof(suffix), "%lu", ProcessId());
+    staging += FromUtf8(suffix);
   }
   if (PathExists(staging))
     RemoveTree(staging);

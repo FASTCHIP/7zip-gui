@@ -153,8 +153,9 @@ inline NameVerdict CheckEntryName(const std::string &name, bool windowsRules)
   return v;
 }
 
-// Destination directory the archive may be unpacked into.
-inline NameVerdict CheckDestination(const std::string &path)
+// Destination directory the archive may be unpacked into. Windows paths are
+// absolute only when they start with a drive letter or a UNC prefix.
+inline NameVerdict CheckDestination(const std::string &path, bool windowsRules = false)
 {
   NameVerdict v;
   if (path.empty())
@@ -163,7 +164,21 @@ inline NameVerdict CheckDestination(const std::string &path)
     v.reason = "empty";
     return v;
   }
-  if (path[0] != '/')
+  if (windowsRules)
+  {
+    const bool letter = ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z'));
+    const bool drive = path.size() >= 3 && letter && path[1] == ':' &&
+                       (path[2] == '\\' || path[2] == '/');
+    const bool unc = path.size() > 2 && (path[0] == '\\' || path[0] == '/') &&
+                     (path[1] == '\\' || path[1] == '/');
+    if (!drive && !unc)
+    {
+      v.ok = false;
+      v.reason = "relative";
+      return v;
+    }
+  }
+  else if (path[0] != '/')
   {
     v.ok = false;
     v.reason = "relative";

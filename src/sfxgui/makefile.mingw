@@ -1,0 +1,167 @@
+# Graphical self-extractor front-end for Windows, built with mingw-w64 inside
+# the pinned 7-Zip tree. packaging/engine.cmake copies this directory into
+# CPP/7zip/Bundles/SFXGui before make.
+#
+#   mingw32-make -f makefile.mingw            release module (7zGui-windows.sfx)
+#   mingw32-make -f makefile.mingw TEST_HOOKS=1   module with SEZ7_SFX_TEST hooks
+#
+# The hooks (screenshot, scripted click, auto cancel) exist only in the test
+# build and must never ship in the release module.
+
+PROG = 7zGui
+
+include ../../LzmaDec_gcc.mak
+
+LOCAL_FLAGS_ST =
+MT_OBJS = \
+  $O/StreamBinder.o \
+  $O/Synchronization.o \
+  $O/VirtThread.o \
+  $O/Threads.o
+
+LOCAL_FLAGS_SYS = -DZ7_NO_LONG_PATH
+SYS_OBJS = \
+  $O/DLL.o \
+  $O/DllSecur.o
+
+LOCAL_FLAGS = \
+  -DUNICODE -D_UNICODE \
+  -DZ7_EXTRACT_ONLY \
+  -DZ7_NO_READ_FROM_CODER \
+  -DZ7_SFX \
+  -DZ7_NO_LARGE_PAGES \
+  $(LOCAL_FLAGS_ST) \
+  $(LOCAL_FLAGS_SYS)
+
+ifdef TEST_HOOKS
+LOCAL_FLAGS += -DSEZ7_SFX_TEST
+endif
+
+CURRENT_OBJS = \
+  $O/sfx_engine.o \
+  $O/sfx_win.o
+
+COMMON_OBJS = \
+  $O/CRC.o \
+  $O/IntToString.o \
+  $O/MyString.o \
+  $O/MyVector.o \
+  $O/NewHandler.o \
+  $O/Sha256Prepare.o \
+  $O/StringConvert.o \
+  $O/UTFConvert.o \
+  $O/Wildcard.o
+
+WIN_OBJS = \
+  $O/ErrorMsg.o \
+  $O/FileDir.o \
+  $O/FileFind.o \
+  $O/FileIO.o \
+  $O/FileName.o \
+  $O/PropVariant.o \
+  $O/PropVariantConv.o \
+  $O/System.o \
+  $O/TimeUtils.o
+
+7ZIP_COMMON_OBJS = \
+  $O/CreateCoder.o \
+  $O/CWrappers.o \
+  $O/FileStreams.o \
+  $O/FilterCoder.o \
+  $O/InBuffer.o \
+  $O/LimitedStreams.o \
+  $O/OutBuffer.o \
+  $O/ProgressUtils.o \
+  $O/PropId.o \
+  $O/StreamObjects.o \
+  $O/StreamUtils.o
+
+UI_COMMON_OBJS = \
+  $O/ArchiveOpenCallback.o \
+  $O/DefaultName.o \
+  $O/LoadCodecs.o \
+  $O/OpenArchive.o \
+  $O/PropIDUtils.o
+
+AR_COMMON_OBJS = \
+  $O/CoderMixer2.o \
+  $O/ItemNameUtils.o \
+  $O/MultiStream.o \
+  $O/OutStreamWithCRC.o
+
+7Z_OBJS = \
+  $O/7zDecode.o \
+  $O/7zExtract.o \
+  $O/7zHandler.o \
+  $O/7zIn.o \
+  $O/7zRegister.o
+
+COMPRESS_OBJS = \
+  $O/Bcj2Coder.o \
+  $O/Bcj2Register.o \
+  $O/BcjCoder.o \
+  $O/BcjRegister.o \
+  $O/BranchMisc.o \
+  $O/BranchRegister.o \
+  $O/CopyCoder.o \
+  $O/CopyRegister.o \
+  $O/DeltaFilter.o \
+  $O/Lzma2Decoder.o \
+  $O/Lzma2Register.o \
+  $O/LzmaDecoder.o \
+  $O/LzmaRegister.o \
+  $O/PpmdDecoder.o \
+  $O/PpmdRegister.o
+
+CRYPTO_OBJS = \
+  $O/7zAes.o \
+  $O/7zAesRegister.o \
+  $O/MyAes.o
+
+C_OBJS = \
+  $O/7zStream.o \
+  $O/Alloc.o \
+  $O/Bcj2.o \
+  $O/Bra.o \
+  $O/Bra86.o \
+  $O/BraIA64.o \
+  $O/CpuArch.o \
+  $O/Delta.o \
+  $O/Lzma2Dec.o \
+  $O/Lzma2DecMt.o \
+  $O/LzmaDec.o \
+  $O/MtDec.o \
+  $O/Ppmd7.o \
+  $O/Ppmd7Dec.o \
+  $O/Sha256.o \
+  $O/Sha256Opt.o \
+  $O/7zCrc.o \
+  $O/7zCrcOpt.o \
+  $O/Aes.o \
+  $O/AesOpt.o
+
+OBJS = \
+  $(LZMA_DEC_OPT_OBJS) \
+  $(C_OBJS) \
+  $(MT_OBJS) \
+  $(SYS_OBJS) \
+  $(COMMON_OBJS) \
+  $(WIN_OBJS) \
+  $(COMPRESS_OBJS) \
+  $(CRYPTO_OBJS) \
+  $(7ZIP_COMMON_OBJS) \
+  $(AR_COMMON_OBJS) \
+  $(7Z_OBJS) \
+  $(UI_COMMON_OBJS) \
+  $(CURRENT_OBJS)
+
+# Plain Win32 + shell folder dialog; 7zip_gcc.mak adds the rest of LIB2.
+MY_LIBS = -mwindows -lole32 -lgdi32 -lcomctl32 -lcomdlg32 -lshell32 -luser32
+
+include ../../7zip_gcc.mak
+
+$O/sfx_engine.o: sfx_engine.cpp sfx_engine.h sfx_paths.h
+	$(CXX) $(CXXFLAGS) $<
+
+$O/sfx_win.o: sfx_win.cpp sfx_engine.h sfx_paths.h
+	$(CXX) $(CXXFLAGS) $<
