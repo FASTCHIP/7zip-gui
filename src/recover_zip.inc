@@ -8,24 +8,25 @@
 // the bundled engine (entry set, sizes and CRC-32 of every member) and
 // published with a no-replace rename only after an explicit commit.
 //
-// Accepted: ZIP32, stored or deflate, sizes and CRC-32 present in the local
-// header, member names ASCII or UTF-8 with the UTF-8 flag. A member may carry
-// its sizes in the zip64 extra field of the local header (0x0001) with the
-// 32-bit sentinel; the field is parsed strictly and the rebuilt directory stays
-// ZIP32, so the payload must fit 4 GiB-256. Refused: encryption, data
-// descriptors, other methods, unsafe, duplicated or legacy-coded names, a
-// member whose sizes do not fit the rebuilt directory, an archive whose
-// central directory still parses (ZIP32 or ZIP64 tail), and anything that does
-// not start with a local record at byte zero.
+// Accepted: ZIP32 or ZIP64 local records, stored or deflate, sizes and CRC-32 in
+// the local header or in its zip64 extra field (0x0001) with the 32-bit
+// sentinel; that field is parsed strictly. Member names are ASCII or UTF-8 with
+// the UTF-8 flag. A copy of a source that used zip64 sizes keeps a zip64
+// directory: the sizes travel in the extra field and an EOCD64 record with its
+// locator follows the central directory. Refused: encryption, data descriptors,
+// other methods, unsafe, duplicated or legacy-coded names, sizes over the
+// 4 GiB-256 payload ceiling of this release, an archive whose central directory
+// still parses (ZIP32 or ZIP64 tail), and anything that does not start with a
+// local record at byte zero.
 //
 // Limits: <= 50000 records, <= 16 GiB declared and packed payload, <= 4 GiB-256
-// of output so every ZIP32 offset and size holds, free space checked first.
-// Member extra fields are not carried over; the DOS timestamp is preserved.
+// of output, free space checked first. Only the zip64 size field is regenerated;
+// other member extra fields are not carried over, the DOS timestamp is kept.
 
 struct ZipRecord {
     Str name;          // legal path without the trailing slash
     QByteArray raw;    // name bytes exactly as stored, so the UTF-8 flag stays honest
-    bool folder = false;
+    bool folder = false, zip64 = false;
     quint16 flags = 0, method = 0, time = 0, date = 0;
     quint32 crc = 0;
     qint64 packed = 0, size = 0, data = 0;
@@ -48,6 +49,24 @@ static void zipPutWord(QByteArray &b, int at, quint16 v) {
 static void zipPutDword(QByteArray &b, int at, quint32 v) {
     for (int i = 0; i < 4; ++i)
         b[at + i] = char((v >> (8 * i)) & 0xFF);
+}
+static void zipPutQword(QByteArray &b, int at, quint64 v) {
+    zipPutDword(b, at, quint32(v & 0xFFFFFFFFu));
+    zipPutDword(b, at + 4, quint32(v >> 32));
+}
+// A member whose source declared zip64 sizes keeps them in a 16-byte extra field
+// while both 32-bit slots hold the sentinel. Values stay in format order:
+// uncompressed size, then compressed size.
+static QByteArray zip64Extra(const ZipRecord &item) {
+    QByteArray extra;
+    if (!item.zip64)
+        return extra;
+    extra.resize(20);
+    zipPutWord(extra, 0, 0x0001);
+    zipPutWord(extra, 2, 16);
+    zipPutQword(extra, 4, quint64(item.size));
+    zipPutQword(extra, 12, quint64(item.packed));
+    return extra;
 }
 // Independent CRC-32 for stored members: the engine checks the rest.
 static quint32 zipCrc(quint32 crc, const char *data, int size) {
@@ -247,6 +266,7 @@ Obj recoverZip(const Str &file, const Obj &r) {
         item.crc = crc;
         item.packed = csize;
         item.size = usize;
+        item.zip64 = csizeRaw == 0xFFFFFFFFu || usizeRaw == 0xFFFFFFFFu;
         item.data = offset + 30 + nlen + xlen;
         records.append(item);
         offset += 30 + nlen + xlen + qint64(csize);
@@ -258,13 +278,21 @@ Obj recoverZip(const Str &file, const Obj &r) {
         check(zipDword(zipRead(in,offset,4).constData())==0x02014b50u,"truncated");
         check(!zipCentralValid(in,offset,length,records),"format");
     }
+    // A source that used zip64 sizes keeps a zip64 directory in the copy: the
+    // 32-bit fields stay valid while an EOCD64 record carries the counts and the
+    // directory location, so members above 4 GiB would still be addressable.
+    bool zip64 = false;
     qint64 outSize = 22;
     for (const auto &item : records){
         check(item.method!=0 || item.packed==item.size,"verify");
-        // The rebuilt directory is ZIP32: every field must fit its slot.
+        // The rebuilt directory is ZIP32 or ZIP64: every field must fit its slot.
         check(item.packed < 0xFFFFFFFFLL && item.size < 0xFFFFFFFFLL,"limit");
-        outSize += 30 + qint64(item.raw.size()) + item.packed + 46 + qint64(item.raw.size());
+        zip64 = zip64 || item.zip64;
+        outSize += 30 + qint64(item.raw.size()) + item.packed + 46 + qint64(item.raw.size()) +
+                   (item.zip64 ? 2 * qint64(zip64Extra(item).size()) : 0);
     }
+    if (zip64)
+        outSize += 56 + 20;
     check(outSize <= 0xFFFFFF00LL, "limit");
     ensureSpace(folder, outSize);
 
@@ -277,18 +305,22 @@ Obj recoverZip(const Str &file, const Obj &r) {
     Meter meter{outSize};
     for (const auto &item : records) {
         const qint64 start = out.pos();
+        const QByteArray extra = zip64Extra(item);
         QByteArray head(30, '\0');
         zipPutDword(head, 0, 0x04034b50u);
-        zipPutWord(head, 4, 20);
+        zipPutWord(head, 4, zip64 ? 45 : 20);
         zipPutWord(head, 6, item.flags);
         zipPutWord(head, 8, item.method);
         zipPutWord(head, 10, item.time);
         zipPutWord(head, 12, item.date);
         zipPutDword(head, 14, item.crc);
-        zipPutDword(head, 18, quint32(item.packed));
-        zipPutDword(head, 22, quint32(item.size));
+        zipPutDword(head, 18, item.zip64 ? 0xFFFFFFFFu : quint32(item.packed));
+        zipPutDword(head, 22, item.zip64 ? 0xFFFFFFFFu : quint32(item.size));
         zipPutWord(head, 26, quint16(item.raw.size()));
-        check(out.write(head) == head.size() && out.write(item.raw) == item.raw.size(), "io");
+        zipPutWord(head, 28, quint16(extra.size()));
+        check(out.write(head) == head.size() && out.write(item.raw) == item.raw.size() &&
+                  out.write(extra) == extra.size(),
+              "io");
         check(in.seek(item.data), "changed");
         qint64 left = item.packed;
         quint32 crcState = 0xFFFFFFFFu;
@@ -305,29 +337,55 @@ Obj recoverZip(const Str &file, const Obj &r) {
             check((crcState ^ 0xFFFFFFFFu) == item.crc, "verify");
         QByteArray entry(46, '\0');
         zipPutDword(entry, 0, 0x02014b50u);
-        zipPutWord(entry, 4, 0x0014);
-        zipPutWord(entry, 6, 20);
+        zipPutWord(entry, 4, zip64 ? 45 : 0x0014);
+        zipPutWord(entry, 6, zip64 ? 45 : 20);
         zipPutWord(entry, 8, item.flags);
         zipPutWord(entry, 10, item.method);
         zipPutWord(entry, 12, item.time);
         zipPutWord(entry, 14, item.date);
         zipPutDword(entry, 16, item.crc);
-        zipPutDword(entry, 20, quint32(item.packed));
-        zipPutDword(entry, 24, quint32(item.size));
+        zipPutDword(entry, 20, item.zip64 ? 0xFFFFFFFFu : quint32(item.packed));
+        zipPutDword(entry, 24, item.zip64 ? 0xFFFFFFFFu : quint32(item.size));
         zipPutWord(entry, 28, quint16(item.raw.size()));
+        zipPutWord(entry, 30, quint16(extra.size()));
         zipPutDword(entry, 38, item.folder ? 0x10u : 0u);
         zipPutDword(entry, 42, quint32(start));
         directory += entry;
         directory += item.raw;
+        directory += extra;
     }
     const qint64 directoryAt = out.pos();
     check(out.write(directory) == directory.size(), "io");
+    const qint64 directoryEnd = out.pos();
     QByteArray end(22, '\0');
     zipPutDword(end, 0, 0x06054b50u);
     zipPutWord(end, 8, quint16(records.size()));
     zipPutWord(end, 10, quint16(records.size()));
     zipPutDword(end, 12, quint32(directory.size()));
     zipPutDword(end, 16, quint32(directoryAt));
+    if (zip64) {
+        // EOCD64 record, its locator, then the classic end record whose counts and
+        // offsets are the 16/32-bit sentinels. The record length counts the bytes
+        // that follow its own size field.
+        QByteArray big(56, '\0');
+        zipPutDword(big, 0, 0x06064b50u);
+        zipPutQword(big, 4, 44);
+        zipPutWord(big, 12, 45);
+        zipPutWord(big, 14, 45);
+        zipPutQword(big, 24, quint64(records.size()));
+        zipPutQword(big, 32, quint64(records.size()));
+        zipPutQword(big, 40, quint64(directory.size()));
+        zipPutQword(big, 48, quint64(directoryAt));
+        QByteArray locator(20, '\0');
+        zipPutDword(locator, 0, 0x07064b50u);
+        zipPutQword(locator, 8, quint64(directoryEnd));
+        zipPutDword(locator, 16, 1);
+        check(out.write(big) == big.size() && out.write(locator) == locator.size(), "io");
+        zipPutWord(end, 8, 0xFFFFu);
+        zipPutWord(end, 10, 0xFFFFu);
+        zipPutDword(end, 12, 0xFFFFFFFFu);
+        zipPutDword(end, 16, 0xFFFFFFFFu);
+    }
     check(out.write(end) == end.size() && out.pos() == outSize, "io");
     check(out.flush(), "io");
 

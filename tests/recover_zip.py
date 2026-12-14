@@ -157,7 +157,17 @@ with tempfile.TemporaryDirectory() as tmp:
         assert z.read('big.txt')==text and z.read('raw.bin')==bytes(range(256))
         assert z.read('part.bin')==b'partial'
         assert all(i.compress_size<0xFFFFFFFF and i.file_size<0xFFFFFFFF for i in z.infolist())
-    print('RECOVER OK: zip64 extra sizes accepted, rebuilt directory stays ZIP32')
+    blob=(dest/'z64-out.zip').read_bytes()
+    head=struct.unpack_from('<IHHHHHIIIHH',blob,0)
+    assert head[1]==45 and head[7]==head[8]==0xFFFFFFFF and head[10]==20,head
+    eocd=len(blob)-22
+    assert blob[eocd:eocd+4]==b'PK\x05\x06'
+    assert struct.unpack_from('<HH',blob,eocd+8)==(0xFFFF,0xFFFF)
+    at=struct.unpack_from('<Q',blob,eocd-20+8)[0]
+    assert blob[at:at+4]==b'PK\x06\x06',at
+    assert struct.unpack_from('<QQ',blob,at+24)==(3,3)
+    call(dest/'z64-out.zip',dest=str(dest),name='z64-again.zip',expect='format')
+    print('RECOVER OK: zip64 sizes kept, directory rebuilt with an EOCD64 tail')
 
     pair=b'\x01\x00\x10\x00'+struct.pack('<QQ',1,1)
     big=0xFFFFFFFF+1
