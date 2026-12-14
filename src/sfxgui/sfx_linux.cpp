@@ -3,6 +3,7 @@
 // The archive is the program itself: the payload follows the executable.
 // Extraction only, no automatic launch of unpacked files.
 
+#include "sfx_charset.h"
 #include "sfx_engine.h"
 #include "sfx_paths.h"
 
@@ -104,6 +105,7 @@ struct App : sez7sfx::Ui
   Colormap colormap = 0;
   unsigned long cBg = 0, cPanel = 0, cText = 0, cBorder = 0, cAccent = 0, cDim = 0;
   bool ru = false;
+  int charset = sez7sfx::CharsetLatin;
   const Labels *L = &g_en;
 
   std::string archivePath;
@@ -152,6 +154,7 @@ struct App : sez7sfx::Ui
   void OnClick(int x, int y);
   void Key(unsigned long ks, const char *text, int len);
   std::string StatusLine() const;
+  std::string Enc(const std::string &s) const { return sez7sfx::Encode(s, charset); }
   void Close();
 };
 
@@ -202,18 +205,28 @@ void App::Open()
   cAccent = color("#2f6fd0");
   cDim = color("#6b7280");
 
-  const char *fonts[] = {
-      "-misc-fixed-medium-r-normal--14-130-75-75-c-70-iso10646-1",
-      "-misc-fixed-medium-r-normal--13-120-75-75-c-70-iso10646-1",
-      "-misc-fixed-*-*-*-*-*-*-*-*-*-*-iso10646-1",
-      "fixed",
-      nullptr};
-  int fontIndex = -1;
-  for (int i = 0; fonts[i] && !font; i++)
+  // Core X fonts are 8-bit, so labels are drawn in the charset of the font the
+  // server really has: a Unicode font wins, then an 8-bit Cyrillic one.
+  struct Candidate
   {
-    font = XLoadQueryFont(dpy, fonts[i]);
+    const char *pattern;
+    int charset;
+  };
+  static const Candidate candidates[] = {
+      {"-misc-fixed-medium-r-normal--14-130-75-75-c-70-iso10646-1", sez7sfx::CharsetUnicode},
+      {"-misc-fixed-medium-r-normal--13-120-75-75-c-70-iso10646-1", sez7sfx::CharsetUnicode},
+      {"-misc-fixed-*-*-*-*-*-*-*-*-*-*-iso10646-1", sez7sfx::CharsetUnicode},
+      {"-misc-fixed-medium-r-semicondensed--13-120-75-75-c-60-iso8859-5", sez7sfx::CharsetIso88595},
+      {"-misc-fixed-*-*-*-*-*-*-*-*-*-*-iso8859-5", sez7sfx::CharsetIso88595},
+      {"-misc-fixed-medium-r-semicondensed--13-120-75-75-c-60-koi8-r", sez7sfx::CharsetKoi8R},
+      {"-misc-fixed-*-*-*-*-*-*-*-*-*-*-koi8-r", sez7sfx::CharsetKoi8R},
+      {"fixed", sez7sfx::CharsetLatin},
+  };
+  for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]) && !font; ++i)
+  {
+    font = XLoadQueryFont(dpy, candidates[i].pattern);
     if (font)
-      fontIndex = i;
+      charset = candidates[i].charset;
   }
   if (!font)
   {
@@ -233,17 +246,22 @@ void App::Open()
     langValue = lc ? lc : "";
   }
   const bool wantsRu = langValue.compare(0, 2, "ru") == 0;
-  // Cyrillic needs a Unicode font; otherwise the Russian labels would be blank.
-  const bool unicodeFont = fontIndex >= 0 && fontIndex <= 2;
-  if (unicodeFont && wantsRu)
-    ru = true;
+  // Russian labels need a font that can draw Cyrillic; otherwise stay English
+  // instead of printing question marks over the whole window.
+  if (wantsRu && !sez7sfx::CharsetHasCyrillic(charset))
+    std::fprintf(stderr, "sfx: no Cyrillic core font, showing English labels\n");
+  ru = wantsRu && sez7sfx::CharsetHasCyrillic(charset);
   L = ru ? &g_ru : &g_en;
 
   back = XCreatePixmap(dpy, DefaultRootWindow(dpy), kWidth, kHeight,
                        (unsigned)DefaultDepth(dpy, screen));
   win = XCreateSimpleWindow(dpy, DefaultRootWindow(dpy), 0, 0, kWidth, kHeight, 1,
                             cBorder, cBg);
-  XStoreName(dpy, win, L->title);
+  XStoreName(dpy, win, Enc(L->title).c_str());
+  // _NET_WM_NAME carries UTF-8, so a Russian title survives the Latin-1 limit.
+  XChangeProperty(dpy, win, XInternAtom(dpy, "_NET_WM_NAME", False),
+                  XInternAtom(dpy, "UTF8_STRING", False), 8, PropModeReplace,
+                  (const unsigned char *)L->title, (int)strlen(L->title));
   XSelectInput(dpy, win, ExposureMask | KeyPressMask | ButtonPressMask |
                              StructureNotifyMask | PointerMotionMask);
   XMapWindow(dpy, win);
@@ -301,19 +319,21 @@ void App::Framed(const Rect &r, unsigned long fill, unsigned long border)
 void App::Text(int x, int y, const std::string &s, bool bold)
 {
   XSetForeground(dpy, gc, cText);
-  const int len = (int)s.size();
-  XDrawString(dpy, back, gc, x, y, s.c_str(), len);
+  const std::string shown = Enc(s);
+  const int len = (int)shown.size();
+  XDrawString(dpy, back, gc, x, y, shown.c_str(), len);
   if (bold)
-    XDrawString(dpy, back, gc, x + 1, y, s.c_str(), len);
+    XDrawString(dpy, back, gc, x + 1, y, shown.c_str(), len);
 }
 
 void App::Button(const Rect &r, const std::string &label, bool enabled)
 {
   Framed(r, enabled ? cPanel : cBg, cBorder);
-  const int width = XTextWidth(font, label.c_str(), (int)label.size());
+  const std::string shown = Enc(label);
+  const int width = XTextWidth(font, shown.c_str(), (int)shown.size());
   XSetForeground(dpy, gc, enabled ? cText : cDim);
   XDrawString(dpy, back, gc, r.x + (r.w - width) / 2, r.y + (r.h + font->ascent - font->descent) / 2,
-              label.c_str(), (int)label.size());
+              shown.c_str(), (int)shown.size());
 }
 
 void App::Field(const Rect &r, const std::string &value, bool masked, bool focused)
@@ -324,6 +344,7 @@ void App::Field(const Rect &r, const std::string &value, bool masked, bool focus
   const size_t budget = (size_t)((r.w - 12) / 7);
   if (shown.size() > budget && budget > 1)
     shown = "..." + shown.substr(shown.size() - (budget - 3));
+  shown = Enc(shown);
   XSetForeground(dpy, gc, cText);
   XDrawString(dpy, back, gc, r.x + 6, r.y + (r.h + font->ascent - font->descent) / 2,
               shown.c_str(), (int)shown.size());
@@ -411,7 +432,7 @@ void App::DrawBrowser()
       break;
     const int y = browser.y + 34 + i * rowHeight;
     XSetForeground(dpy, gc, cText);
-    const std::string label = std::string("[") + browseEntries[index] + "]";
+    const std::string label = Enc(std::string("[") + browseEntries[index] + "]");
     XDrawString(dpy, back, gc, browser.x + 16, y + 12, label.c_str(), (int)label.size());
   }
   Button(bSelect, L->selectFolder, true);

@@ -150,5 +150,5 @@ include ../../7zip_gcc.mak
 $O/sfx_engine.o: sfx_engine.cpp
 	$(CXX) $(CXXFLAGS) $<
 
-$O/sfx_linux.o: sfx_linux.cpp
+$O/sfx_linux.o: sfx_linux.cpp sfx_charset.h sfx_engine.h sfx_paths.h
 	$(CXX) $(CXXFLAGS) $<
