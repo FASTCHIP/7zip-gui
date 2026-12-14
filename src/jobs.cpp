@@ -143,7 +143,9 @@ bool MainWindow::canModifyArchive(Panel *p) const {
     if(chain.isEmpty() && (file.endsWith(".tar")||file.endsWith(".tar.gz")||file.endsWith(".tar.xz")))
         return !p->property("encrypted").toBool();
     auto editable=[](const QString &name){return name.endsWith(".zip",Qt::CaseInsensitive)||name.endsWith(".7z",Qt::CaseInsensitive);};
-    if(!editable(file)||chain.size()>3||(!chain.isEmpty()&&p->property("encrypted").toBool()))return false;
+    // Encrypted chains are allowed: the worker asks for one password and every
+    // layer is rewrapped with it.
+    if(!editable(file)||chain.size()>3)return false;
     for(const auto &part:chain)if(!editable(part.toString()))return false;
     return true;
 }
@@ -693,7 +695,7 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
             if(req["action"]=="edit")emit editFinished(false);
             return;
         }
-        if(req["protected"].toBool()&&!requestArchiveSecret(req)){
+        if(req["protected"].toBool()&&!req.contains("password")&&!requestArchiveSecret(req)){
             if(req["action"]=="edit")emit editFinished(false);
             return;
         }
@@ -785,13 +787,17 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
         }
         if(op=="search"&&(!search||!search->isVisible())){jobEnded();return;}
         if (!ok && error=="password" && !tried && !cancelled &&
-            (op=="test" || op=="list" || op=="extract" || op=="preview" || op=="search")) {
+            (op=="test" || op=="list" || op=="extract" || op=="preview" || op=="search" ||
+             (op=="update" && !req.value("chain").toArray().isEmpty() && req["action"]!="rekey"))) {
             bool accepted = false;
             const auto password = QInputDialog::getText(search?static_cast<QWidget*>(search.data()):this, "7-Zip",
                 tr("Encrypted archive. Enter the password:"),QLineEdit::Password,{},&accepted);
             if (accepted && !password.isEmpty()) {
                 QJsonObject retry = req;
                 retry["password"] = password;
+                // A nested chain may be encrypted above the innermost level, so
+                // the panel flag alone cannot vouch for it.
+                if(op=="update")retry["protected"]=true;
                 jobEnded();
                 startJob(retry,target,cli);
                 return;

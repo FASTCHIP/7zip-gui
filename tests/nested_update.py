@@ -3,11 +3,12 @@
 Run with: python3 tests/nested_update.py /abs/path/to/worker
 Synthetic files only; the outer archive is verified independently of worker codes.
 """
-import base64, json, os, shutil, subprocess as sp, sys, tempfile, zipfile
+import base64, json, os, secrets, shutil, subprocess as sp, sys, tempfile, zipfile
 from pathlib import Path
 
 worker = Path(sys.argv[1]).resolve()
 cli = worker.with_name('7zz')
+LAST_STDERR = ''
 
 
 def data(raw):
@@ -16,8 +17,9 @@ def data(raw):
 
 def call(archive, chain, expect=None, ack=True, hook=None, **args):
     """One update request. Verifies the barrier count: exactly one ready per success."""
+    global LAST_STDERR
     request = dict(op='update', paths=[str(archive)], chain=list(chain), **args)
-    p = sp.Popen([worker], stdin=sp.PIPE, stdout=sp.PIPE, text=True)
+    p = sp.Popen([worker], stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE, text=True)
     stdin, stdout = p.stdin, p.stdout
     assert stdin is not None and stdout is not None, 'no pipes'
     def send(obj):
@@ -43,18 +45,21 @@ def call(archive, chain, expect=None, ack=True, hook=None, **args):
         except OSError:
             pass
         rc = p.wait(timeout=120)
+        LAST_STDERR = p.stderr.read() if p.stderr is not None else ''
+        p.stderr = None
     assert len(staged) <= 1, ('more than one commit barrier', staged)
     if expect:
-        assert rc == 1 and event.get('error') in expect.split(), (expect, event, args, chain)
+        assert rc == 1 and event.get('error') in expect.split(), (expect, event, args, chain, LAST_STDERR[:400])
     else:
-        assert rc == 0 and event.get('done') and len(staged) == 1, (event, staged, args, chain)
+        assert rc == 0 and event.get('done') and len(staged) == 1, (event, staged, args, chain, LAST_STDERR[:400])
     return event
 
 
-def info(archive, chain=()):
+def info(archive, chain=(), **extra):
     request = dict(op='list', paths=[str(archive)])
     if chain:
         request['chain'] = list(chain)
+    request.update(extra)
     p = sp.run([worker], input=json.dumps(request) + '\n', capture_output=True, text=True, timeout=120)
     lines = [line for line in p.stdout.splitlines() if line.strip()]
     event = json.loads(lines[-1])
@@ -361,5 +366,148 @@ with tempfile.TemporaryDirectory() as tmp:
     outer.write_bytes(pristine2)
     assert not leftovers(root)
     print('NESTED OK: concurrent outer change refused, no private leftovers')
+
+    # --- 6. Encrypted layers: one password, bottom-up rewrap, levels preserved. ---
+    secret = 'pw-' + secrets.token_hex(10)
+
+    def zip_secure(path):
+        """Every file member of the ZIP must carry the encrypted flag."""
+        with zipfile.ZipFile(path) as z:
+            files = [i for i in z.infolist() if not i.is_dir()]
+            return bool(files) and all(i.flag_bits & 1 for i in files)
+
+    def member_pw(archive, name, key):
+        """Extract one member through the engine: the key travels on stdin only."""
+        p = sp.run([cli, 'x', '-so', '-ssc', '-spd', '--', str(archive), name],
+                   input=(key + '\n').encode(), capture_output=True, timeout=120)
+        assert p.returncode == 0, (archive, name, p.returncode, p.stdout[:200])
+        return p.stdout
+
+    def locked(archive):
+        """A 7z with encrypted headers must refuse a listing without the key."""
+        p = sp.run([cli, 'l', '-bso0', '-spd', '--', str(archive)],
+                   input=b'\n', capture_output=True, timeout=120)
+        return p.returncode != 0
+
+    def encrypted_chain(tag, secure_outer, secure_mid, secure_inner):
+        stage = root / ('enc-' + tag)
+        stage.mkdir()
+        (stage / 'report.txt').write_bytes(b'secure-old')
+        (stage / 'keep.bin').write_bytes(b'K' * 513)
+        (stage / 'other.txt').write_bytes(b'other')
+        inner_args = [cli, '-bso0', '-bsp0', 'a', '-tzip', '--', 'inner.zip', 'report.txt', 'keep.bin']
+        if secure_inner:
+            inner_args[5:5] = ['-p', '-mem=AES256']
+        sp.run(inner_args, cwd=stage, check=True, timeout=120,
+               input=(secret + '\n').encode() if secure_inner else b'')
+        mid_args = [cli, '-bso0', '-bsp0', 'a', '-t7z', '--', 'mid.7z', 'inner.zip', 'other.txt']
+        if secure_mid:
+            mid_args[5:5] = ['-p', '-mhe=on']
+        sp.run(mid_args, cwd=stage, check=True, timeout=120,
+               input=(secret + '\n').encode() if secure_mid else b'')
+        outer_dir = root / ('out-' + tag)
+        outer_dir.mkdir()
+        outer = outer_dir / 'outer.zip'
+        if secure_outer:
+            shutil.copy(str(stage / 'mid.7z'), str(outer_dir / 'mid.7z'))
+            (outer_dir / 'top.txt').write_bytes(b'top')
+            sp.run([cli, '-bso0', '-bsp0', 'a', '-tzip', '-p', '-mem=AES256', '--',
+                    'outer.zip', 'mid.7z', 'top.txt'], cwd=outer_dir, check=True, timeout=120,
+                   input=(secret + '\n').encode())
+        else:
+            with zipfile.ZipFile(outer, 'w', zipfile.ZIP_STORED) as z:
+                z.writestr('mid.7z', (stage / 'mid.7z').read_bytes())
+                z.writestr('top.txt', b'top')
+        os.chmod(outer, 0o640)
+        return outer, ['mid.7z', 'inner.zip'], stage
+
+    # 6a. Plain outer, encrypted 7z middle, encrypted ZIP innermost.
+    outer, chain, stage = encrypted_chain('mixed', False, True, True)
+    assert locked(stage / 'mid.7z') and zip_secure(stage / 'inner.zip')
+    rev = info(outer, chain, password=secret)['revision']
+    pristine = outer.read_bytes()
+
+    def barrier(n):
+        assert n == 1, n
+        assert outer.read_bytes() == pristine, 'outer replaced before the barrier'
+
+    result = call(outer, chain, revision=rev, action='edit', members=['report.txt'],
+                  body=data(b'secure-new'), password=secret, protected=True, hook=barrier)
+    assert result['revision'] != rev and not leftovers(outer.parent) and not leftovers(root)
+    assert secret not in LAST_STDERR, LAST_STDERR[:400]
+    assert outer.stat().st_mode & 0o777 == 0o640
+    with zipfile.ZipFile(outer) as z:  # the plain outer still opens without a key
+        assert z.testzip() is None and z.read('top.txt') == b'top'
+        mid = root / 'edit-mid.7z'
+        mid.write_bytes(z.read('mid.7z'))
+    assert locked(mid), 'middle 7z lost header encryption'
+    inner = root / 'edit-inner.zip'
+    inner.write_bytes(member_pw(mid, 'inner.zip', secret))
+    assert zip_secure(inner), 'innermost ZIP lost encryption'
+    assert member_pw(inner, 'report.txt', secret) == b'secure-new'
+    assert member_pw(inner, 'keep.bin', secret) == b'K' * 513
+    assert member_pw(mid, 'other.txt', secret) == b'other'
+    edited_outer = outer.read_bytes()
+    assert edited_outer != pristine
+    print('NESTED SECURE OK: plain outer, encrypted 7z and ZIP layers, single barrier')
+
+    # 6b. The same chain without the key, with a wrong key and with a stale revision.
+    rev = result['revision']
+    for label, extra in (('missing key', {}), ('wrong key', {'password': 'bad-' + secrets.token_hex(8)})):
+        args = dict(action='edit', members=['report.txt'], body=data(b'x'))
+        args.update(extra)
+        if extra:
+            args['protected'] = True
+        before = outer.read_bytes()
+        call(outer, chain, expect='password backend', revision=rev, **args)
+        assert outer.read_bytes() == before, label
+        assert info(outer, chain, password=secret)['revision'] == rev, label
+        assert not leftovers(outer.parent) and not leftovers(root), (label, leftovers(outer.parent))
+        print('NESTED READ-ONLY OK:', label)
+    call(outer, chain, expect='changed', revision='1:1:1:1:1', action='edit',
+         members=['report.txt'], body=data(b'x'), password=secret, protected=True)
+    assert outer.read_bytes() == edited_outer
+    assert not leftovers(outer.parent) and not leftovers(root)
+    print('NESTED READ-ONLY OK: stale outer revision with a key')
+
+    # 6c. A password offered for a chain that has no encrypted layer is refused.
+    plain = root / 'outer.zip'
+    assert plain.read_bytes() == pristine2
+    call(plain, chain2, expect='readonly', revision=info(plain)['revision'], action='edit',
+         members=['data/report.txt'], body=data(b'x'), password=secret, protected=True)
+    call(plain, chain2, expect='password', revision=info(plain)['revision'], action='edit',
+         members=['data/report.txt'], body=data(b'x'), password='line' + chr(10) + 'break', protected=True)
+    assert plain.read_bytes() == pristine2
+    assert not leftovers(root)
+    print('NESTED READ-ONLY OK: password without encrypted layers, invalid password bytes')
+
+    # 6d. Fully encrypted chain: the key rewraps every level and nothing leaks.
+    outer, chain, stage = encrypted_chain('all', True, True, True)
+    assert zip_secure(outer) and locked(stage / 'mid.7z') and zip_secure(stage / 'inner.zip')
+    rev = info(outer, chain, password=secret)['revision']
+    pristine = outer.read_bytes()
+    result = call(outer, chain, revision=rev, action='rename', members=['report.txt'],
+                  name='renamed.txt', password=secret, protected=True)
+    renamed_outer = outer.read_bytes()
+    assert secret not in LAST_STDERR, LAST_STDERR[:400]
+    assert zip_secure(outer), 'outer ZIP lost encryption'
+    mid = root / 'all-mid.7z'
+    mid.write_bytes(member_pw(outer, 'mid.7z', secret))
+    assert locked(mid), 'middle 7z lost header encryption'
+    inner = root / 'all-inner.zip'
+    inner.write_bytes(member_pw(mid, 'inner.zip', secret))
+    assert zip_secure(inner), 'innermost ZIP lost encryption'
+    assert member_pw(inner, 'renamed.txt', secret) == b'secure-old'
+    assert member_pw(inner, 'keep.bin', secret) == b'K' * 513
+    assert member_pw(mid, 'other.txt', secret) == b'other'
+    assert member_pw(outer, 'top.txt', secret) == b'top'
+    rev = result['revision']
+    call(outer, chain, expect='password backend', revision=rev, action='edit',
+         members=['renamed.txt'], body=data(b'x'), password='bad-' + secrets.token_hex(8), protected=True)
+    call(outer, chain, expect='password', revision=rev, action='create', name='late')
+    assert renamed_outer != pristine and outer.read_bytes() == renamed_outer
+    assert not leftovers(outer.parent) and not leftovers(root)
+    assert member_pw(inner, 'renamed.txt', secret) == b'secure-old'
+    print('NESTED SECURE OK: fully encrypted chain, every level still protects its data')
 
 print('NESTED ALL OK: recursive bottom-up edits, safety barriers, read-only cases')

@@ -118,7 +118,7 @@ static List sourceNames(const Str &path){
 
 // Internal modes are C++ call-site capabilities, never JSON options. The
 // coordinator may only bypass the publication handshake for a private copy.
-Obj changeArchive(const Str &file,const Obj &r,bool internal=false,bool child=false,QMap<Str,Stamp> *sourceDirs=nullptr,bool joinedSet=false) {
+Obj changeArchive(const Str &file,const Obj &r,bool internal=false,bool child=false,QMap<Str,Stamp> *sourceDirs=nullptr,bool joinedSet=false,bool nestedLayer=false) {
     check(!joinedSet||(internal&&!child&&sourceDirs),"readonly");
     const QFileInfo original(file);
     const Str type = original.suffix().toLower();
@@ -132,8 +132,12 @@ Obj changeArchive(const Str &file,const Obj &r,bool internal=false,bool child=fa
     check(!r.contains("newPassword")||rekey,"readonly");
     if(rekey)check(!pw.isEmpty()&&!nextPw.isEmpty()&&nextPw!=pw&&!nextPw.contains('\r')&&
                    !nextPw.contains('\n')&&!nextPw.contains(QChar(0))&&nextPw.toUtf8().size()<=1024,"password");
+    // A password belongs to a user update, a joined set rewrap or one of the
+    // private nested layers of changeNested. nestedLayer is a call-site
+    // capability: it is never read from the request.
     check((pw.isEmpty()&&!r["protected"].toBool())||
-          (!pw.isEmpty()&&r["protected"].toBool()&&!child&&(!internal||joinedSet)),"readonly");
+          (!pw.isEmpty()&&r["protected"].toBool()&&(!child||nestedLayer)&&(!internal||joinedSet||nestedLayer)),
+          "readonly");
     check((type == "7z" || type == "zip" || (internal&&type=="tar")) && original.canonicalFilePath() == file && remember(file),
           "readonly");
     check(!r["revision"].toString().isEmpty() && revision(file) == r["revision"].toString(), "changed");
