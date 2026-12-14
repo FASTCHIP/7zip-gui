@@ -83,7 +83,26 @@ with tempfile.TemporaryDirectory() as tmp:
                 unknown=sp.run([archive,'x','-y'],capture_output=True,text=True,timeout=20)
                 assert unknown.returncode==3 and 'unknown argument' in unknown.stderr,(unknown.returncode,unknown.stderr)
                 assert '7zip-gui SFX' in sp.run([archive,'--version'],capture_output=True,text=True).stdout
-                print('SFX GUI REFUSALS OK: collision, unwritable destination, unknown argument')
+                # Encrypted payload: a missing or wrong password is its own refusal,
+                # and the right one still extracts the same bytes.
+                add('encrypted.run',sfx='linux-gui',password=secret)
+                enc=dest/'encrypted.run';pwout=root/'gui-password';pwout.mkdir()
+                missing=sp.run([enc,'--extract-to',str(pwout)],capture_output=True,text=True,timeout=20)
+                assert missing.returncode==1 and 'SFX_EXTRACT_FAILED password' in missing.stdout,\
+                (missing.returncode,missing.stdout,missing.stderr)
+                assert not any(pwout.iterdir())
+                wrong=sp.run([enc,'--extract-to',str(pwout),'--password-stdin'],input='not-'+secret+'\n',
+                capture_output=True,text=True,timeout=20)
+                assert wrong.returncode==1 and 'SFX_EXTRACT_FAILED password' in wrong.stdout,\
+                (wrong.returncode,wrong.stdout,wrong.stderr)
+                assert not any(pwout.iterdir())
+                good=sp.run([enc,'--extract-to',str(pwout),'--password-stdin'],input=secret+'\n',
+                capture_output=True,text=True,timeout=20)
+                assert good.returncode==0 and 'SFX_EXTRACT_OK files=2' in good.stdout,\
+                (good.returncode,good.stdout,good.stderr)
+                assert (pwout/a.name).read_bytes()==a.read_bytes() and (pwout/b.name).read_bytes()==b.read_bytes()
+                assert secret not in missing.stdout+wrong.stdout+good.stdout+missing.stderr+good.stderr
+                print('SFX GUI REFUSALS OK: collision, unwritable destination, unknown argument, password')
         invalid=src/'name?.txt';invalid.write_bytes(b'wrong name')
         add('bad.exe',inputs=[invalid],sfx='windows',err='path')
         assert not (dest/'bad.exe').exists()

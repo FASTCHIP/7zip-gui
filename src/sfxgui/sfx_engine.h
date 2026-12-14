@@ -28,8 +28,8 @@ struct Result
     Cancelled = 1,
     Failed = 2
   } kind = Ok;
-  // Stable ASCII code for the front-end: "open", "exists", "unsafe", "write",
-  // "corrupt", "limit", "dest", "temp", "move", "empty".
+  // Stable ASCII code for the front-end: "open", "password", "exists", "unsafe",
+  // "write", "corrupt", "limit", "dest", "temp", "move", "empty".
   std::string code;
   std::string arg;
   unsigned files = 0;

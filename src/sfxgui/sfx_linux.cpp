@@ -389,6 +389,10 @@ std::string DescribeFailure(const std::string &code, const std::string &arg, boo
     return ru ? "Архив пуст" : "The archive is empty";
   if (code == "unsupported")
     return ru ? "Метод сжатия не поддерживается" : "Unsupported compression method";
+  if (code == "password")
+    return ru ? "Нужен верный пароль" : "A correct password is required";
+  if (code == "cleanup")
+    return (ru ? "Отмена: не удалось удалить временные файлы в " : "Cancelled, temporary files left in ") + arg;
   return ru ? "Архив повреждён" : "The archive is damaged";
 }
 

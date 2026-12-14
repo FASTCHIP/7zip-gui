@@ -222,6 +222,17 @@ public:
   bool IsCorrupt;
   std::string FailCode;
   std::string FailArg;
+  // True once the archive asked for a password. A failed open after that is a
+  // password problem, not a damaged file.
+  bool PasswordAsked() const { return _passwordAsked; }
+  // Drop the open output file. Windows cannot delete a directory whose file is
+  // still open, so the staging tree is removed only after this call.
+  void CloseOutput()
+  {
+    if (_outFileStreamSpec)
+      _outFileStreamSpec->Close();
+    _outFileStream.Release();
+  }
 
   CSfxExtractCallback() : _defaultAttributes(0), _extractMode(false), _cancelled(false),
                           _passwordAsked(false), _files(0), _total(0),
@@ -587,7 +598,11 @@ Result Extract(const std::string &archivePath, const std::string &destDir, Ui *u
     if (hr != S_OK || !archiveLink.IsOpen)
     {
       result.kind = callbackSpec->Cancelled() ? Result::Cancelled : Result::Failed;
-      result.code = callbackSpec->Cancelled() ? "" : "open";
+      // Missing or wrong password: the archive asked and the open still failed.
+      // Front-ends show "a correct password is required" and keep the window
+      // open so the user can enter one and try again.
+      result.code = callbackSpec->Cancelled() ? ""
+                                              : callbackSpec->PasswordAsked() ? "password" : "open";
       return result;
     }
   }
@@ -668,10 +683,18 @@ Result Extract(const std::string &archivePath, const std::string &destDir, Ui *u
   if (hr != S_OK || callbackSpec->IsCorrupt || !callbackSpec->FailCode.empty())
   {
     const bool cancelled = callbackSpec->Cancelled();
+    callbackSpec->CloseOutput();
     RemoveTree(staging);
     if (cancelled)
     {
       result.kind = Result::Cancelled;
+      // A staging tree that survived cleanup would leave partial data behind.
+      if (PathExists(staging))
+      {
+        result.kind = Result::Failed;
+        result.code = "cleanup";
+        result.arg = ToUtf8(staging);
+      }
       return result;
     }
     result.kind = Result::Failed;
@@ -681,6 +704,7 @@ Result Extract(const std::string &archivePath, const std::string &destDir, Ui *u
   }
 
   std::string blocked;
+  callbackSpec->CloseOutput();
   if (!MergeTree(staging, destFs, blocked))
   {
     RemoveTree(staging);
