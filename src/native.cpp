@@ -895,6 +895,129 @@ Str codec(Str path) {
     static const QMap<Str, Str> names = {{"br", "brotli"}, {"lz4", "lz4"}, {"lz", "lzip"}};
     return names.value(QFileInfo(path).suffix().toLower());
 }
+// Size of the tar stream before it is produced: headers, padding and the end
+// marker. Directories are walked once. A very large tree gets no percentage
+// instead of a wrong one.
+qint64 tarEstimate(const List &paths) {
+    qint64 bytes = 0;
+    int entries = 0;
+    for (const auto &p : paths) {
+        const QFileInfo info(p);
+        if (!info.exists() || info.isSymLink()) continue;
+        if (!info.isDir()) {
+            bytes += info.size();
+            ++entries;
+        } else {
+            QDirIterator it(p, QDir::Files | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot,
+                            QDirIterator::Subdirectories);
+            while (it.hasNext()) {
+                const QFileInfo entry(it.next());
+                if (!entry.isSymLink() && entry.isFile()) bytes += entry.size();
+                if (++entries > 200000) return 0;
+            }
+        }
+        if (entries > 200000) return 0;
+    }
+    return bytes ? bytes + qint64(entries) * 512 + 4096 + bytes / 50 : 0;
+}
+// The tar stream is handed to the compressor as it is produced, so the staging
+// directory never holds an intermediate archive and the data is written once.
+// `write` must throw when the consumer dies; `flush` finishes the stream.
+void pumpTar(const List &tarArgs, qint64 estimate, const std::function<void(const QByteArray &)> &write,
+             const std::function<void()> &flush) {
+    QProcess tar;
+    tar.setStandardErrorFile(QProcess::nullDevice());
+    tar.start(engine(), tarArgs);
+    check(tar.waitForStarted(), "backend");
+    Meter meter{estimate};
+    qint64 sent = 0;
+    try {
+        for (;;) {
+            check(true); // A pending cancel stops the producer before more work.
+            if (tar.bytesAvailable() == 0 && !tar.waitForReadyRead(80) && tar.state() == QProcess::NotRunning)
+                break;
+            const auto bytes = tar.readAllStandardOutput();
+            if (bytes.isEmpty()) continue;
+            write(bytes);
+            sent += bytes.size();
+            meter.update(sent);
+        }
+        check(tar.exitStatus() == QProcess::NormalExit && tar.exitCode() == 0, "backend");
+        flush();
+    } catch (...) {
+        tar.kill();
+        tar.waitForFinished();
+        throw;
+    }
+}
+// Feed a child process through its stdin and close it once the tar stream ends.
+void feedStream(QProcess &comp, const List &tarArgs, qint64 estimate) {
+    const auto write = [&](const QByteArray &bytes) {
+        comp.write(bytes);
+        while (comp.bytesToWrite() > 0 && comp.waitForBytesWritten(200)) {}
+        check(comp.bytesToWrite() == 0 && comp.state() != QProcess::NotRunning, "io");
+    };
+    const auto flush = [&] {
+        comp.closeWriteChannel();
+        QCoreApplication::processEvents();
+        check(comp.waitForFinished(-1) && comp.exitStatus() == QProcess::NormalExit && comp.exitCode() == 0,
+              "backend");
+    };
+    try {
+        pumpTar(tarArgs, estimate, write, flush);
+    } catch (...) {
+        comp.kill();
+        comp.waitForFinished();
+        throw;
+    }
+}
+// The bundled engine compresses the stream it reads from stdin (-si).
+void compressTar(const Str &type, Str out, int level, int threads, const List &tarArgs, qint64 estimate) {
+    QProcess comp;
+    comp.setStandardErrorFile(QProcess::nullDevice());
+    comp.start(engine(), List{"a", "-t" + type, Str("-mx=%1").arg(level), Str("-mmt=%1").arg(threads),
+                              "-bso0", "-si", out});
+    check(comp.waitForStarted(), "backend");
+    feedStream(comp, tarArgs, estimate);
+}
+// Standalone filters (brotli, lz4, lzip) write the compressed stream to stdout.
+void filterTar(const Str &program, const Str &out, int level, const List &tarArgs, qint64 estimate) {
+    QProcess comp;
+    comp.setStandardOutputFile(out);
+    comp.setStandardErrorFile(QProcess::nullDevice());
+    comp.start(QCoreApplication::applicationDirPath() + "/" + program,
+               List{"-c", Str("-%1").arg(qMax(1, level))});
+    check(comp.waitForStarted(), "backend");
+    feedStream(comp, tarArgs, estimate);
+}
+// The same frame as zcompress(), but from a stream of unknown length.
+void zstdTar(const Str &out, int level, const List &tarArgs, qint64 estimate) {
+    QFile dst(out);
+    check(dst.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+    std::unique_ptr<ZSTD_CCtx, decltype(&ZSTD_freeCCtx)> c(ZSTD_createCCtx(), ZSTD_freeCCtx);
+    check(c != nullptr);
+    ZSTD_CCtx_setParameter(c.get(), ZSTD_c_compressionLevel, level);
+    QByteArray frame(int(ZSTD_CStreamOutSize()), 0);
+    const auto write = [&](const QByteArray &bytes) {
+        ZSTD_inBuffer input{bytes.constData(), size_t(bytes.size()), 0};
+        while (input.pos < input.size) {
+            ZSTD_outBuffer o{frame.data(), size_t(frame.size()), 0};
+            check(!ZSTD_isError(ZSTD_compressStream2(c.get(), &o, &input, ZSTD_e_continue)) &&
+                  dst.write(frame.constData(), o.pos) == qint64(o.pos));
+        }
+    };
+    const auto flush = [&] {
+        size_t left;
+        do {
+            ZSTD_outBuffer o{frame.data(), size_t(frame.size()), 0};
+            ZSTD_inBuffer empty{nullptr, 0, 0};
+            left = ZSTD_compressStream2(c.get(), &o, &empty, ZSTD_e_end);
+            check(!ZSTD_isError(left) && dst.write(frame.constData(), o.pos) == qint64(o.pos));
+        } while (left);
+        check(dst.flush());
+    };
+    pumpTar(tarArgs, estimate, write, flush);
+}
 void filter(Str program, Str file, Str output, int level, qint64 cap, QByteArray *preview=nullptr) {
     QFile dst(output);
     if (!output.isEmpty())
@@ -1003,26 +1126,40 @@ void create(Obj r, List paths, Str stage, Str pw) {
         args << "-p" << (ext=="zip"?"-mem=AES256":r.value("hideNames").toBool(true)?"-mhe=on":"-mhe=off");
     MarkedDir tmp(stage + "/.7zip-prep-XXXXXX");
     check(tmp.isValid());
-    if (tar) {
-        Str t = tmp.filePath(QFileInfo(name).completeBaseName());
-        run(List{"a", "-ttar", "-snl", "-spd", "-sae", "-bso0", "--", t} + paths);
-        paths = List{t};
-    }
-    if (stream)
-        check(paths.size() == 1 && QFileInfo(paths.first()).isFile(), "single");
     Str out = stage + "/" + name;
-    if (!codec(name).isEmpty())
-        filter(codec(name), paths.first(), out, mx, INT64_MAX);
-    else if (ext == "zst")
-        zcompress(paths.first(), out, mx);
-    else {
-        qint64 total=0;
-        for(const auto &path:paths){
-            QFileInfo info(path);
-            if(!info.isFile()||info.isSymLink()||info.size()>INT64_MAX-total){total=0;break;}
-            total+=info.size();
+    const Str base = QFileInfo(name).completeBaseName();
+    // .tar.* is built in one pass: the tar stream goes into the compressor, so
+    // the staging directory holds nothing but the final file.
+    if (tar && stream) {
+        const List chain = List{"a", "-ttar", "-snl", "-spd", "-sae", "-bso0", "-so", base, "--"} + paths;
+        const qint64 estimate = tarEstimate(paths);
+        if (!codec(name).isEmpty())
+            filterTar(codec(name), out, mx, chain, estimate);
+        else if (ext == "zst")
+            zstdTar(out, mx, chain, estimate);
+        else
+            compressTar(types[ext], out, mx, threads, chain, estimate);
+    } else {
+        if (tar) {
+            Str t = tmp.filePath(base);
+            run(List{"a", "-ttar", "-snl", "-spd", "-sae", "-bso0", "--", t} + paths);
+            paths = List{t};
         }
-        run(args + List{"--", out} + paths,pw,{},total);
+        if (stream)
+            check(paths.size() == 1 && QFileInfo(paths.first()).isFile(), "single");
+        if (!codec(name).isEmpty())
+            filter(codec(name), paths.first(), out, mx, INT64_MAX);
+        else if (ext == "zst")
+            zcompress(paths.first(), out, mx);
+        else {
+            qint64 total=0;
+            for(const auto &path:paths){
+                QFileInfo info(path);
+                if(!info.isFile()||info.isSymLink()||info.size()>INT64_MAX-total){total=0;break;}
+                total+=info.size();
+            }
+            run(args + List{"--", out} + paths,pw,{},total);
+        }
     }
     Str first = out + (volume ? ".001" : "");
     check(QFileInfo(first).isFile());

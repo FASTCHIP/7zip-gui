@@ -30,6 +30,8 @@ Enter the current password for protected sets. All nonempty files must be encryp
 
 For 7z LZMA or LZMA2, select a word size from 5 to 273 fast bytes, match finder cycles (mc) from 4 to 1000 and the match finder (mf: bt4, bt2, bt3 or hc4), or keep Automatic. Larger values may improve compression but slow it down. PPMd, BZip2, ZIP and the stream formats ignore both options.
 
+Creating `.tar.*` is a single pass: the TAR stream is compressed as it is produced, no intermediate tar file is written, and the working directory holds only the final archive. Cancelling removes it too. Updating a TAR still needs room for an uncompressed working copy.
+
 Edit → Compare folders by metadata selects differences between two visible local folders by exact name, type, file size and modification time. Subfolders and file contents are not scanned. Matching metadata does not guarantee identical bytes. Always back up important data first.
 Edit → Compare folders by content compares visible files with matching names byte by byte, ignoring modification time. Both panels highlight differences, missing items and type mismatches. Subfolders are not scanned. Links, special files and read errors stop the comparison. Cancellation discards partial results.
 
