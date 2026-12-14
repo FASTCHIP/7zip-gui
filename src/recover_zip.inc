@@ -9,10 +9,14 @@
 // published with a no-replace rename only after an explicit commit.
 //
 // Accepted: ZIP32, stored or deflate, sizes and CRC-32 present in the local
-// header, member names ASCII or UTF-8 with the UTF-8 flag. Refused: encryption,
-// data descriptors, zip64, other methods, unsafe, duplicated or legacy-coded
-// names, an archive whose central directory still parses (use a normal edit),
-// and anything that does not start with a local record at byte zero.
+// header, member names ASCII or UTF-8 with the UTF-8 flag. A member may carry
+// its sizes in the zip64 extra field of the local header (0x0001) with the
+// 32-bit sentinel; the field is parsed strictly and the rebuilt directory stays
+// ZIP32, so the payload must fit 4 GiB-256. Refused: encryption, data
+// descriptors, other methods, unsafe, duplicated or legacy-coded names, a
+// member whose sizes do not fit the rebuilt directory, an archive whose
+// central directory still parses (ZIP32 or ZIP64 tail), and anything that does
+// not start with a local record at byte zero.
 //
 // Limits: <= 50000 records, <= 16 GiB declared and packed payload, <= 4 GiB-256
 // of output so every ZIP32 offset and size holds, free space checked first.
@@ -23,8 +27,8 @@ struct ZipRecord {
     QByteArray raw;    // name bytes exactly as stored, so the UTF-8 flag stays honest
     bool folder = false;
     quint16 flags = 0, method = 0, time = 0, date = 0;
-    quint32 crc = 0, packed = 0, size = 0;
-    qint64 data = 0;
+    quint32 crc = 0;
+    qint64 packed = 0, size = 0, data = 0;
 };
 
 static quint16 zipWord(const char *p) {
@@ -33,6 +37,9 @@ static quint16 zipWord(const char *p) {
 static quint32 zipDword(const char *p) {
     return quint32(quint8(p[0])) | (quint32(quint8(p[1])) << 8) | (quint32(quint8(p[2])) << 16) |
            (quint32(quint8(p[3])) << 24);
+}
+static quint64 zipQword(const char *p) {
+    return quint64(zipDword(p)) | (quint64(zipDword(p + 4)) << 32);
 }
 static void zipPutWord(QByteArray &b, int at, quint16 v) {
     b[at] = char(v & 0xFF);
@@ -66,6 +73,38 @@ static QByteArray zipRead(QFile &in, qint64 at, qint64 n) {
     check(bytes.size() == n, "truncated");
     return bytes;
 }
+// A zip64 archive stores the sizes that do not fit 32 bits in the 0x0001 extra
+// field and puts the sentinel in the fixed slots. The values appear in format
+// order: uncompressed size, then compressed size. The field must be exact: a
+// missing, duplicated, short or padded field is a broken layout, never a guess.
+static bool zip64Sizes(const QByteArray &extra, bool wantSize, bool wantPacked, qint64 &size,
+                       qint64 &packed) {
+    int pos = 0;
+    bool found = false;
+    while (pos + 4 <= extra.size()) {
+        const quint16 id = zipWord(extra.constData() + pos),
+                      len = zipWord(extra.constData() + pos + 2);
+        pos += 4;
+        if (pos + int(len) > extra.size())
+            return false;
+        if (id == 0x0001) {
+            if (found || int(len) != (wantSize ? 8 : 0) + (wantPacked ? 8 : 0))
+                return false;
+            found = true;
+            int at = pos;
+            if (wantSize) {
+                size = qint64(zipQword(extra.constData() + at));
+                at += 8;
+            }
+            if (wantPacked) {
+                packed = qint64(zipQword(extra.constData() + at));
+                at += 8;
+            }
+        }
+        pos += len;
+    }
+    return found;
+}
 // A central directory that parses, names every record in order and ends with a
 // consistent EOCD means the archive is intact and needs no recovery.
 static bool zipCentralValid(QFile &in, qint64 at, qint64 length, const QVector<ZipRecord> &records) {
@@ -82,7 +121,25 @@ static bool zipCentralValid(QFile &in, qint64 at, qint64 length, const QVector<Z
         pos += 46 + name + extra + comment;
         ++seen;
     }
-    if (pos + 22 > length || zipDword(zipRead(in, pos, 4).constData()) != 0x06054b50u)
+    if (pos + 22 > length)
+        return false;
+    if (zipDword(zipRead(in, pos, 4).constData()) == 0x06064b50u) {
+        // Intact ZIP64 tail: EOCD64 record, locator, then the classic EOCD.
+        if (pos + 56 > length)
+            return false;
+        const QByteArray big = zipRead(in, pos, 56);
+        const qint64 recordSize = qint64(zipQword(big.constData() + 4));
+        const qint64 tail = pos + 12 + recordSize;
+        if (recordSize < 44 || tail + 20 + 22 > length ||
+            zipDword(zipRead(in, tail, 4).constData()) != 0x07064b50u ||
+            zipDword(zipRead(in, tail + 20, 4).constData()) != 0x06054b50u)
+            return false;
+        const QByteArray end = zipRead(in, tail + 20, 22);
+        return zipQword(big.constData() + 24) == quint64(records.size()) &&
+               zipQword(big.constData() + 32) == quint64(records.size()) &&
+               tail + 20 + 22 + zipWord(end.constData() + 20) == length;
+    }
+    if (zipDword(zipRead(in, pos, 4).constData()) != 0x06054b50u)
         return false;
     const QByteArray end = zipRead(in, pos, 22);
     return seen == records.size() && zipWord(end.constData() + 10) == records.size() &&
@@ -131,16 +188,22 @@ Obj recoverZip(const Str &file, const Obj &r) {
         const QByteArray head = zipRead(in, offset, 30);
         const quint16 flags = zipWord(head.constData() + 6), method = zipWord(head.constData() + 8),
                       time = zipWord(head.constData() + 10), date = zipWord(head.constData() + 12);
-        const quint32 crc = zipDword(head.constData() + 14), csize = zipDword(head.constData() + 18),
-                      usize = zipDword(head.constData() + 22);
+        const quint32 crc = zipDword(head.constData() + 14);
+        const quint32 csizeRaw = zipDword(head.constData() + 18),
+                      usizeRaw = zipDword(head.constData() + 22);
         const int nlen = zipWord(head.constData() + 26), xlen = zipWord(head.constData() + 28);
         check(nlen > 0 && nlen <= 4096 && xlen <= 4096, "path");
         check(nlen + xlen <= length - offset - 30, "truncated");
         // Unsupported layouts are refused, never guessed.
         check((flags & ~0x0806) == 0, "format"); // encryption, descriptor, patched, masked
         check(method == 0 || method == 8, "format");
-        check(csize != 0xFFFFFFFFu && usize != 0xFFFFFFFFu, "format"); // zip64
-        check(qint64(csize) <= length - offset - 30 - nlen - xlen, "truncated");
+        qint64 csize = csizeRaw, usize = usizeRaw;
+        if (csizeRaw == 0xFFFFFFFFu || usizeRaw == 0xFFFFFFFFu) {
+            const QByteArray extra = xlen ? zipRead(in, offset + 30 + nlen, xlen) : QByteArray();
+            check(zip64Sizes(extra, usizeRaw == 0xFFFFFFFFu, csizeRaw == 0xFFFFFFFFu, usize, csize),
+                  "format");
+        }
+        check(csize >= 0 && usize >= 0 && csize <= length - offset - 30 - nlen - xlen, "truncated");
         const QByteArray raw = zipRead(in, offset + 30, nlen);
         Str member;
         if (flags & 0x800) {
@@ -198,6 +261,8 @@ Obj recoverZip(const Str &file, const Obj &r) {
     qint64 outSize = 22;
     for (const auto &item : records){
         check(item.method!=0 || item.packed==item.size,"verify");
+        // The rebuilt directory is ZIP32: every field must fit its slot.
+        check(item.packed < 0xFFFFFFFFLL && item.size < 0xFFFFFFFFLL,"limit");
         outSize += 30 + qint64(item.raw.size()) + item.packed + 46 + qint64(item.raw.size());
     }
     check(outSize <= 0xFFFFFF00LL, "limit");
@@ -220,8 +285,8 @@ Obj recoverZip(const Str &file, const Obj &r) {
         zipPutWord(head, 10, item.time);
         zipPutWord(head, 12, item.date);
         zipPutDword(head, 14, item.crc);
-        zipPutDword(head, 18, item.packed);
-        zipPutDword(head, 22, item.size);
+        zipPutDword(head, 18, quint32(item.packed));
+        zipPutDword(head, 22, quint32(item.size));
         zipPutWord(head, 26, quint16(item.raw.size()));
         check(out.write(head) == head.size() && out.write(item.raw) == item.raw.size(), "io");
         check(in.seek(item.data), "changed");
@@ -247,8 +312,8 @@ Obj recoverZip(const Str &file, const Obj &r) {
         zipPutWord(entry, 12, item.time);
         zipPutWord(entry, 14, item.date);
         zipPutDword(entry, 16, item.crc);
-        zipPutDword(entry, 20, item.packed);
-        zipPutDword(entry, 24, item.size);
+        zipPutDword(entry, 20, quint32(item.packed));
+        zipPutDword(entry, 24, quint32(item.size));
         zipPutWord(entry, 28, quint16(item.raw.size()));
         zipPutDword(entry, 38, item.folder ? 0x10u : 0u);
         zipPutDword(entry, 42, quint32(start));

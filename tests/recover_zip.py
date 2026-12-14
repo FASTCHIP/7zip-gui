@@ -41,6 +41,20 @@ def local(name,data=b'',method=0,flags=0,crc=None,packed=None,size=None,extra=b'
     return struct.pack('<IHHHHHIIIHH',0x04034b50,20,flags,method,0,0x21,crc,packed,size,
                        len(raw),len(extra))+raw+extra+data
 
+def local64(name,data=b'',method=0,crc=None,zsize=True,zpacked=True,extra=None,
+            packed=None,size=None):
+    """Local record that may store its sizes in the zip64 extra field."""
+    raw=name.encode() if isinstance(name,str) else name
+    if crc is None:crc=zlib.crc32(data)&0xFFFFFFFF
+    pk=len(data) if packed is None else packed
+    sz=len(data) if size is None else size
+    if extra is None:
+        body=(struct.pack('<Q',sz) if zsize else b'')+(struct.pack('<Q',pk) if zpacked else b'')
+        extra=b'\x01\x00'+struct.pack('<H',len(body))+body if body else b''
+    return struct.pack('<IHHHHHIIIHH',0x04034b50,45,0,method,0,0x21,crc,
+                       0xFFFFFFFF if zpacked else pk,0xFFFFFFFF if zsize else sz,
+                       len(raw),len(extra))+raw+extra+data
+
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp);dest=root/'out';dest.mkdir()
     text=('строка '*400).encode()
@@ -125,6 +139,55 @@ with tempfile.TemporaryDirectory() as tmp:
         raw.write_bytes(blob)
         call(raw,dest=str(dest),name='raw-out.zip',expect='format')
     print('RECOVER OK: descriptor, encryption, zip64, unknown method and directory payload refused')
+
+    # A local record may keep its sizes in the zip64 extra field (0x0001) while the
+    # header carries the 32-bit sentinel. The rebuilt directory stays ZIP32, so this
+    # is a layout change only and the payload must still fit 4 GiB-256.
+    z64=root/'local64.zip'
+    deflate=zlib.compressobj(6,zlib.DEFLATED,-15)
+    payload=deflate.compress(text)+deflate.flush()
+    z64.write_bytes(local64(b'big.txt',payload,method=8,crc=zlib.crc32(text),size=len(text))+
+                    local64(b'raw.bin',bytes(range(256)))+
+                    local64(b'part.bin',b'partial',zsize=False))
+    result=call(z64,dest=str(dest),name='z64-out.zip')
+    assert result['recovered']==3,result
+    with zipfile.ZipFile(dest/'z64-out.zip') as z:
+        assert z.testzip() is None
+        assert z.namelist()==['big.txt','raw.bin','part.bin']
+        assert z.read('big.txt')==text and z.read('raw.bin')==bytes(range(256))
+        assert z.read('part.bin')==b'partial'
+        assert all(i.compress_size<0xFFFFFFFF and i.file_size<0xFFFFFFFF for i in z.infolist())
+    print('RECOVER OK: zip64 extra sizes accepted, rebuilt directory stays ZIP32')
+
+    pair=b'\x01\x00\x10\x00'+struct.pack('<QQ',1,1)
+    big=0xFFFFFFFF+1
+    for what,blob in {'duplicated zip64 field':local64(b'a',b'x',extra=pair+pair),
+                      'padded zip64 field':local64(b'a',b'x',extra=b'\x01\x00\x0c\x00'+b'\0'*12),
+                      'truncated zip64 field':local64(b'a',b'x',extra=b'\x01\x00\x10\x00'+b'\0'*8),
+                      'zip64 extra absent':local(b'a',b'x',packed=0xFFFFFFFF,size=0xFFFFFFFF)}.items():
+        raw.write_bytes(blob)
+        call(raw,dest=str(dest),name='bad64-out.zip',expect='format')
+    # Zip64 sizes may not exceed the bytes actually present: that is a truncated
+    # source, never a guess. (A value beyond the 32-bit slot needs real 4 GiB data
+    # to reach the directory limit guard, so it is not built here.)
+    raw.write_bytes(local64(b'a',b'x',packed=big,size=big))
+    call(raw,dest=str(dest),name='bad64-out.zip',expect='truncated')
+    assert not (dest/'bad64-out.zip').exists()
+    print('RECOVER OK: broken or oversized zip64 size fields refused')
+
+    record=local(b'a.txt',b'hello')
+    entry=struct.pack('<IHHHHHHIIIHHHHHII',0x02014b50,45,45,0,0,0,0x21,zlib.crc32(b'hello'),5,5,5,
+                      0,0,0,0,0,0)+b'a.txt'
+    where=len(record)+len(entry)
+    intact=(record+entry+
+            struct.pack('<IQHHIIQQQQ',0x06064b50,44,45,45,0,0,1,1,len(entry),len(record))+
+            struct.pack('<IIQI',0x07064b50,0,where,1)+
+            struct.pack('<IHHHHIIH',0x06054b50,0,0,0xFFFF,0xFFFF,0xFFFFFFFF,0xFFFFFFFF,0))
+    (root/'intact64.zip').write_bytes(intact)
+    with zipfile.ZipFile(root/'intact64.zip') as z:assert z.namelist()==['a.txt']
+    call(root/'intact64.zip',dest=str(dest),name='intact64-out.zip',expect='format')
+    assert not (dest/'intact64-out.zip').exists()
+    print('RECOVER OK: intact archive with a ZIP64 tail refused')
 
     whole=root/'whole.zip'
     with zipfile.ZipFile(whole,'w',zipfile.ZIP_DEFLATED) as z:

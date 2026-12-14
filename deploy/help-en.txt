@@ -39,7 +39,7 @@ Ctrl+F searches literal paths in the current container or, optionally, UTF-8 con
 
 Tools → Change archive password requires the existing password for a single-volume encrypted ZIP or 7z. Repacking creates private temporary plaintext files which may survive a crash. Such a directory carries a private lock marker: the next operation in the same folder removes only confirmed leftovers of this application that have no live owner. Unmarked files and directories are never touched. Use F4 for text inside encrypted archives. External editing and mixed encryption are not supported there.
 
-Tools → Recover ZIP to a copy rebuilds a missing ZIP32 central directory from intact contiguous stored or deflated records with known sizes and CRCs. Choose a new name. ZIP64, encryption, data descriptors and damaged payloads are unsupported; the original is never overwritten.
+Tools → Recover ZIP to a copy rebuilds a missing ZIP32 central directory from intact contiguous stored or deflated records with known sizes and CRCs. Choose a new name. A member may keep its sizes in the local zip64 extra field; the rebuilt directory stays ZIP32, so the payload must fit 4 GiB-256. Encryption, data descriptors and damaged payloads are unsupported; the original is never overwritten.
 
 Drag and drop copies only. Hold the mouse until preparation completes. Exported temporary copies remain available until the window closes (128 MiB per operation; 256 MiB and 32 exports per window). Use F5 for larger or encrypted archives. Keep the application open until the receiving file manager finishes.
 

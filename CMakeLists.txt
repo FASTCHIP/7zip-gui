@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(7zip-gui VERSION 1.1.0 LANGUAGES C CXX)
+project(7zip-gui VERSION 1.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -22,7 +22,7 @@ if(SEZ7_PORTABLE_TESTS_ONLY)
 endif()
 
 set(CMAKE_AUTOMOC ON)
-add_compile_definitions(SEZ7_VERSION="${PROJECT_VERSION}")
+add_compile_definitions(SEZ7_VERSION="${PROJECT_VERSION}-dev")
 
 set(SEZ7_QT_ROOT "" CACHE PATH "Private Qt 5.15.18 SDK from packaging/qt.py")
 if(NOT SEZ7_QT_ROOT OR NOT EXISTS "${SEZ7_QT_ROOT}/lib/cmake/Qt5/Qt5Config.cmake")
