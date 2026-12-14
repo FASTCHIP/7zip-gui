@@ -7,9 +7,11 @@
 #include "desktopqt.h"
 #include "panel.h"
 #include "progressdlg.h"
+#include "editorfind.h"
 #include "settings.h"
 #include <QApplication>
 #include <QCheckBox>
+#include <QHBoxLayout>
 #include <QComboBox>
 #include <QSpinBox>
 #include <QThread>
@@ -27,12 +29,15 @@
 #include <QStatusBar>
 #include <QTimer>
 #include <memory>
+#include <functional>
+#include <utility>
 #include <sys/xattr.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <cerrno>
 #include <QPlainTextEdit>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QScrollArea>
 #include <QImage>
@@ -298,7 +303,21 @@ class MemberEditor final : public QDialog {
 public:
     using QDialog::QDialog;
     QPlainTextEdit *view=nullptr;
+    QWidget *findBar=nullptr;
     bool saving=false,external=false;
+    // Ctrl+F shows only the query, Ctrl+H adds the replacement row.
+    void activateFind(bool withReplace) {
+        if(!findBar||saving)return;
+        findBar->setVisible(true);
+        if(auto *row=findBar->findChild<QWidget*>(QStringLiteral("editorReplaceRow")))row->setVisible(withReplace);
+        auto *field=findBar->findChild<QLineEdit*>(QStringLiteral("editorFindQuery"));
+        if(!field)return;
+        if(view&&view->textCursor().hasSelection()){
+            const QString selected=view->textCursor().selectedText();
+            if(!selected.isEmpty()&&!selected.contains(QChar(0x2029))&&selected.size()<200)field->setText(selected);
+        }
+        field->setFocus();field->selectAll();
+    }
     void reject() override {
         if(saving)return;
         if((external || (view&&view->document()->isModified())) && QMessageBox::question(this,"7-Zip",QObject::tr("Discard unsaved changes?"),
@@ -378,6 +397,25 @@ void MainWindow::editExternal(QJsonObject req,const QByteArray &bytes){
     dlg->show();
 }
 
+namespace {
+// Enter in the find / replace fields must search, not activate the dialog's
+// default button (Save) and close the editor.
+class EditorEnterFilter final : public QObject {
+public:
+    EditorEnterFilter(std::function<void()> action,QObject *parent)
+        :QObject(parent),run(std::move(action)){}
+    bool eventFilter(QObject *,QEvent *event) override {
+        if(event->type()==QEvent::KeyPress){
+            const auto *key=static_cast<QKeyEvent*>(event);
+            if(key->key()==Qt::Key_Return||key->key()==Qt::Key_Enter){run();return true;}
+        }
+        return false;
+    }
+private:
+    std::function<void()> run;
+};
+}
+
 void MainWindow::editText(QJsonObject req,QByteArray bytes) {
     const QByteArray bom=QByteArray::fromHex("efbbbf");
     const bool marked=bytes.startsWith(bom);
@@ -399,12 +437,118 @@ void MainWindow::editText(QJsonObject req,QByteArray bytes) {
     auto *view=dlg->view=new QPlainTextEdit(dlg);
     view->setObjectName("archiveEditor");view->setLineWrapMode(QPlainTextEdit::NoWrap);
     view->setPlainText(text);layout->addWidget(view);
+    // Literal find / replace bar. Ctrl+S stays with the save button, Enter in
+    // these fields searches instead of saving.
+    auto *findBar=new QWidget(dlg);findBar->setObjectName("editorFindBar");
+    auto *findLayout=new QVBoxLayout(findBar);findLayout->setContentsMargins(0,0,0,0);
+    auto *findRow=new QWidget(findBar);
+    auto *findRowLayout=new QHBoxLayout(findRow);findRowLayout->setContentsMargins(0,0,0,0);
+    auto *query=new QLineEdit(findRow);query->setObjectName("editorFindQuery");query->setPlaceholderText(tr("Find"));
+    auto *caseBox=new QCheckBox(tr("Case sensitive"),findRow);caseBox->setObjectName("editorFindCase");
+    auto *prevMatch=new QPushButton(tr("Previous"),findRow);prevMatch->setObjectName("editorFindPrev");
+    auto *nextMatch=new QPushButton(tr("Next"),findRow);nextMatch->setObjectName("editorFindNext");
+    auto *findStatus=new QLabel(findRow);findStatus->setObjectName("editorFindStatus");findStatus->setTextFormat(Qt::PlainText);
+    findRowLayout->addWidget(query,1);findRowLayout->addWidget(caseBox);
+    findRowLayout->addWidget(prevMatch);findRowLayout->addWidget(nextMatch);findRowLayout->addWidget(findStatus);
+    auto *replaceRow=new QWidget(findBar);replaceRow->setObjectName("editorReplaceRow");
+    auto *replaceLayout=new QHBoxLayout(replaceRow);replaceLayout->setContentsMargins(0,0,0,0);
+    auto *replaceEdit=new QLineEdit(replaceRow);replaceEdit->setObjectName("editorReplaceText");replaceEdit->setPlaceholderText(tr("Replace with"));
+    auto *replaceOne=new QPushButton(tr("Replace"),replaceRow);replaceOne->setObjectName("editorReplaceOne");
+    auto *replaceEvery=new QPushButton(tr("Replace All"),replaceRow);replaceEvery->setObjectName("editorReplaceAll");
+    replaceLayout->addWidget(replaceEdit,1);replaceLayout->addWidget(replaceOne);replaceLayout->addWidget(replaceEvery);
+    findLayout->addWidget(findRow);findLayout->addWidget(replaceRow);
+    layout->addWidget(findBar);findBar->setVisible(false);replaceRow->setVisible(false);
+    dlg->findBar=findBar;
+    const int editLimit=1<<20;const int bomBytes=marked?3:0;
+    auto sensitivity=[caseBox]() {return caseBox->isChecked()?Qt::CaseSensitive:Qt::CaseInsensitive;};
+    auto showMatch=[=](const QVector<int> &hits,int at){
+        findStatus->setText(at<0||hits.isEmpty()?tr("No matches")
+            :tr("%1 of %2").arg(hits.indexOf(at)+1).arg(hits.size()));
+    };
+    auto selectAt=[=](int at,int length){
+        QTextCursor found(view->document());
+        found.setPosition(at);found.setPosition(at+length,QTextCursor::KeepAnchor);
+        view->setTextCursor(found);view->ensureCursorVisible();
+    };
+    auto search=[=](bool backward){
+        if(dlg->saving)return;
+        const QString needle=query->text();
+        if(needle.isEmpty()){findStatus->setText(tr("Enter the text to find."));return;}
+        const auto hits=EditorFind::findAll(view->toPlainText(),needle,sensitivity());
+        if(hits.isEmpty()){findStatus->setText(tr("No matches"));return;}
+        const auto cursor=view->textCursor();
+        int at=-1;
+        if(backward){
+            const int from=cursor.hasSelection()?cursor.selectionStart():cursor.position();
+            for(int i=hits.size()-1;i>=0;--i)if(hits.at(i)<from){at=hits.at(i);break;}
+            if(at<0)at=hits.last();
+        }else{
+            const int from=cursor.hasSelection()?cursor.selectionEnd():cursor.position();
+            for(int hit:hits)if(hit>=from){at=hit;break;}
+            if(at<0)at=hits.first();
+        }
+        selectAt(at,needle.size());showMatch(hits,at);
+    };
+    auto replaceSelected=[=]{
+        if(dlg->saving)return;
+        const QString needle=query->text();
+        if(needle.isEmpty()){findStatus->setText(tr("Enter the text to find."));return;}
+        const QString body=view->toPlainText();
+        const auto cursor=view->textCursor();
+        const int start=cursor.selectionStart(),length=cursor.selectionEnd()-start;
+        if(!cursor.hasSelection()||length!=needle.size()||
+           QString::compare(body.mid(start,length),needle,sensitivity())!=0){search(false);return;}
+        const QString replacement=replaceEdit->text();
+        if(EditorFind::bytesWithOneReplaced(body,start,length,replacement,editLimit,bomBytes,crlf)<0){
+            notice(dlg,tr("Text must fit within 1 MiB."));return;
+        }
+        QTextCursor edit(view->document());
+        edit.setPosition(start);edit.setPosition(start+length,QTextCursor::KeepAnchor);
+        edit.insertText(replacement);
+        const auto hits=EditorFind::findAll(view->toPlainText(),needle,sensitivity());
+        int at=-1;
+        for(int hit:hits)if(hit>=start+replacement.size()){at=hit;break;}
+        if(at<0&&!hits.isEmpty())at=hits.first();
+        if(at>=0)selectAt(at,needle.size());
+        showMatch(hits,at);
+    };
+    auto replaceEverywhere=[=]{
+        if(dlg->saving)return;
+        const QString needle=query->text();
+        if(needle.isEmpty()){findStatus->setText(tr("Enter the text to find."));return;}
+        const auto plan=EditorFind::replaceAll(view->toPlainText(),needle,replaceEdit->text(),
+                                              sensitivity(),editLimit,bomBytes,crlf);
+        if(plan.status==EditorFind::Result::TooLarge){notice(dlg,tr("Text must fit within 1 MiB."));return;}
+        if(plan.status!=EditorFind::Result::Ok){
+            findStatus->setText(plan.status==EditorFind::Result::NotFound?tr("No matches"):tr("Enter the text to find."));
+            return;
+        }
+        if(QMessageBox::question(dlg,tr("Edit in archive"),tr("Replace all matches (%1)?").arg(plan.matches),
+             QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes){
+            findStatus->setText(tr("Replace cancelled"));return;
+        }
+        QTextCursor edit(view->document());
+        edit.beginEditBlock();edit.select(QTextCursor::Document);edit.insertText(plan.text);edit.endEditBlock();
+        view->setTextCursor(edit);
+        findStatus->setText(tr("Replacements: %1").arg(plan.matches));
+        query->setFocus();
+    };
+    connect(nextMatch,&QPushButton::clicked,dlg,[=]{search(false);});
+    connect(prevMatch,&QPushButton::clicked,dlg,[=]{search(true);});
+    connect(replaceOne,&QPushButton::clicked,dlg,[=]{replaceSelected();});
+    connect(replaceEvery,&QPushButton::clicked,dlg,[=]{replaceEverywhere();});
+    query->installEventFilter(new EditorEnterFilter([=]{search(false);},query));
+    replaceEdit->installEventFilter(new EditorEnterFilter([=]{replaceSelected();},replaceEdit));
+    connect(new QShortcut(QKeySequence::Find,dlg),&QShortcut::activated,dlg,[=]{dlg->activateFind(false);});
+    connect(new QShortcut(QKeySequence(Qt::CTRL+Qt::Key_H),dlg),&QShortcut::activated,dlg,[=]{dlg->activateFind(true);});
     auto *buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel,dlg);
     auto *save=buttons->button(QDialogButtonBox::Save);
     save->setText(req.contains("setPanel")?tr("Save as new set…"):tr("Save to archive"));save->setObjectName("saveMember");
     buttons->button(QDialogButtonBox::Cancel)->setText(tr("Cancel"));
     layout->addWidget(buttons);
     connect(buttons,&QDialogButtonBox::rejected,dlg,&MemberEditor::reject);
+    for(auto *button:{save,buttons->button(QDialogButtonBox::Cancel),nextMatch,prevMatch,replaceOne,replaceEvery})
+        button->setAutoDefault(false);
     connect(new QShortcut(QKeySequence::Save,dlg),&QShortcut::activated,save,&QPushButton::click);
     connect(buttons,&QDialogButtonBox::accepted,dlg,[=]() mutable {
         if(m_jobs||dlg->saving)return;
@@ -413,13 +557,13 @@ void MainWindow::editText(QJsonObject req,QByteArray bytes) {
         if(crlf)next.replace("\n","\r\n");
         if(marked)next.prepend(bom);
         if(next.size()>(1<<20)||next.contains('\0')){notice(dlg,tr("Text must fit within 1 MiB."));return;}
-        dlg->saving=true;view->setReadOnly(true);buttons->setEnabled(false);
+        dlg->saving=true;view->setReadOnly(true);buttons->setEnabled(false);findBar->setEnabled(false);
         req["body"]=QString::fromLatin1(next.toBase64());
         startJob(req);
     });
     connect(this,&MainWindow::editFinished,dlg,[=](bool saved){
         if(saved)dlg->accept();
-        else{dlg->saving=false;view->setReadOnly(false);buttons->setEnabled(true);view->setFocus();}
+        else{dlg->saving=false;view->setReadOnly(false);buttons->setEnabled(true);findBar->setEnabled(true);view->setFocus();}
     });
     dlg->show();view->setFocus();
 }

@@ -1,4 +1,5 @@
 #include <QElapsedTimer>
+#include <QPointer>
 #include <QStatusBar>
 #include "i18n.h"
 #include <QDialog>
@@ -36,6 +37,8 @@
 #include "settings.h"
 #include <QApplication>
 #include <QTemporaryDir>
+#include <QTextCursor>
+#include "editorfind.h"
 #include <QCryptographicHash>
 #include <QDebug>
 
@@ -305,6 +308,124 @@ int main(int argc, char **argv) {
         while(!ok()&&wait.elapsed()<4500)app.processEvents(QEventLoop::AllEvents,25);
         return ok();
     };
+    // --- built-in editor find / replace ---
+    {
+        const QString original=QString::fromUtf8("альфа\nбета\nальфа");
+        const QString bomFile=dir.filePath("in/find-bom.txt");
+        CHECK(create(bomFile,QByteArray("\xEF\xBB\xBF")+"альфа\r\nбета\r\nальфа"));
+        const QString findArchive=dir.filePath("find.7z");
+        CHECK(SevenZZ::createArchive(findArchive,{bomFile},QString(),{},&err));
+        right->navigateTo(findArchive);
+        CHECK(waitUntil([&]{return right->model()->archivePath()==findArchive;}));
+        right->focusView();right->selectAllItems();app.processEvents();
+        editAction->trigger();
+        CHECK(waitUntil([&]{auto *d=app.activeModalWidget();return d&&d->findChild<QLineEdit*>("editorFindQuery");}));
+        QPointer<QWidget> dialog=app.activeModalWidget();
+        auto *view=dialog->findChild<QPlainTextEdit*>("archiveEditor");
+        auto *bar=dialog->findChild<QWidget*>("editorFindBar");
+        auto *replaceRow=dialog->findChild<QWidget*>("editorReplaceRow");
+        auto *query=dialog->findChild<QLineEdit*>("editorFindQuery");
+        auto *replaceEdit=dialog->findChild<QLineEdit*>("editorReplaceText");
+        auto *nextButton=dialog->findChild<QPushButton*>("editorFindNext");
+        auto *prevButton=dialog->findChild<QPushButton*>("editorFindPrev");
+        auto *replaceOne=dialog->findChild<QPushButton*>("editorReplaceOne");
+        auto *replaceAll=dialog->findChild<QPushButton*>("editorReplaceAll");
+        CHECK(view&&bar&&replaceRow&&query&&replaceEdit&&nextButton&&prevButton&&replaceOne&&replaceAll);
+        CHECK(view->toPlainText()==original);
+        CHECK(!bar->isVisible());
+        // Ctrl+F opens the query alone, Ctrl+H adds the replacement row.
+        QKeyEvent findKey(QEvent::KeyPress,Qt::Key_F,Qt::ControlModifier);
+        QApplication::sendEvent(view,&findKey);app.processEvents();
+        CHECK(bar->isVisible() && !replaceRow->isVisible());
+        QKeyEvent replaceKey(QEvent::KeyPress,Qt::Key_H,Qt::ControlModifier);
+        QApplication::sendEvent(view,&replaceKey);app.processEvents();
+        CHECK(bar->isVisible() && replaceRow->isVisible());
+        QKeyEvent enter(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
+        // An empty query reports the problem, does not save and does not close.
+        query->setText(QString());
+        QApplication::sendEvent(query,&enter);app.processEvents();
+        CHECK(!dialog.isNull() && app.activeModalWidget()==dialog.data());
+        CHECK(!dialog.isNull() && view->toPlainText()==original);
+        CHECK(!dialog.isNull() && dialog->findChild<QPushButton*>("saveMember")->isEnabled());
+        // Enter searches instead of saving.
+        query->setText(QString::fromUtf8("альфа"));
+        QApplication::sendEvent(query,&enter);app.processEvents();
+        CHECK(!dialog.isNull() && app.activeModalWidget()==dialog.data() && view->textCursor().hasSelection() &&
+              view->textCursor().selectedText()==QString::fromUtf8("альфа") &&
+              view->textCursor().selectionStart()==0);
+        nextButton->click();app.processEvents();
+        CHECK(view->textCursor().selectionStart()==11);
+        prevButton->click();app.processEvents();
+        CHECK(view->textCursor().selectionStart()==0);
+        // Replace all asks first: a refusal leaves the text untouched.
+        replaceEdit->setText(QString::fromUtf8("дельта"));
+        QTimer boxPoll;
+        int answer=0;
+        QObject::connect(&boxPoll,&QTimer::timeout,dialog,[&]{
+            auto *box=qobject_cast<QMessageBox*>(app.activeModalWidget());
+            if(!box)return;
+            // The confirmation offers Yes / No only: a missing button must leave
+            // the poll running instead of waiting forever in the modal loop.
+            auto *button=box->button(answer?QMessageBox::Yes:QMessageBox::No);
+            if(!button)button=box->button(QMessageBox::Cancel);
+            if(!button)return;
+            boxPoll.stop();
+            button->click();
+        });
+        boxPoll.start(25);
+        replaceAll->click();app.processEvents();
+        CHECK(view->toPlainText()==original);
+        // Confirmed replacement, one undo step restores the whole document.
+        answer=1;boxPoll.start(25);
+        replaceAll->click();app.processEvents();
+        CHECK(view->toPlainText()==QString::fromUtf8("дельта\nбета\nдельта"));
+        view->undo();app.processEvents();
+        CHECK(view->toPlainText()==original);
+        view->redo();app.processEvents();
+        CHECK(view->toPlainText()==QString::fromUtf8("дельта\nбета\nдельта"));
+        view->undo();app.processEvents();
+        CHECK(view->toPlainText()==original);
+        // Only the selected match is replaced, the next one becomes selected.
+        query->setText(QString::fromUtf8("альфа"));
+        replaceEdit->setText(QString::fromUtf8("гамма"));
+        QApplication::sendEvent(query,&enter);app.processEvents();
+        replaceOne->click();app.processEvents();
+        CHECK(view->toPlainText()==QString::fromUtf8("гамма\nбета\nальфа") &&
+              view->textCursor().selectionStart()==11);
+        // The archive keeps the BOM and the CRLF endings of the original.
+        dialog->findChild<QPushButton*>("saveMember")->click();
+        CHECK(waitUntil([&]{return !app.activeModalWidget();}));
+        CHECK(dir.mkdir("findout"));
+        CHECK(SevenZZ::extract(findArchive,dir.filePath("findout"),{},&err));
+        {
+            QFile saved(dir.filePath("findout/find-bom.txt"));
+            CHECK(saved.open(QIODevice::ReadOnly));
+            CHECK(saved.readAll()==QByteArray("\xEF\xBB\xBF")+"гамма\r\nбета\r\nальфа");
+        }
+    }
+    // Replacement rules shared with the editor, without the dialog.
+    {
+        const auto empty=EditorFind::replaceAll(QString::fromUtf8("абв"),QString(),
+            QString::fromUtf8("х"),Qt::CaseSensitive,1<<20,0,false);
+        CHECK(empty.status==EditorFind::Result::Invalid && empty.text==QString::fromUtf8("абв"));
+        const QString big(600000,QLatin1Char('a'));
+        const auto grown=EditorFind::replaceAll(big,"a","aa",Qt::CaseSensitive,1<<20,0,false);
+        CHECK(grown.status==EditorFind::Result::TooLarge && grown.text.isEmpty());
+        const auto grownBom=EditorFind::replaceAll(big,"a","aa",Qt::CaseSensitive,1<<20,3,true);
+        CHECK(grownBom.status==EditorFind::Result::TooLarge);
+        const auto same=EditorFind::replaceAll(big,"a","a",Qt::CaseSensitive,1<<20,0,false);
+        CHECK(same.status==EditorFind::Result::Ok && same.matches==600000 && same.text==big);
+        const auto insert=EditorFind::replaceAll(big,"a","aa",Qt::CaseSensitive,2000000,0,false);
+        CHECK(insert.status==EditorFind::Result::Ok && insert.text.size()==1200000);
+        const auto cyr=EditorFind::replaceAll(QString::fromUtf8("альфа альфа"),QString::fromUtf8("альфа"),
+            QString::fromUtf8("бета"),Qt::CaseSensitive,1<<20,3,true);
+        CHECK(cyr.status==EditorFind::Result::Ok && cyr.matches==2 && cyr.text==QString::fromUtf8("бета бета"));
+        const auto none=EditorFind::replaceAll(QString::fromUtf8("альфа"),QString::fromUtf8("омега"),
+            QString::fromUtf8("бета"),Qt::CaseSensitive,1<<20,0,false);
+        CHECK(none.status==EditorFind::Result::NotFound && none.text==QString::fromUtf8("альфа"));
+        const auto folded=EditorFind::findAll(QString::fromUtf8("Альфа альфа АЛЬФА"),QString::fromUtf8("альфа"),Qt::CaseInsensitive);
+        CHECK(folded.size()==3);
+    }
     const auto outer=dir.filePath("nested.zip");
     CHECK(SevenZZ::createArchive(outer, {archive}, {}, {}, &err));
     right->navigateTo(outer);
