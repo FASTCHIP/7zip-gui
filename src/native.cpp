@@ -964,12 +964,19 @@ void create(Obj r, List paths, Str stage, Str pw) {
     const int cycles=r.value("searchCycles").toInt(-1);
     check(!r.contains("searchCycles")||cycles==0||(ext=="7z"&&mx&&cycles>=4&&cycles<=1000&&
           List{"LZMA","LZMA2"}.contains(r.value("method").toString("LZMA2"))),"format");
+    // Match finder is the same kind of option: LZMA/LZMA2 only, engine-enforced
+    // values rechecked here.
+    const Str match=r.value("matchFinder").toString();
+    check(!r.contains("matchFinder")||(r.value("matchFinder").isString()&&
+          (match.isEmpty()||(ext=="7z"&&mx&&List{"bt2","bt3","bt4","hc4"}.contains(match)&&
+          List{"LZMA","LZMA2"}.contains(r.value("method").toString("LZMA2"))))),"format");
     if (ext == "7z" && mx) {
         Str method = r["method"].toString("LZMA2");
         check(List{"LZMA2", "LZMA", "PPMd", "BZip2"}.contains(method), "format");
         args << "-m0=" + method;
         if(fast>0)args<<Str("-mfb=%1").arg(fast);
         if(cycles>0)args<<Str("-mmc=%1").arg(cycles);
+        if(!match.isEmpty())args<<"-mmf="+match;
         if (dict && dict <= 256 && dict > 0 && method.startsWith("LZMA"))
             args << Str("-md=%1m").arg(dict);
     }

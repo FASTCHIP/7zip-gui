@@ -38,7 +38,18 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert sp.check_output([cli,'x','-so','--',dest/file,b.name])==b.read_bytes()
                 call('test',[dest/file])
         add('mc-auto.7z',method='LZMA2',searchCycles=0)
+        for bad in ('BT4','bt1','bt4x',4):
+            add('bad.7z',matchFinder=bad,err='format')
+        add('bad.zip',matchFinder='bt4',err='format')
+        add('bad.7z',method='PPMd',matchFinder='bt4',err='format')
+        for codec in ('LZMA','LZMA2'):
+            for finder in ('bt2','bt3','bt4','hc4'):
+                file='mf'+codec+finder+'.7z';add(file,method=codec,matchFinder=finder,searchCycles=64)
+                assert sp.check_output([cli,'x','-so','--',dest/file,b.name])==b.read_bytes()
+                call('test',[dest/file])
+        add('mf-auto.7z',method='LZMA2',matchFinder='')
         print('SEARCH CYCLES OK')
+        print('MATCH FINDER OK')
         for size,blocks in [(0,2),(16,1)]:
             name=str(size)+'.7z';add(name,solidMiB=size)
             values=sp.check_output([cli,'l','-slt','--',dest/name],text=True)

@@ -29,7 +29,7 @@ static QJsonObject tuning(const QJsonObject &value) {
     QJsonObject result;
     for(auto key:{"level","threads","dict","volume","solidMiB","fastBytes","searchCycles"})
         if(value[key].isDouble())result[key]=value[key].toInt();
-    for(auto key:{"format","method"})
+    for(auto key:{"format","method","matchFinder"})
         if(value[key].isString())result[key]=value[key].toString().left(16);
     return result;
 }
