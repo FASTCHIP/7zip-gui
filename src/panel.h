@@ -3,6 +3,7 @@
 
 #include <QAbstractItemView>
 #include <QWidget>
+#include <QSet>
 
 class QComboBox;
 class QFileSystemWatcher;
@@ -45,6 +46,7 @@ public:
     void selectAllItems();
     void deselectAllItems();
     int selectDifferences(const Panel &other);
+    int selectNames(const QSet<QString> &names);
     void invertSelection();
     void markMatching(bool select, bool type, const QString &mask = {});
 

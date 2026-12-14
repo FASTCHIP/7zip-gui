@@ -1,13 +1,15 @@
 """Assemble a clean tagged-by-commit source kit with pinned offline Qt inputs."""
 from pathlib import Path
-import subprocess, sys, tarfile, tempfile
+import re, subprocess, sys, tarfile, tempfile
 from qt import MODULES, inputs, sha
 
 root=Path(__file__).resolve().parents[1]
 folder=root/'third_party/qt'
 inputs(folder)
 output=Path(sys.argv[1]).resolve();output.parent.mkdir(parents=True,exist_ok=True)
-prefix='7zip-gui-1.0.0/'
+version=re.search(r'project\(7zip-gui VERSION ([0-9.]+)',(root/'CMakeLists.txt').read_text(encoding='utf-8'))
+if not version: raise SystemExit('Missing project version')
+prefix='7zip-gui-'+version.group(1)+'/'
 
 def git(*args):
     return subprocess.check_output(['git',*args],cwd=root,text=True).strip()

@@ -56,10 +56,15 @@ ArchiveSearch::ArchiveSearch(QWidget *parent) : QDialog(parent) {
 
     content = new QCheckBox(tr("Search file &contents"), this);
     content->setObjectName(QStringLiteral("searchContent"));
+    wildcard = new QCheckBox(tr("&Wildcards (* and ?)"), this);
+    wildcard->setObjectName(QStringLiteral("searchWildcard"));
+    wildcard->setToolTip(tr("Match whole member names: * stands for any run of characters, "
+                            "? for exactly one. Neither crosses a directory separator."));
     caseSensitive = new QCheckBox(tr("&Match case"), this);
     caseSensitive->setObjectName(QStringLiteral("searchCase"));
     auto *optionsRow = new QHBoxLayout;
     optionsRow->addWidget(content);
+    optionsRow->addWidget(wildcard);
     optionsRow->addWidget(caseSensitive);
     optionsRow->addStretch(1);
     box->addLayout(optionsRow);
@@ -94,7 +99,8 @@ ArchiveSearch::ArchiveSearch(QWidget *parent) : QDialog(parent) {
 
     setTabOrder(query, run);
     setTabOrder(run, content);
-    setTabOrder(content, caseSensitive);
+    setTabOrder(content, wildcard);
+    setTabOrder(wildcard, caseSensitive);
     setTabOrder(caseSensitive, results);
     setTabOrder(results, closeButton);
 
@@ -102,11 +108,21 @@ ArchiveSearch::ArchiveSearch(QWidget *parent) : QDialog(parent) {
     auto reset=[this]{
         if(busy)return;
         clearResults();searched=false;updateStatus();
-        query->setPlaceholderText(content->isChecked()?tr("UTF-8 text to find"):tr("Text to find in member names"));
+        query->setPlaceholderText(content->isChecked()?tr("UTF-8 text to find"):
+                                  wildcard->isChecked()?tr("Name pattern with * and ?"):
+                                  tr("Text to find in member names"));
     };
     connect(query,&QLineEdit::textChanged,this,reset);
     connect(content,&QCheckBox::toggled,this,reset);
     connect(caseSensitive,&QCheckBox::toggled,this,reset);
+    // Names and contents are two different matchers; keep them mutually
+    // exclusive so a wildcard query never silently becomes literal text.
+    connect(wildcard,&QCheckBox::toggled,this,[this,reset](bool on){
+        if(on&&content->isChecked())content->setChecked(false);
+        syncOptions();
+        reset();
+    });
+    connect(content,&QCheckBox::toggled,this,[this](bool){syncOptions();});
     connect(query, &QLineEdit::returnPressed, this, &ArchiveSearch::submit);
     connect(closeButton, &QPushButton::clicked, this, &QDialog::reject);
     // Enter on the focused row and double-click both arrive here once.
@@ -141,17 +157,23 @@ void ArchiveSearch::submit() {
     fields.insert(QStringLiteral("query"), query->text());
     fields.insert(QStringLiteral("content"), content->isChecked());
     fields.insert(QStringLiteral("caseSensitive"), caseSensitive->isChecked());
+    fields.insert(QStringLiteral("wildcard"), wildcard->isChecked());
     emit requested(fields);
 }
 
 void ArchiveSearch::setBusy(bool value) {
     busy = value;
     query->setReadOnly(value);
-    content->setEnabled(!value);
-    caseSensitive->setEnabled(!value);
+    syncOptions();
     run->setEnabled(!value);
     if (value) status->setText(tr("Searching..."));
     else updateStatus();
+}
+
+void ArchiveSearch::syncOptions() {
+    content->setEnabled(!busy && !wildcard->isChecked());
+    wildcard->setEnabled(!busy && !content->isChecked());
+    caseSensitive->setEnabled(!busy);
 }
 
 void ArchiveSearch::clearResults() {
@@ -196,6 +218,7 @@ void ArchiveSearch::updateStatus() {
     }
     if (!searched) {
         status->setText(content->isChecked()?tr("UTF-8 files up to 1 MiB. Archive contents up to 64 MiB."):
+                        wildcard->isChecked()?tr("Wildcards match whole member names only."):
                         tr("Press Enter to locate the item in the archive."));
         return;
     }

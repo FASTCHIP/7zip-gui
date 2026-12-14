@@ -20,6 +20,12 @@ with tempfile.TemporaryDirectory() as tmp:
     assert paths(search('тест [1]'))==['A/Тест [1].TXT','B/Тест [1].TXT']
     assert paths(search('A/Тест',caseSensitive=True))==['A/Тест [1].TXT']
     assert not paths(search('*.txt')) and not paths(search('тест',caseSensitive=True))
+    assert paths(search('*.txt',wildcard=True))==['A/Тест [1].TXT','B/Тест [1].TXT','bin.txt','bad.txt']
+    assert paths(search('A/Тес? [1].TXT',wildcard=True))==['A/Тест [1].TXT']
+    assert not paths(search('*.zip',wildcard=True,caseSensitive=True,chain=['inner.zip']))
+    assert paths(search('*.TXT',wildcard=True,caseSensitive=True))==['A/Тест [1].TXT','B/Тест [1].TXT']
+    search('*.txt',True,err='query',wildcard=True)
+    search('*.txt',err='query',wildcard='yes')
     assert search('пусто')['matches'][0]['folder']
     r=search('CAFÉ',True);assert paths(r)==['A/Тест [1].TXT'] and r['skipped']>=3
     assert paths(search('вторая строка',True))==['A/Тест [1].TXT']
@@ -34,6 +40,12 @@ with tempfile.TemporaryDirectory() as tmp:
     with zipfile.ZipFile(a,'w') as z:
         z.writestr('1.txt','AAAAmarker');z.writestr('2.txt','BBBB');z.writestr('3.txt',b'\xef\xbb\xbfBOM utf8')
     assert not paths(search('markerBBBB',True)) and paths(search('bom utf8',True))==['3.txt']
+    with zipfile.ZipFile(a,'w') as z:
+        for name in ('Папка/😀.TXT','Папка/под/а.txt','*data.txt'):z.writestr(name,b'x')
+    assert paths(search('папка/?.txt',wildcard=True))==['Папка/😀.TXT']
+    assert paths(search('Папка/*.txt',wildcard=True))==['Папка/😀.TXT']
+    assert paths(search('*data.txt',wildcard=True))==['*data.txt']
+    assert not paths(search('Папка//*.txt',wildcard=True))
     a=root/'solid.7z';(root/'A.txt').write_bytes(b'A'*(1048577));(root/'B.txt').write_bytes(b'match inside')
     sp.run([worker.with_name('7zz'),'a','-ms=on','-bso0','--',a,'A.txt','B.txt'],cwd=root,check=True)
     assert paths(search('MATCH',True))==['B.txt']

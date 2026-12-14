@@ -1,4 +1,5 @@
 #include <QElapsedTimer>
+#include <QStatusBar>
 #include "i18n.h"
 #include <QDialog>
 #include <QCheckBox>
@@ -224,6 +225,27 @@ int main(int argc, char **argv) {
             wait.restart();while(!run->isEnabled() && wait.elapsed()<3500)app.processEvents(QEventLoop::AllEvents,20);
             CHECK(run->isEnabled() && list->count()==1 && list->item(0)->data(Qt::UserRole).toString()==path);
         }
+        // Wildcards are names-only and mutually exclusive with the contents scan.
+        auto *wild=search->findChild<QCheckBox*>("searchWildcard");
+        CHECK(wild && !wild->isChecked());
+        content->setChecked(false);
+        CHECK(content->isEnabled() && wild->isEnabled());
+        content->setChecked(true);
+        CHECK(content->isEnabled() && !wild->isEnabled());
+        content->click();
+        CHECK(!content->isChecked() && wild->isEnabled());
+        q->setText("*.txt");
+        for (int mode=0;mode<2;++mode) {
+            if(mode) wild->click();
+            CHECK(wild->isEnabled() && wild->isChecked()==bool(mode));
+            CHECK(!content->isChecked() && content->isEnabled()==!mode);
+            QKeyEvent enter(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
+            QApplication::sendEvent(q,&enter);
+            CHECK(search->isVisible() && !run->isEnabled() && list->count()==0);
+            wait.restart();while(!run->isEnabled() && wait.elapsed()<3500)app.processEvents(QEventLoop::AllEvents,20);
+            CHECK(run->isEnabled() && list->count()==mode);
+        }
+        CHECK(list->item(0)->data(Qt::UserRole).toString()==path);
         if(qEnvironmentVariableIsSet("ABOUT_SHOT_DIR"))search->grab().save(qEnvironmentVariable("ABOUT_SHOT_DIR")+"/search-rc9.png");
         list->setFocus();list->setCurrentRow(0);
         QKeyEvent activate(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
@@ -470,6 +492,48 @@ int main(int argc, char **argv) {
         for(auto *panel:{left,right})for(const auto &row:panel->selectedRows())CHECK(panel->model()->entryAt(row.row()).name!="same");
         right->navigateTo(dir.filePath("left12"));compare->trigger();
         CHECK(left->selectedRows().isEmpty()&&right->selectedRows().isEmpty());
+        auto *bytes=window.findChild<QAction*>("compareContents");CHECK(bytes);
+        CHECK(dir.mkdir("left14")&&dir.mkdir("right14"));
+        for(const auto side:{QString("left14"),QString("right14")}){
+            auto fileIn=[&](QString name){return dir.filePath(side+"/"+name);};
+            CHECK(create(fileIn("same.bin"),QByteArray(32769,'a')));
+            CHECK(create(fileIn("delta.bin"),QByteArray(32768,'x')+(side=="left14"?"a":"b")));
+            for(const auto &name:{QString("delta.bin"),QString("same.bin")}){
+                QFile f(fileIn(name));CHECK(f.open(QIODevice::ReadWrite));
+                CHECK(f.setFileTime(QDateTime::fromSecsSinceEpoch(name=="same.bin"&&side=="right14"?1700000100:1700000000),QFileDevice::FileModificationTime));
+            }
+        }
+        left->navigateTo(dir.filePath("left14"));right->navigateTo(dir.filePath("right14"));
+        app.processEvents();compare->trigger();
+        for(auto *panel:{left,right}){
+            CHECK(panel->selectedRows().size()==1);
+            CHECK(panel->model()->entryAt(panel->selectedRows().first().row()).name=="same.bin");
+        }
+        bool cancelled=false;
+        QTimer::singleShot(0,&window,[&]{
+            auto *dialog=window.findChild<QDialog*>("contentProgress");
+            if(dialog){cancelled=true;dialog->reject();}
+        });
+        bytes->trigger();
+        CHECK(cancelled);
+        for(auto *panel:{left,right}){
+            CHECK(panel->selectedRows().size()==1);
+            CHECK(panel->model()->entryAt(panel->selectedRows().first().row()).name=="same.bin");
+        }
+        bytes->trigger();
+        for(auto *panel:{left,right}){
+            CHECK(panel->selectedRows().size()==1);
+            CHECK(panel->model()->entryAt(panel->selectedRows().first().row()).name=="delta.bin");
+        }
+        left->navigateTo(dir.filePath("left12"));right->navigateTo(dir.filePath("right12"));
+        app.processEvents();bytes->trigger();
+        CHECK(left->selectedRows().size()==3&&right->selectedRows().size()==3);
+        CHECK(QFile::link(dir.filePath("left14/same.bin"),dir.filePath("right14/link")));
+        left->navigateTo(dir.filePath("left14"));right->navigateTo(dir.filePath("right14"));
+        app.processEvents();left->selectAllItems();right->deselectAllItems();
+        window.statusBar()->clearMessage();bytes->trigger();
+        CHECK(!window.statusBar()->currentMessage().isEmpty());
+        CHECK(left->selectedRows().size()==2&&right->selectedRows().isEmpty());
     }
     bool tuningChecked=false;
     QTimer::singleShot(85,[&]{

@@ -12,10 +12,10 @@ class QPushButton;
 class QShowEvent;
 
 // Standalone search over the open container. The dialog never runs work
-// itself: it emits requested({query,content,caseSensitive}) and renders the
-// parent's {matches:[{path,folder,size}],skipped,truncated} reply. Member
-// paths are shown as plain text and kept verbatim in the item data; nothing
-// from a member is interpreted as markup.
+// itself: it emits requested({query,content,caseSensitive,wildcard}) and
+// renders the parent's {matches:[{path,folder,size}],skipped,truncated} reply.
+// Member paths are shown as plain text and kept verbatim in the item data;
+// nothing from a member is interpreted as markup.
 class ArchiveSearch final : public QDialog {
     Q_OBJECT
 public:
@@ -33,8 +33,12 @@ private:
     void clearResults();
     void updateStatus();
     void activate(QListWidgetItem *item);
+    // Single source of truth for the option enable state: names-only matchers
+    // are enabled exactly while the dialog is idle and the other matcher is off.
+    void syncOptions();
     QLineEdit *query;
     QCheckBox *content;
+    QCheckBox *wildcard;
     QCheckBox *caseSensitive;
     QPushButton *run;
     QPushButton *closeButton;

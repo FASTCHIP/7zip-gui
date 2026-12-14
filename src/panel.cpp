@@ -194,13 +194,22 @@ int Panel::selectDifferences(const Panel &other) {
         const auto e=other.model()->entryAt(row);
         peers.insert(e.name,e);
     }
+    QSet<QString> names;
+    for(int row=0;row<m_model->rowCount();++row){
+        const auto e=m_model->entryAt(row);
+        const auto it=peers.constFind(e.name);
+        if(it==peers.cend()||it->isDir!=e.isDir||(!e.isDir&&(it->size!=e.size||it->mtime!=e.mtime)))
+            names.insert(e.name);
+    }
+    return selectNames(names);
+}
+
+int Panel::selectNames(const QSet<QString> &names) {
     QItemSelection ranges;
     int count=0,start=-1;
     for(int row=0;row<=m_model->rowCount();++row){
         if(row<m_model->rowCount()){
-            const auto e=m_model->entryAt(row);
-            const auto it=peers.constFind(e.name);
-            if(it==peers.cend()||it->isDir!=e.isDir||(!e.isDir&&(it->size!=e.size||it->mtime!=e.mtime))){
+            if(names.contains(m_model->entryAt(row).name)){
                 if(start<0)start=row;
                 ++count;
                 continue;

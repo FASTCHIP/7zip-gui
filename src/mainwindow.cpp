@@ -365,9 +365,12 @@ void MainWindow::createMenus() {
         statusBar()->showMessage(tr("Differences: left %1, right %2. File contents were not compared.").arg(left).arg(right));
     });
     compareFolders->setObjectName("compareFolders");
-    connect(edit,&QMenu::aboutToShow,this,[this,compareFolders]{
+    auto *compareContents=addAction(edit,tr("Compare folders by content"),{},[this]{compareFolderContents();});
+    compareContents->setObjectName("compareContents");
+    connect(edit,&QMenu::aboutToShow,this,[this,compareFolders,compareContents]{
         compareFolders->setEnabled(m_right->isVisible()&&m_left->model()->archivePath().isEmpty()&&
             m_right->model()->archivePath().isEmpty()&&!m_left->model()->recursive()&&!m_right->model()->recursive());
+        compareContents->setEnabled(compareFolders->isEnabled());
     });
     addAction(edit, tr("Select &All"), QKeySequence(), [this] { editSelectAll(); });
     addAction(edit, tr("Deselect All"), QKeySequence(), [this] { editDeselectAll(); });

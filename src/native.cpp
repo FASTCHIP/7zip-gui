@@ -1,5 +1,6 @@
 // Archive operations run outside the GUI. A line of JSON in each direction.
 #include <QtCore>
+#include "archivemask.h"
 #include <QImageReader>
 #include <QImage>
 #include <sys/stat.h>
@@ -181,12 +182,22 @@ struct Entry {
 struct ArchiveFinder {
     Str query;
     Qt::CaseSensitivity comparison=Qt::CaseInsensitive;
+    QVector<uint> mask;
     Arr matches;
     QByteArray bytes;
     int skipped=0;
     bool truncated=false;
     static constexpr qint64 fileLimit=1LL<<20;
     static constexpr qint64 scanLimit=64LL<<20;
+    bool nameMatches(const Entry &e) const {
+        if(mask.isEmpty()) return e.path.contains(query,comparison);
+        Str path=e.path;
+        while(path.endsWith(QLatin1Char('/')))path.chop(1);
+        return archivemask::matches(mask,path.toUcs4(),[this](uint a,uint b){
+            return a==b || (comparison==Qt::CaseInsensitive &&
+                            QChar::toCaseFolded(a)==QChar::toCaseFolded(b));
+        });
+    }
     void match(const Entry &e){
         if(matches.size()>=1000){truncated=true;return;}
         matches.append(Obj{{"path",e.path},{"folder",e.folder},{"size",qMax(0LL,e.size)}});
@@ -445,9 +456,15 @@ struct Archive {
         f.query=r["query"].toString();
         check(!f.query.trimmed().isEmpty() && f.query.size()<=256 && !f.query.contains(QChar(0)) &&
               (!r.contains("content")||r["content"].isBool()) &&
-              (!r.contains("caseSensitive")||r["caseSensitive"].isBool()),"query");
+              (!r.contains("caseSensitive")||r["caseSensitive"].isBool()) &&
+              (!r.contains("wildcard")||r["wildcard"].isBool()),"query");
         if(r["caseSensitive"].toBool())f.comparison=Qt::CaseSensitive;
         const bool content=r["content"].toBool();
+        // Wildcards describe names only: the contents scan stays literal.
+        if(r["wildcard"].toBool()) {
+            check(!content,"query");
+            f.mask=f.query.toUcs4();
+        }
         QVector<UInt32> indices;
         const auto budget=qMin(cap,ArchiveFinder::scanLimit);
         qint64 left=budget;
@@ -455,7 +472,7 @@ struct Archive {
             check(true);
             const auto &e=entries.at(i);
             if(!content){
-                if(e.path.contains(f.query,f.comparison))f.match(e);
+                if(f.nameMatches(e))f.match(e);
                 if(f.truncated)break;
                 continue;
             }

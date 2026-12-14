@@ -7,8 +7,8 @@
 %global __requires_exclude ^(libQt5.*|7z[.]so.*)$
 %global __brp_check_rpaths %{nil}
 Name: 7zip-gui
-Version: 1.0.0
-Release: 1%{?dist}
+Version: 1.1.0
+Release: 0.1.dev%{?dist}
 Summary: Standalone archive manager for RED OS 8
 License: GPL-3.0-or-later AND LGPL-2.1-or-later AND LGPL-3.0-only AND GPL-2.0-or-later AND BSD-3-Clause AND BSD-2-Clause AND MIT AND LicenseRef-unRAR AND OFL-1.1 AND Bitstream-Vera
 URL: https://github.com/FASTCHIP/7zip-gui
@@ -46,6 +46,8 @@ python3 packaging/bundle.py release %{buildroot}
 %{_libdir}/nautilus/extensions-4/lib7zip-gui-nautilus.so
 %{_libdir}/thunarx-3/lib7zip-gui-thunarx.so
 %changelog
+* Mon Dec 14 2026 FASTCHIP - 1.1.0-0.1.dev
+- Development snapshot: archive wildcards and two-panel content comparison
 * Sun Dec 13 2026 FASTCHIP - 1.0.0-1
 - Align application, RPM and offline guest versions for 1.0.0
 * Sun Dec 13 2026 FASTCHIP - 1.0.0-0.13.rc13

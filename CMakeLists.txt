@@ -1,10 +1,28 @@
 cmake_minimum_required(VERSION 3.16)
-project(7zip-gui VERSION 1.0.0 LANGUAGES C CXX)
+project(7zip-gui VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# Explicit test-only configuration: no Qt, archiver or installer is built.
+function(sez7_portable_tests)
+    foreach(name IN ITEMS archivemask contentcompare)
+        add_executable(${name}_test tests/${name}.cpp)
+        set_target_properties(${name}_test PROPERTIES AUTOMOC OFF)
+        if(MSVC)
+            target_compile_options(${name}_test PRIVATE /utf-8)
+        endif()
+        add_test(NAME ${name} COMMAND ${name}_test)
+    endforeach()
+endfunction()
+option(SEZ7_PORTABLE_TESTS_ONLY "Only build platform-independent C++ tests" OFF)
+if(SEZ7_PORTABLE_TESTS_ONLY)
+    enable_testing()
+    sez7_portable_tests()
+    return()
+endif()
+
 set(CMAKE_AUTOMOC ON)
-add_compile_definitions(SEZ7_VERSION="${PROJECT_VERSION}")
+add_compile_definitions(SEZ7_VERSION="${PROJECT_VERSION}-dev")
 
 set(SEZ7_QT_ROOT "" CACHE PATH "Private Qt 5.15.18 SDK from packaging/qt.py")
 if(NOT SEZ7_QT_ROOT OR NOT EXISTS "${SEZ7_QT_ROOT}/lib/cmake/Qt5/Qt5Config.cmake")
@@ -42,6 +60,7 @@ add_executable(7zip-gui
     src/mainwindow.cpp
     src/mainwindow.h
     src/panel.cpp
+    src/foldercompare.cpp
     src/panel.h
     src/filemodel.cpp
     src/filemodel.h
@@ -133,6 +152,7 @@ if(BUILD_TESTING)
     target_include_directories(regression PRIVATE src)
     target_link_libraries(regression PRIVATE Qt5::Widgets sez7desktop)
     add_test(NAME release_identity COMMAND python3 -B ${CMAKE_SOURCE_DIR}/tests/release_identity.py)
+    sez7_portable_tests()
     add_test(NAME operations COMMAND regression)
     set_tests_properties(operations PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 95)
     add_test(NAME jobs COMMAND python3 -B ${CMAKE_SOURCE_DIR}/tests/jobs.py $<TARGET_FILE:worker>)
