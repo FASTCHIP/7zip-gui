@@ -56,6 +56,7 @@ private:
     void findInArchive();
     void recoverZipCopy();
     bool requestArchiveSecret(QJsonObject &request);
+    bool requestLevelSecrets(QJsonObject &request);
     void archiveAction(Panel *panel,const QString &action,QStringList sources={});
     void editText(QJsonObject request,QByteArray bytes);
     void editExternal(QJsonObject request,const QByteArray &bytes);

@@ -143,8 +143,8 @@ bool MainWindow::canModifyArchive(Panel *p) const {
     if(chain.isEmpty() && (file.endsWith(".tar")||file.endsWith(".tar.gz")||file.endsWith(".tar.xz")))
         return !p->property("encrypted").toBool();
     auto editable=[](const QString &name){return name.endsWith(".zip",Qt::CaseInsensitive)||name.endsWith(".7z",Qt::CaseInsensitive);};
-    // Encrypted chains are allowed: the worker asks for one password and every
-    // layer is rewrapped with it.
+    // Encrypted chains are allowed: every layer asks for its own password and is
+    // rewrapped with that very key, so layers may use different secrets.
     if(!editable(file)||chain.size()>3)return false;
     for(const auto &part:chain)if(!editable(part.toString()))return false;
     return true;
@@ -197,6 +197,68 @@ void MainWindow::recoverZipCopy(){
     const QFileInfo out(target);
     if(out.exists()||out.isSymLink()){notice(this,tr("Output already exists. Choose a new name."));return;}
     startJob({{"op","recover"},{"paths",QJsonArray{file}},{"name",out.fileName()},{"dest",out.absolutePath()}});
+}
+
+// One secret per nested level: level 0 is the outer archive, the last level is
+// the archive the user edits. Every key travels only inside this request; it is
+// never stored, logged or put on a command line, and a plain level stays empty.
+bool MainWindow::requestLevelSecrets(QJsonObject &req){
+    const auto chain=req.value("chain").toArray();
+    if(chain.isEmpty())return requestArchiveSecret(req);
+    const auto outer=QFileInfo(req["paths"].toArray().first().toString()).fileName();
+    auto *parent=QApplication::activeModalWidget();
+    QDialog d(parent?parent:this);d.setMinimumWidth(470);
+    d.setWindowTitle(tr("Passwords for nested archives"));
+    auto *form=new QFormLayout(&d);
+    auto *name=new QLabel(&d);name->setTextFormat(Qt::PlainText);
+    name->setWordWrap(true);name->setText(outer);form->addRow(name);
+    auto valid=[](const QString &p){return p.toUtf8().size()<=1024&&
+            !p.contains('\r')&&!p.contains('\n')&&!p.contains(QChar(0));};
+    QVector<QLineEdit*> fields;
+    const int levels=chain.size()+1;
+    for(int level=0;level<levels;++level){
+        auto *e=new QLineEdit(&d);
+        e->setObjectName(QString("levelPassword%1").arg(level));
+        e->setEchoMode(QLineEdit::Password);e->setMaxLength(1024);
+        e->setInputMethodHints(Qt::ImhHiddenText|Qt::ImhSensitiveData|Qt::ImhNoPredictiveText);
+        const auto member=level==0?outer:QFileInfo(chain.at(level-1).toString()).fileName();
+        const QString label=level==0?tr("Outer archive — %1").arg(member):
+            level==levels-1?tr("Editable archive — %1").arg(member):
+            tr("Nested archive %1 — %2").arg(level+1).arg(member);
+        form->addRow(label,e);fields.append(e);
+    }
+    auto *same=new QCheckBox(tr("Same password for every level"),&d);
+    same->setObjectName("sameLevelPassword");form->addRow(same);
+    auto *hint=new QLabel(tr("Leave a level empty if it is not encrypted. Each password is used only for its own level."),&d);
+    hint->setWordWrap(true);hint->setMinimumHeight(3*hint->fontMetrics().lineSpacing());form->addRow(hint);
+    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&d);
+    buttons->button(QDialogButtonBox::Cancel)->setText(tr("Cancel"));form->addRow(buttons);
+    auto *ok=buttons->button(QDialogButtonBox::Ok);
+    auto mirror=[=]{
+        const bool one=same->isChecked();
+        for(int i=1;i<fields.size();++i){
+            fields[i]->setEnabled(!one);
+            if(one)fields[i]->setText(fields[0]->text());
+        }
+    };
+    auto validate=[=]{
+        bool any=false,good=true;
+        for(auto *e:fields){any=any||!e->text().isEmpty();good=good&&valid(e->text());}
+        ok->setEnabled(any&&good);
+    };
+    connect(same,&QCheckBox::toggled,&d,[=]{mirror();validate();});
+    for(auto *e:fields)connect(e,&QLineEdit::textChanged,&d,[=]{mirror();validate();});
+    connect(buttons,&QDialogButtonBox::accepted,&d,&QDialog::accept);
+    connect(buttons,&QDialogButtonBox::rejected,&d,&QDialog::reject);
+    validate();
+    if(d.exec()!=QDialog::Accepted||!ok->isEnabled())return false;
+    QJsonArray keys;
+    for(int i=0;i<fields.size();++i)keys.append(same->isChecked()?fields[0]->text():fields[i]->text());
+    // Positional keys replace the legacy pair: the worker refuses a form flag
+    // next to them instead of guessing which level a key belongs to.
+    req.remove("password");req.remove("newPassword");req.remove("protected");
+    req["passwords"]=keys;
+    return true;
 }
 
 bool MainWindow::requestArchiveSecret(QJsonObject &req){
@@ -695,7 +757,8 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
             if(req["action"]=="edit")emit editFinished(false);
             return;
         }
-        if(req["protected"].toBool()&&!req.contains("password")&&!requestArchiveSecret(req)){
+        if(req.value("protected").toBool()&&!req.contains("password")&&!req.contains("passwords")&&
+           !(req.value("chain").toArray().isEmpty()?requestArchiveSecret(req):requestLevelSecrets(req))){
             if(req["action"]=="edit")emit editFinished(false);
             return;
         }
@@ -768,9 +831,10 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
             connect(search.data(),&QDialog::rejected,dlg,&JobRow::cancel);
         }
     }
-    const bool tried = !req.value("password").toString().isEmpty();
+    bool tried = !req.value("password").toString().isEmpty();
+    for(const auto &key:req.value("passwords").toArray())tried=tried||!key.toString().isEmpty();
     QByteArray payload = line(req);
-    req.remove("password");req.remove("newPassword");
+    req.remove("password");req.remove("newPassword");req.remove("passwords");
     auto finish = [=](int code) {
         if (proc->property("finishedOnce").toBool()) return;
         proc->setProperty("finishedOnce",true);
@@ -792,15 +856,24 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
         if (!ok && error=="password" && !tried && !cancelled &&
             (op=="test" || op=="list" || op=="extract" || op=="preview" || op=="search" ||
              (op=="update" && !req.value("chain").toArray().isEmpty() && req["action"]!="rekey"))) {
-            bool accepted = false;
-            const auto password = QInputDialog::getText(search?static_cast<QWidget*>(search.data()):this, "7-Zip",
-                tr("Encrypted archive. Enter the password:"),QLineEdit::Password,{},&accepted);
-            if (accepted && !password.isEmpty()) {
-                QJsonObject retry = req;
-                retry["password"] = password;
-                // A nested chain may be encrypted above the innermost level, so
-                // the panel flag alone cannot vouch for it.
-                if(op=="update")retry["protected"]=true;
+            // A chain asks once per level, a single archive keeps the one field.
+            QJsonObject retry = req;
+            bool ready = false;
+            const bool chainCase = op=="update" && !retry.value("chain").toArray().isEmpty();
+            if (chainCase) ready = requestLevelSecrets(retry);
+            else {
+                bool accepted = false;
+                const auto password = QInputDialog::getText(search?static_cast<QWidget*>(search.data()):this, "7-Zip",
+                    tr("Encrypted archive. Enter the password:"),QLineEdit::Password,{},&accepted);
+                if (accepted && !password.isEmpty()) {
+                    retry["password"] = password;
+                    // A nested chain may be encrypted above the innermost level, so
+                    // the panel flag alone cannot vouch for it.
+                    if(op=="update")retry["protected"]=true;
+                    ready = true;
+                }
+            }
+            if (ready) {
                 jobEnded();
                 startJob(retry,target,cli);
                 return;
@@ -830,11 +903,14 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
         } else if (ok) {
             const auto items=result->value("items").toArray();
             const auto rev=result->value("revision").toString();
+            // Positional keys carry no protection flag, so the panel state comes
+            // from the listing of the layer the worker actually returned.
+            bool layerEncrypted=req.value("protected").toBool();
+            for(const auto &item:items)layerEncrypted=layerEncrypted||item.toObject()["encrypted"].toBool();
             if (target && target->property("pending").toString()==token) {
                 target->setProperty("pending",QString());
                 target->setProperty("outer",req["outer"].toBool());
-                bool encrypted=tried;
-                for(auto item:items)encrypted|=item.toObject()["encrypted"].toBool();
+                bool encrypted=layerEncrypted||tried;
                 target->setProperty("encrypted",encrypted);
                 if(req["chain"].toArray().isEmpty())Sez7::Settings::instance().trackArchive(file);
                 target->setProperty("summary",result->value("summary").toObject());
@@ -847,7 +923,7 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
                    p->property("revision").toString()==req.value("revision").toString()&&
                    p->property("chain").toJsonArray().isEmpty()&&!p->property("outer").toBool()){
                     p->setProperty("summary",result->value("summary").toObject());
-                    p->setProperty("encrypted",req.value("protected").toBool());
+                    p->setProperty("encrypted",layerEncrypted);
                     p->showArchive(copy,items,rev,{},p->model()->prefix());
                     Sez7::Settings::instance().trackArchive(copy);
                 }
@@ -866,7 +942,7 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
                             continue;
                         }
                         p->setProperty("summary",result->value("summary").toObject());
-                        p->setProperty("encrypted",req["protected"].toBool());
+                        p->setProperty("encrypted",layerEncrypted);
                         p->showArchive(file,items,rev,req["chain"].toArray(),p->model()->prefix());
                     }else if(p->model()->archivePath().isEmpty())p->model()->refresh();
                 }

@@ -495,6 +495,113 @@ int main(int argc, char **argv) {
         CHECK(SevenZZ::extract(dir.filePath("rewrapped/test.7z"),dir.filePath("child"),{},&err));
         CHECK(read(dir.filePath("child/Тест * 1.txt"))=="Inner RC9");
     }
+    // A chain whose layers carry different passwords: the update dialog asks once
+    // per level, a wrong inner key changes nothing, and each layer is rewrapped
+    // with its own key.
+    {
+        auto engine=[](const QStringList &args,const QByteArray &password){
+            QProcess proc;
+            proc.start(QCoreApplication::applicationDirPath()+"/7zz",args);
+            if(!proc.waitForStarted(3000))return false;
+            proc.write(password+"\n");proc.closeWriteChannel();
+            return proc.waitForFinished(30000)&&proc.exitCode()==0;
+        };
+        auto *chainPanel=window.leftPanel();
+        wait.restart();while((manager->property("queuedCount").toInt()||manager->property("activeCount").toInt())&&wait.elapsed()<5000)app.processEvents(QEventLoop::AllEvents,20);
+        CHECK(dir.mkdir("layers"));
+        const auto deep=dir.filePath("layers/deep.txt");CHECK(create(deep,"inner body"));
+        const auto innerZip=dir.filePath("layers/inner.zip");
+        CHECK(engine({"a","-tzip","-p","-mem=AES256","-bso0","-spd","--",innerZip,deep},"inner-rc9-key"));
+        const auto outerZip=dir.filePath("layers/outer.zip");
+        CHECK(engine({"a","-tzip","-p","-mem=AES256","-bso0","-spd","--",outerZip,innerZip},"outer-rc9-key"));
+        // The outer key is needed only to unpack the member that layer holds.
+        QTimer outerPrompt;outerPrompt.setInterval(40);
+        QObject::connect(&outerPrompt,&QTimer::timeout,[&]{
+            auto *input=qobject_cast<QInputDialog*>(app.activeModalWidget());
+            if(!input)return;auto *field=input->findChild<QLineEdit*>();
+            if(!field||field->echoMode()!=QLineEdit::Password)return;
+            field->setText("outer-rc9-key");input->accept();
+        });
+        outerPrompt.start();
+        chainPanel->navigateTo(outerZip);chainPanel->focusView();
+        CHECK(waitUntil([&]{return chainPanel->model()->archivePath()==outerZip&&chainPanel->model()->rowCount()==1;}));
+        chainPanel->selectAllItems();chainPanel->openSelected();
+        CHECK(waitUntil([&]{return chainPanel->property("chain").toJsonArray().size()==1;}));
+        outerPrompt.stop();
+        CHECK(chainPanel->property("encrypted").toBool()&&chainPanel->model()->entryAt(0).name=="deep.txt");
+        QAction *createFile=nullptr;
+        for(QAction *action:window.findChildren<QAction*>())
+            if(action->shortcut()==QKeySequence(Qt::SHIFT+Qt::Key_F4))createFile=action;
+        CHECK(createFile);
+        // One driver answers the file-name prompt, the per-level dialog and a notice.
+        QString innerKey="wrong-inner-rc9";
+        bool perLevel=false,mirrored=false,emptyRefused=false,noticed=false;
+        QTimer drive;drive.setInterval(40);
+        QObject::connect(&drive,&QTimer::timeout,[&]{
+            QWidget *modal=app.activeModalWidget();if(!modal)return;
+            if(auto *input=qobject_cast<QInputDialog*>(modal)){
+                auto *field=input->findChild<QLineEdit*>();
+                if(!field||field->echoMode()==QLineEdit::Password)return;
+                field->setText("added.txt");input->accept();return;
+            }
+            if(auto *dialog=qobject_cast<QDialog*>(modal)){
+                auto *first=dialog->findChild<QLineEdit*>("levelPassword0");
+                auto *last=dialog->findChild<QLineEdit*>("levelPassword1");
+                if(first&&last){
+                    auto *box=dialog->findChild<QDialogButtonBox*>();
+                    auto *ok=box?box->button(QDialogButtonBox::Ok):nullptr;
+                    auto *same=dialog->findChild<QCheckBox*>("sameLevelPassword");
+                    if(!ok||!same){dialog->reject();return;}
+                    perLevel=first->echoMode()==QLineEdit::Password&&last->echoMode()==QLineEdit::Password;
+                    emptyRefused=!ok->isEnabled();
+                    first->setText("outer-rc9-key");
+                    same->setChecked(true);
+                    mirrored=last->text()=="outer-rc9-key"&&!last->isEnabled();
+                    same->setChecked(false);
+                    last->setText(innerKey);
+                    // Screenshot evidence for the private X11 run, never for a package.
+                    if(qEnvironmentVariableIsSet("ABOUT_SHOT_DIR")){
+                        const auto shot=qEnvironmentVariable("ABOUT_SHOT_DIR")+"/nested-passwords.png";
+                        if(!QFileInfo::exists(shot))dialog->grab().save(shot);
+                    }
+                    ok->click();return;
+                }
+                if(auto *message=qobject_cast<QMessageBox*>(dialog)){noticed=true;message->accept();return;}
+            }
+        });
+        wait.restart();while((manager->property("queuedCount").toInt()||manager->property("activeCount").toInt())&&wait.elapsed()<5000)app.processEvents(QEventLoop::AllEvents,20);
+        const auto before=read(outerZip);const auto layerRev=chainPanel->property("revision").toString();
+        window.activateWindow();chainPanel->focusView();app.processEvents();
+        drive.start();createFile->trigger();
+        CHECK(waitUntil([&]{return noticed||chainPanel->property("revision").toString()!=layerRev;}));
+        drive.stop();
+        CHECK(perLevel&&mirrored&&emptyRefused);
+        CHECK(noticed&&read(outerZip)==before&&chainPanel->property("revision").toString()==layerRev);
+        CHECK(chainPanel->model()->rowCount()==1);
+        // The same dialog with the inner key of this very layer.
+        innerKey="inner-rc9-key";noticed=false;
+        window.activateWindow();chainPanel->focusView();app.processEvents();
+        drive.start();createFile->trigger();
+        CHECK(waitUntil([&]{return noticed||chainPanel->property("revision").toString()!=layerRev;}));
+        drive.stop();
+        CHECK(!noticed&&read(outerZip)!=before);
+        CHECK(chainPanel->model()->rowCount()==2&&chainPanel->property("encrypted").toBool());
+        bool listed=false;
+        for(int row=0;row<chainPanel->model()->rowCount();++row)listed=listed||chainPanel->model()->entryAt(row).name=="added.txt";
+        CHECK(listed);
+        // Each layer opens with its own key only, and nothing is left behind.
+        CHECK(dir.mkdir("layers/outer-out")&&dir.mkdir("layers/inner-out"));
+        CHECK(engine({"x","-y","-bso0","-o"+dir.filePath("layers/outer-out"),"--",outerZip},"outer-rc9-key"));
+        CHECK(!engine({"t","-bso0","--",outerZip},"inner-rc9-key"));
+        const auto extractedInner=dir.filePath("layers/outer-out/inner.zip");
+        CHECK(QFileInfo::exists(extractedInner)&&!engine({"t","-bso0","--",extractedInner},"outer-rc9-key"));
+        CHECK(engine({"x","-y","-bso0","-o"+dir.filePath("layers/inner-out"),"--",extractedInner},"inner-rc9-key"));
+        CHECK(read(dir.filePath("layers/inner-out/deep.txt"))=="inner body");
+        CHECK(QFileInfo(dir.filePath("layers/inner-out/added.txt")).size()==0);
+        CHECK(QDir(dir.filePath("layers")).entryList(QStringList{".7zip-layer-*"},QDir::Dirs|QDir::Hidden).isEmpty());
+        // Leave the keyboard focus where the following scenarios expect it.
+        chainPanel->goUp();window.activateWindow();right->focusView();app.processEvents();
+    }
     right->goUp();
     CHECK(waitUntil([&]{return right->property("chain").toJsonArray().isEmpty();}));
     CHECK(right->model()->entryAt(0).name=="test.7z");
