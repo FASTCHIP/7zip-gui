@@ -9,6 +9,7 @@ class QComboBox;
 class QFileSystemWatcher;
 class QListView;
 class QStackedWidget;
+class QTimer;
 class QToolButton;
 class QTreeView;
 class DirModel;
@@ -38,6 +39,10 @@ public:
     void setSort(int column, Qt::SortOrder order);
     void setUnsorted();
     void setAutoRefresh(bool on);
+    // While a long job writes into the shown folder, watcher events must not
+    // reload the listing on every file: keep them pending and apply one reload
+    // after the job ends.
+    void setRefreshPaused(bool on);
 
     QModelIndexList selectedRows() const;
     QStringList selectedPaths() const;
@@ -79,6 +84,7 @@ private slots:
     void onUpClicked();
     void onDirChanged(const QString &watchedPath);
     void onCurrentRowChanged(const QModelIndex &current, const QModelIndex &previous);
+    void applyPendingRefresh();
 
 private:
     void setupUi();
@@ -92,10 +98,13 @@ private:
     QComboBox *m_pathEdit = nullptr;
     QToolButton *m_upBtn = nullptr;
     QFileSystemWatcher *m_watcher = nullptr;
+    QTimer *m_refreshTimer = nullptr;
 
     QString m_path;
     QString m_totalInfo;
     ViewMode m_viewMode = Details;
     QStringList m_history;
     bool m_autoRefresh = true;
+    bool m_refreshPaused = false;
+    bool m_refreshPending = false;
 };

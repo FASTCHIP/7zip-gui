@@ -24,6 +24,7 @@
 #include <QRegularExpression>
 #include <QStackedWidget>
 #include <QStyle>
+#include <QTimer>
 #include <QToolButton>
 #include <QTreeView>
 #include <QVBoxLayout>
@@ -142,6 +143,10 @@ void Panel::setupUi() {
     layout->addWidget(m_stack, 1);
 
     m_watcher = new QFileSystemWatcher(this);
+    m_refreshTimer = new QTimer(this);
+    m_refreshTimer->setSingleShot(true);
+    m_refreshTimer->setInterval(250);
+    connect(m_refreshTimer, &QTimer::timeout, this, &Panel::applyPendingRefresh);
 
     for(auto *view : QList<QAbstractItemView*>{m_tree,m_list}) {
         enableCopies(view);
@@ -171,6 +176,8 @@ void Panel::setupUi() {
     });
     connect(m_model, &DirModel::loadError, this,
             [this](const QString &message) { emit statusMessage(message); });
+    // Any real reload (explicit or our own) satisfies the pending change.
+    connect(m_model, &QAbstractItemModel::modelReset, this, [this] { m_refreshPending = false; });
 }
 
 QAbstractItemView *Panel::activeView() const {
@@ -419,8 +426,24 @@ void Panel::onActivated(const QModelIndex &index) {
 }
 
 void Panel::onDirChanged(const QString &) {
-    if (m_autoRefresh)
-        m_model->refresh();
+    // A single extraction fires one event per created file. Reloading the whole
+    // listing each time blocks the window for hundreds of milliseconds on large
+    // folders, so events only mark the listing stale and one reload follows.
+    m_refreshPending = true;
+    if (m_refreshPaused) {
+        m_refreshTimer->stop();
+        return;
+    }
+    m_refreshTimer->start();
+}
+
+void Panel::applyPendingRefresh() {
+    if (!m_refreshPending)
+        return;
+    if (m_refreshPaused || !m_autoRefresh)
+        return; // stay pending until the job ends or auto-refresh is back on
+    m_refreshPending = false;
+    m_model->refresh();
 }
 
 void Panel::onCurrentRowChanged(const QModelIndex &, const QModelIndex &) {
@@ -490,6 +513,20 @@ void Panel::setUnsorted() {
 
 void Panel::setAutoRefresh(bool on) {
     m_autoRefresh = on;
+    if (on && m_refreshPending && !m_refreshPaused)
+        m_refreshTimer->start();
+}
+
+void Panel::setRefreshPaused(bool on) {
+    if (m_refreshPaused == on)
+        return;
+    m_refreshPaused = on;
+    if (on) {
+        m_refreshTimer->stop(); // pending stays set, one reload follows the job
+        return;
+    }
+    if (m_refreshPending)
+        m_refreshTimer->start();
 }
 
 QModelIndexList Panel::selectedRows() const {

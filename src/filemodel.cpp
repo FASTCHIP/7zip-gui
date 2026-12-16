@@ -31,6 +31,14 @@ QString humanSize(qint64 bytes) {
     return QStringLiteral("%1 %2").arg(v, 0, 'f', u == 0 ? 0 : 1).arg(QLatin1String(units[u]));
 }
 
+// QFileInfo::suffix() without constructing a QFileInfo for every archive row.
+static QString nameSuffix(const QString &name) {
+    const int dot = name.lastIndexOf(QLatin1Char('.'));
+    if (dot <= 0 || dot + 1 == name.size())
+        return QString();
+    return name.mid(dot + 1);
+}
+
 DirModel::DirModel(QObject *parent) : QAbstractTableModel(parent) {}
 
 Entry DirModel::entryAt(int row) const {
@@ -154,13 +162,13 @@ void DirModel::loadDirectory() {
     QDir dir(m_path);
     if (!dir.exists())
         return;
-    const QDir::SortFlags sortFlags =
-        (m_sortColumn >= 0) ? (QDir::Name | QDir::DirsFirst) : QDir::Unsorted;
+    // Unsorted on purpose: load() sorts the collected rows itself when a sort
+    // column is set, so asking QDir to sort as well only doubles the compares.
     const bool showHidden = Sez7::Settings::instance().showHiddenFiles();
 
     QDir::Filters filters = QDir::NoDotAndDotDot | QDir::AllEntries;
     if (showHidden) filters |= QDir::Hidden;
-    auto toEntry = [](const QFileInfo &fi, const QString &displayPath) {
+    auto toEntry = [](const QFileInfo &fi, const QString &displayPath, bool hidden) {
         Entry e;
         e.name = fi.fileName();
         e.path = displayPath;
@@ -171,7 +179,7 @@ void DirModel::loadDirectory() {
         e.ext = fi.suffix();
         e.readable = fi.isReadable();
         e.writable = fi.isWritable();
-        e.hidden = fi.isHidden();
+        e.hidden = hidden;
         return e;
     };
 
@@ -182,22 +190,25 @@ void DirModel::loadDirectory() {
             const QString base = queue.dequeue();
             QDir d(base);
             QFileInfoList sub =
-                d.entryInfoList(filters, sortFlags);
+                d.entryInfoList(filters, QDir::Unsorted);
             for (const QFileInfo &fi : sub) {
-                if (!showHidden && fi.isHidden())
+                const bool hidden = fi.isHidden();
+                if (!showHidden && hidden)
                     continue;
-                m_entries.append(toEntry(fi, fi.absoluteFilePath()));
+                m_entries.append(toEntry(fi, fi.absoluteFilePath(), hidden));
                 if (!fi.isSymLink() && fi.isDir() && fi.isReadable())
                     queue.enqueue(fi.absoluteFilePath());
             }
         }
     } else {
         QFileInfoList list =
-            dir.entryInfoList(filters, sortFlags);
+            dir.entryInfoList(filters, QDir::Unsorted);
+        m_entries.reserve(m_entries.size() + list.size());
         for (const QFileInfo &fi : list) {
-            if (!showHidden && fi.isHidden())
+            const bool hidden = fi.isHidden();
+            if (!showHidden && hidden)
                 continue;
-            m_entries.append(toEntry(fi, fi.fileName()));
+            m_entries.append(toEntry(fi, fi.fileName(), hidden));
         }
     }
 }
@@ -220,24 +231,30 @@ void DirModel::setPrefix(const QString &prefix) {
 
 void DirModel::loadArchive() {
     if (m_cached) {
+        // 45k-member listings are converted here on every reload, so the loop
+        // avoids per-row temporary objects: QLatin1String keys, a numeric read
+        // instead of QVariant, and a suffix parsed from the name itself.
+        static const QLatin1String keyPath("path"), keyFolder("folder"),
+            keySize("size"), keyModified("modified");
         QSet<QString> seen;
-        for (const auto &value : m_items) {
-            const auto obj = value.toObject();
-            const QString full = obj["path"].toString();
+        m_entries.reserve(m_items.size());
+        for (const QJsonValue &value : m_items) {
+            const QJsonObject obj = value.toObject();
+            const QString full = obj.value(keyPath).toString();
             if (!full.startsWith(m_prefix)) continue;
             const QString tail = full.mid(m_prefix.size());
-            const int slash = tail.indexOf('/');
-            const QString name = tail.left(slash);
+            const int slash = tail.indexOf(QLatin1Char('/'));
+            const QString name = (slash < 0) ? tail : tail.left(slash);
             if (name.isEmpty() || seen.contains(name)) continue;
             seen.insert(name);
             Entry e;
             e.name = name;
             e.archivePath = m_archive;
             e.internalPath = e.path = m_prefix + name;
-            e.isDir = slash >= 0 || obj["folder"].toBool();
-            e.size = e.isDir ? 0 : obj["size"].toVariant().toLongLong();
-            e.ext = QFileInfo(name).suffix();
-            if (slash < 0) e.mtime = QDateTime::fromString(obj["modified"].toString(), "yyyy-MM-dd HH:mm:ss");
+            e.isDir = slash >= 0 || obj.value(keyFolder).toBool();
+            e.size = e.isDir ? 0 : static_cast<qint64>(obj.value(keySize).toDouble());
+            e.ext = nameSuffix(name);
+            if (slash < 0) e.mtime = QDateTime::fromString(obj.value(keyModified).toString(), QStringLiteral("yyyy-MM-dd HH:mm:ss"));
             e.writable = false;
             m_entries.append(e);
         }

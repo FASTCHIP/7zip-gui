@@ -8,7 +8,7 @@ usage: responsiveness.py --engine <7zz> --harness <responsiveness> --dir <folder
                          [--repeats 2] [--out report.json] [--compare before.json]
 """
 from pathlib import Path
-import argparse, json, os, shutil, statistics, subprocess as sp, sys, tempfile, time, zipfile
+import argparse, hashlib, json, os, shutil, statistics, subprocess as sp, sys, tempfile, time, zipfile
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--engine', required=True)
@@ -63,10 +63,36 @@ def build_fixtures():
 
 
 def clean_outputs(keep):
+    # The report we compare against may live inside this folder; never delete it.
+    protected = set(keep) | {MANIFEST.name}
+    for extra in (a.compare, a.out):
+        if extra:
+            path = Path(extra)
+            if path.resolve().parent == root:
+                protected.add(path.name)
     for entry in root.iterdir():
-        if entry.name in keep or entry.name == MANIFEST.name:
+        if entry.name in protected:
             continue
         shutil.rmtree(entry) if entry.is_dir() else entry.unlink()
+
+
+def verify_bytes(archive, folder, sample=20):
+    """Independently decompress sampled members and compare SHA-256 with the output."""
+    checked = mismatched = 0
+    with zipfile.ZipFile(archive) as z:
+        names = [n for n in z.namelist() if not n.endswith('/')]
+        step = max(1, len(names) // sample)
+        for name in names[::step][:sample]:
+            out = Path(folder) / name
+            if not out.is_file():
+                mismatched += 1
+                continue
+            want = hashlib.sha256(z.read(name)).hexdigest()
+            got = hashlib.sha256(out.read_bytes()).hexdigest()
+            checked += 1
+            if want != got:
+                mismatched += 1
+    return {'sampled': checked, 'mismatched': mismatched}
 
 
 def run(scenario, name, cancel_after):
@@ -117,6 +143,7 @@ if a.only:
     wanted = set(a.only.split(','))
     plan = [item for item in plan if item[0][0] in wanted]
 runs = []
+verified = None
 for (scenario, name, cancel), count in plan:
     for _ in range(count):
         row = run(scenario, name, cancel)
@@ -127,6 +154,11 @@ for (scenario, name, cancel), count in plan:
                  row.get('cancel_latency_ms'), round((row['gui_peak_kb'] or 0) / 1024.0),
                  round((row['child_peak_kb'] or 0) / 1024.0), row['space_peak_mib'], row['exit'],
                  row['status'].split('\u00b7')[0].strip()), flush=True)
+    # The finished extraction of the fixed set is checked against the archive
+    # itself, so a timing run can never hide truncated or swapped output.
+    if scenario == 'extract' and cancel == 0 and verified is None and any(r['exit'] == 0 for r in runs[-count:]):
+        verified = verify_bytes(root / name, root)
+        print('sha256 sample', json.dumps(verified, sort_keys=True), flush=True)
 
 groups = {}
 for row in runs:
@@ -150,7 +182,7 @@ for s in summary:
           s['max_stall_ms'], s['cancel_latency_ms'], s['over250'], s['gui_peak_mib'],
           s['child_peak_mib'], s['space_peak_mib'], s['failures']))
 
-report = {'fixture': fixture, 'runs': runs, 'summary': summary}
+report = {'fixture': fixture, 'runs': runs, 'verified': verified, 'summary': summary}
 if a.out:
     Path(a.out).write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding='utf-8')
     print('\nreport', a.out)
@@ -177,3 +209,8 @@ if a.compare:
               'wall=%s stall=%s lat=%s' % (s['wall_ms'], s['max_stall_ms'], s['cancel_latency_ms']),
               ', '.join(delta)))
     print('significant stall/latency improvements:', improved)
+
+# A timing result never excuses wrong bytes: fail the run on any mismatch.
+if verified and verified['mismatched']:
+    sys.exit('extracted data differs from the archive: %d of %d sampled' %
+             (verified['mismatched'], verified['sampled']))

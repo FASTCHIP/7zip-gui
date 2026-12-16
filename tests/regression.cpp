@@ -1042,6 +1042,52 @@ int main(int argc, char **argv) {
         while(!measured && wait.elapsed()<35000)app.processEvents(QEventLoop::AllEvents,40);
         finishPoll.stop();CHECK(configured&&measured);
     }
+    {
+        // A burst of filesystem events must not reload the model once per event:
+        // the panel coalesces them into a single refresh.
+        CHECK(dir.mkdir("burst"));
+        const QString burst = dir.filePath("burst");
+        Panel watchPanel;
+        watchPanel.navigateTo(burst);
+        int resets = 0;
+        QObject::connect(watchPanel.model(), &QAbstractItemModel::modelReset, [&] { ++resets; });
+        auto touch = [&](const QString &name) {
+            QFile f(burst + "/" + name);
+            if (!f.open(QIODevice::WriteOnly) || f.write("x") != 1) return false;
+            f.close();
+            return true;
+        };
+        auto spin = [&](int ms) {
+            wait.restart();
+            while (wait.elapsed() < ms) app.processEvents(QEventLoop::AllEvents, 10);
+        };
+        resets = 0;
+        for (int i = 0; i < 5; ++i) { CHECK(touch(QString("a%1.txt").arg(i))); spin(40); }
+        spin(1500);
+        CHECK(resets == 1);
+        CHECK(watchPanel.model()->rowCount() == 5);
+        watchPanel.setAutoRefresh(false);
+        resets = 0;
+        CHECK(touch("off.txt"));
+        spin(1500);
+        CHECK(resets == 0);
+        CHECK(watchPanel.model()->rowCount() == 5);
+        watchPanel.setAutoRefresh(true);
+        // Back on: the change seen while off arrives once, not silently dropped.
+        CHECK(waitUntil([&] { return watchPanel.model()->rowCount() == 6; }));
+        // While a job owns the panels nothing reloads; one reload follows it.
+        resets = 0;
+        watchPanel.setRefreshPaused(true);
+        for (int i = 0; i < 5; ++i) { CHECK(touch(QString("b%1.txt").arg(i))); spin(40); }
+        spin(1500);
+        CHECK(resets == 0);
+        CHECK(watchPanel.model()->rowCount() == 6);
+        watchPanel.setRefreshPaused(false);
+        CHECK(waitUntil([&] { return resets == 1; }));
+        CHECK(watchPanel.model()->rowCount() == 11);
+        spin(800);
+        CHECK(resets == 1);
+    }
     for (const auto &lang : {QByteArray("ru"), QByteArray("en")}) {
         qputenv("SEZ7_LANG", lang);
         Sez7::I18n::install();

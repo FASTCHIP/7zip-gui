@@ -675,6 +675,12 @@ void MainWindow::jobEnded(){
         if(m_jobs||m_pending.isEmpty())return;
         auto next=m_pending.takeFirst();startJob(next.req,nullptr,false,next.row);
     });
+    // Watcher-driven reloads stay paused while the queue works; the last job
+    // hands them back, and a stale listing reloads once.
+    if(!m_jobs&&m_pending.isEmpty()){
+        m_left->setRefreshPaused(false);
+        m_right->setRefreshPaused(false);
+    }
 }
 bool MainWindow::chooseVolumeCopy(QJsonObject &req){
     const auto path=req.value("paths").toArray().at(0).toString();
@@ -774,6 +780,10 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
     auto *manager=single?new ProgressDlg(cli?this:QApplication::activeModalWidget(),true):m_manager;
     auto *dlg=queued?queued:manager->append(label);
     ++m_jobs;
+    // Long jobs write into the shown folder; reloading the listing per event
+    // would block the window instead of just showing progress.
+    m_left->setRefreshPaused(true);
+    m_right->setRefreshPaused(true);
     dlg->begin(proc);manager->recount();
     QTimer::singleShot(300,proc,[manager,proc]{
         if(proc->state()==QProcess::Running&&!manager->isVisible())manager->display();
