@@ -32,6 +32,7 @@
 #include "mainwindow.h"
 #include "panel.h"
 #include "progressdlg.h"
+#include "uitiming.h"
 
 namespace {
 qint64 statusKb(const char *key) {
@@ -139,6 +140,7 @@ int main(int argc, char **argv) {
     meter.start();
     last = clock.nsecsElapsed() / 1000000;
     const qint64 triggerAt = last;
+    Sez7Profile::clear();
 
     if (scenario == "list") {
         left->navigateTo(QDir(folder).filePath(name));
@@ -242,6 +244,8 @@ int main(int argc, char **argv) {
     out["status"] = status;
     out["started"] = started;
     out["stopped"] = stopped;
+    const QString profile = Sez7Profile::dump();
+    if (!profile.isEmpty()) out["ui_profile"] = profile;
     if (scenario == "extract") {
         qint64 bytes = 0;
         out["files"] = countFiles(folder, &bytes);

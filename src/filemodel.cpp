@@ -4,12 +4,14 @@
 #include <QLocale>
 #include "fileops.h"
 #include "filemodel.h"
+#include "uitiming.h"
 
 #include "backend.h"
 #include "settings.h"
 
 #include <QApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFont>
 #include <QQueue>
@@ -98,16 +100,35 @@ void DirModel::setUnsorted() {
 }
 
 void DirModel::load() {
+#ifdef SEZ7_PROFILE_UI
+    QElapsedTimer phaseTimer;
+    phaseTimer.start();
+    qint64 phaseMark = 0;
+    const auto lap = [&](const char *phase) {
+        const qint64 now = phaseTimer.elapsed();
+        Sez7Profile::add(phase, now - phaseMark);
+        phaseMark = now;
+    };
+#endif
     beginResetModel();
     m_entries.clear();
     if (!m_archive.isEmpty())
         loadArchive();
     else
         loadDirectory();
+#ifdef SEZ7_PROFILE_UI
+    lap("load.fill");
+#endif
     endResetModel();
+#ifdef SEZ7_PROFILE_UI
+    lap("load.view_reset");
+#endif
 
     if (m_sortColumn >= 0)
         sortBy(m_sortColumn, m_sortOrder);
+#ifdef SEZ7_PROFILE_UI
+    lap("load.sort");
+#endif
 
     qint64 total = 0;
     int dirs = 0;
@@ -124,6 +145,9 @@ void DirModel::load() {
                        .arg(tr("%n folders", "", dirs))
                        .arg(tr("%n files", "", files))
                        .arg(humanSize(total)));
+#ifdef SEZ7_PROFILE_UI
+    lap("load.info");
+#endif
 }
 
 void DirModel::loadDirectory() {
@@ -248,8 +272,21 @@ void DirModel::sortBy(int column, Qt::SortOrder order) {
     m_sortOrder = order;
 
     const bool rec = m_recursive;
+#ifdef SEZ7_PROFILE_UI
+    QElapsedTimer sortTimer;
+    sortTimer.start();
+    qint64 sortMark = 0;
+    const auto sortLap = [&](const char *phase) {
+        const qint64 now = sortTimer.elapsed();
+        Sez7Profile::add(phase, now - sortMark);
+        sortMark = now;
+    };
+#endif
     emit layoutAboutToBeChanged();
     const QModelIndexList before = persistentIndexList();
+#ifdef SEZ7_PROFILE_UI
+    sortLap("sort.persistent");
+#endif
     QVector<int> rows(m_entries.size());
     std::iota(rows.begin(), rows.end(), 0);
     std::stable_sort(rows.begin(), rows.end(),
@@ -300,10 +337,16 @@ void DirModel::sortBy(int column, Qt::SortOrder order) {
         sorted.append(m_entries.at(row));
     }
     m_entries.swap(sorted);
+#ifdef SEZ7_PROFILE_UI
+    sortLap("sort.compare");
+#endif
     QModelIndexList after;
     for (const auto &old : before) after.append(index(positions.at(old.row()), old.column()));
     changePersistentIndexList(before, after);
     emit layoutChanged();
+#ifdef SEZ7_PROFILE_UI
+    sortLap("sort.apply");
+#endif
 }
 
 void DirModel::sort(int column, Qt::SortOrder order) {

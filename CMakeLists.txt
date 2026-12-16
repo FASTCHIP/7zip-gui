@@ -140,6 +140,7 @@ install(FILES packaging/context-menu/7zip-parts.desktop packaging/context-menu/7
 
 endif()
 
+option(SEZ7_PROFILE_UI "Instrument GUI model update phases in test builds" OFF)
 option(BUILD_TESTING "Build regression tests" OFF)
 if(BUILD_TESTING)
     enable_testing()
@@ -160,6 +161,12 @@ if(BUILD_TESTING)
     target_compile_definitions(responsiveness PRIVATE SEZ7_TEST_HOOKS)
     target_include_directories(responsiveness PRIVATE src)
     target_link_libraries(responsiveness PRIVATE Qt5::Widgets sez7desktop)
+    if(SEZ7_PROFILE_UI)
+        # Diagnostics stay in test builds only; the release package has none.
+        target_compile_definitions(7zip-gui PRIVATE SEZ7_PROFILE_UI)
+        target_compile_definitions(regression PRIVATE SEZ7_PROFILE_UI)
+        target_compile_definitions(responsiveness PRIVATE SEZ7_PROFILE_UI)
+    endif()
     add_test(NAME operations COMMAND regression)
     set_tests_properties(operations PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 95)
     add_test(NAME jobs COMMAND python3 -B ${CMAKE_SOURCE_DIR}/tests/jobs.py $<TARGET_FILE:worker>)
