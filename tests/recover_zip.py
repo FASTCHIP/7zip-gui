@@ -1,5 +1,5 @@
 """Structural ZIP recovery: rebuild a lost central directory, never touch the source."""
-import hashlib, json, os, struct, subprocess as sp, sys, tempfile, zlib, zipfile
+import hashlib, json, mmap, os, shutil, struct, subprocess as sp, sys, tempfile, zlib, zipfile
 from pathlib import Path
 exe=Path(sys.argv[1]).resolve()
 
@@ -32,6 +32,105 @@ def stamp(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 def truncate(path,keep):Path(path).write_bytes(Path(path).read_bytes()[:keep])
 def records_only(path):
     with zipfile.ZipFile(path) as z:return z.start_dir
+
+def digest_of(path):
+    h=hashlib.sha256()
+    with open(path,'rb') as f:
+        for chunk in iter(lambda:f.read(1<<20),b''):h.update(chunk)
+    return h.hexdigest()
+
+Z32=0xFFFFFFFF
+def extra64(blob):
+    """The 0x0001 field as a list of 8-byte values, in format order."""
+    pos,out=0,None
+    while pos+4<=len(blob):
+        fid,flen=struct.unpack_from('<HH',blob,pos);pos+=4
+        assert pos+flen<=len(blob),'extra field truncated'
+        if fid==1:
+            assert out is None,'duplicated zip64 field'
+            assert flen%8==0,'zip64 field length'
+            out=[struct.unpack_from('<Q',blob,pos+i)[0] for i in range(0,flen,8)]
+        pos+=flen
+    assert pos==len(blob),('extra field length',pos,len(blob))
+    return out
+
+def structure(path):
+    """Read the rebuilt copy on its own terms.
+
+    The end record, the directory and every local header are parsed with a
+    memory map, so member sizes and directory offsets are derived from separate
+    fields: a plausible size cannot hide a wrong offset, and the records must
+    tile the file from byte zero with no gap, overlap or trailing slack.
+    """
+    with open(path,'rb') as f:
+        size=os.fstat(f.fileno()).st_size
+        mm=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ)
+        try:
+            assert size>=22,'copy too small'
+            eocd=None
+            for at in range(size-22,max(-1,size-22-0xFFFF)-1,-1):
+                if mm[at:at+4]==b'PK\x05\x06' and at+22+struct.unpack_from('<H',mm,at+20)[0]==size:
+                    eocd=at;break
+            assert eocd is not None,'no end record'
+            count,cdsize,cdoff=struct.unpack_from('<HII',mm,eocd+10)
+            zip64=False
+            if eocd>=20 and mm[eocd-20:eocd-16]==b'PK\x06\x07':
+                locator=eocd-20
+                e64=struct.unpack_from('<Q',mm,locator+8)[0]
+                assert struct.unpack_from('<I',mm,locator+16)[0]==1,'locator disks'
+                assert mm[e64:e64+4]==b'PK\x06\x06',('no EOCD64 at',e64)
+                assert e64+12+struct.unpack_from('<Q',mm,e64+4)[0]==locator,'EOCD64 length'
+                assert count==0xFFFF and cdsize==Z32 and cdoff==Z32,('classic end not sentinel',count,cdsize,cdoff)
+                count=struct.unpack_from('<Q',mm,e64+32)[0]
+                cdsize=struct.unpack_from('<Q',mm,e64+40)[0]
+                cdoff=struct.unpack_from('<Q',mm,e64+48)[0]
+                assert struct.unpack_from('<Q',mm,e64+24)[0]==count,'EOCD64 counts'
+                zip64=True
+            pos,seen,entries=cdoff,0,[]
+            while pos+46<=cdoff+cdsize:
+                assert mm[pos:pos+4]==b'PK\x01\x02',('directory record',pos,mm[pos:pos+4])
+                (vmade,vneed,flags,method,time,date,crc,csize,usize,nlen,xlen,clen,
+                 dstart,iattr,eattr,off)=struct.unpack_from('<HHHHHHIIIHHHHHII',mm,pos+4)
+                name=mm[pos+46:pos+46+nlen]
+                blob=mm[pos+46+nlen:pos+46+nlen+xlen]
+                assert pos+46+nlen+xlen+clen<=cdoff+cdsize,('record overruns directory',name)
+                ex=extra64(blob) or []
+                idx=0
+                if usize==Z32:usize=ex[idx];idx+=1
+                if csize==Z32:csize=ex[idx];idx+=1
+                if off==Z32:off=ex[idx];idx+=1
+                assert idx==len(ex),('unused zip64 values',name)
+                entries.append(dict(name=name,flags=flags,method=method,time=time,date=date,
+                                    crc=crc,size=usize,packed=csize,offset=off,version=vneed))
+                pos+=46+nlen+xlen+clen;seen+=1
+            assert seen==count,('record count',seen,count)
+            assert pos==cdoff+cdsize,('directory length',pos,cdoff+cdsize)
+            spans=[]
+            for e in entries:
+                off=e['offset']
+                assert mm[off:off+4]==b'PK\x03\x04',('local header',e['name'],off)
+                (lver,lflags,method,time,date,crc,lpacked,lsize,lnlen,lxlen)=struct.unpack_from('<HHHHHIIIHH',mm,off+4)
+                assert mm[off+30:off+30+lnlen]==e['name'],('local name',e['name'])
+                assert (lflags,method,time,date,crc)==(e['flags'],e['method'],e['time'],e['date'],e['crc']),('local fields',e['name'])
+                lex=extra64(mm[off+30+lnlen:off+30+lnlen+lxlen]) or []
+                idx=0
+                if lsize==Z32:lsize=lex[idx];idx+=1
+                if lpacked==Z32:lpacked=lex[idx];idx+=1
+                assert idx==len(lex),('unused local zip64 values',e['name'])
+                assert (lsize,lpacked)==(e['size'],e['packed']),('size mismatch',e['name'],lsize,e['size'],lpacked,e['packed'])
+                spans.append((off,off+30+lnlen+lxlen+e['packed']))
+            spans.sort()
+            assert spans[0][0]==0,('first member offset',spans[0])
+            for (a1,b1),(a2,b2) in zip(spans,spans[1:]):assert b1==a2,('gap or overlap',b1,a2)
+            assert spans[-1][1]==cdoff,('directory offset',spans[-1][1],cdoff)
+            return dict(size=size,zip64=zip64,count=count,entries=entries,directory=(cdoff,cdsize))
+        finally:mm.close()
+
+def check_copy(path,names):
+    info=structure(path)
+    got=[e['name'] for e in info['entries']]
+    assert got==[n.encode() if isinstance(n,str) else n for n in names],got
+    return info
 
 def local(name,data=b'',method=0,flags=0,crc=None,packed=None,size=None,extra=b''):
     raw=name.encode() if isinstance(name,str) else name
@@ -82,6 +181,8 @@ with tempfile.TemporaryDirectory() as tmp:
         for name,data in members:
             if not name.endswith('/'):assert z.read(name)==data,name
     assert not list(dest.glob('.7zip-recover-*'))
+    info=check_copy(output,[n for n,_ in members])
+    assert not info['zip64'] and info['count']==len(members),info
     print('RECOVER OK: stored, deflated, UTF-8, empty file and empty directory')
     call(output,dest=str(dest),name='again.zip',expect='format')
     call(source,dest=str(dest),name='cancel.zip',ack=False,expect='cancel')
@@ -166,6 +267,10 @@ with tempfile.TemporaryDirectory() as tmp:
     at=struct.unpack_from('<Q',blob,eocd-20+8)[0]
     assert blob[at:at+4]==b'PK\x06\x06',at
     assert struct.unpack_from('<QQ',blob,at+24)==(3,3)
+    info=check_copy(dest/'z64-out.zip',['big.txt','raw.bin','part.bin'])
+    assert info['zip64'] and info['directory'][0]+info['directory'][1]==at,('directory',info['directory'],at)
+    assert [e['size'] for e in info['entries']]==[len(text),256,7],info['entries']
+    assert [e['packed'] for e in info['entries']]==[len(payload),256,7],info['entries']
     call(dest/'z64-out.zip',dest=str(dest),name='z64-again.zip',expect='format')
     print('RECOVER OK: zip64 sizes kept, directory rebuilt with an EOCD64 tail')
 
@@ -242,4 +347,53 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not (dest/'stale-out.zip').exists()
     assert not list(dest.glob('.7zip-recover-*'))
     print('RECOVER OK: stale source refused, no staging left behind')
+
+    # A real 4 GiB source, not a sparse file: a stored member above the 32-bit
+    # size slot needs zip64 sizes in its own header, and the record that follows
+    # it needs a zip64 directory offset. Both halves of the layout therefore
+    # travel through actual bytes. RECOVER_BIG=1 turns this run on; it needs about
+    # three times the member size free and is kept out of the default suite.
+    if os.environ.get('RECOVER_BIG')!='1':
+        print('RECOVER LARGE: not requested (set RECOVER_BIG=1 for the 4 GiB copy)')
+    else:
+        with tempfile.TemporaryDirectory() as bigtmp:
+            bigroot=Path(bigtmp)
+            member=4*(1<<30)+(4<<20)
+            assert shutil.disk_usage(bigroot).free>member*3,('free space',shutil.disk_usage(bigroot).free,member*3)
+            big=bigroot/'large.zip';dest64=bigroot/'out';dest64.mkdir()
+            name=b'big/stored.bin'
+            extra=b'\x01\x00\x10\x00'+struct.pack('<QQ',member,member)
+            head=struct.pack('<IHHHHHIIIHH',0x04034b50,45,0,0,0,0x21,0,Z32,Z32,len(name),len(extra))+name+extra
+            digest=hashlib.sha256();crc=0;left=member;block=0;step=8<<20
+            with open(big,'wb') as f:
+                f.write(head)
+                while left:
+                    take=min(step,left)
+                    chunk=(block.to_bytes(8,'little')*((take+7)//8))[:take]
+                    f.write(chunk);digest.update(chunk);crc=zlib.crc32(chunk,crc)
+                    left-=take;block+=1
+                f.seek(14);f.write(struct.pack('<I',crc&0xFFFFFFFF))
+                f.seek(0,2)
+                f.write(local(b'tail.txt',b'after the divide'))
+            assert big.stat().st_size>Z32+56,big.stat().st_size
+            before=digest_of(big)
+            result=call(big,dest=str(dest64),name='large-out.zip')
+            assert result['recovered']==2,result
+            assert digest_of(big)==before,'source modified'
+            copy=dest64/'large-out.zip'
+            info=check_copy(copy,[name,b'tail.txt'])
+            assert info['zip64'] and info['entries'][0]['size']==member,info['entries'][0]
+            assert info['entries'][1]['offset']>Z32,info['entries'][1]
+            assert (copy.stat().st_mode&0o777)==0o600
+            assert copy.stat().st_size>Z32,'copy is not large'
+            with zipfile.ZipFile(copy) as z:
+                assert z.namelist()==[name.decode(),'tail.txt']
+                assert z.read('tail.txt')==b'after the divide'
+                got=0;h=hashlib.sha256()
+                with z.open(name.decode()) as stream:
+                    for chunk in iter(lambda:stream.read(1<<20),b''):h.update(chunk);got+=len(chunk)
+                assert got==member and h.hexdigest()==digest.hexdigest(),('payload mismatch',got)
+                assert z.testzip() is None
+            assert not list(dest64.glob('.7zip-recover-*'))
+            print('RECOVER LARGE OK: 4 GiB stored member, zip64 sizes and offset, payload verified')
 print('RECOVER ZIP OK')

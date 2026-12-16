@@ -13,15 +13,18 @@
 // sentinel; that field is parsed strictly. Member names are ASCII or UTF-8 with
 // the UTF-8 flag. A copy of a source that used zip64 sizes keeps a zip64
 // directory: the sizes travel in the extra field and an EOCD64 record with its
-// locator follows the central directory. Refused: encryption, data descriptors,
-// other methods, unsafe, duplicated or legacy-coded names, sizes over the
-// 4 GiB-256 payload ceiling of this release, an archive whose central directory
-// still parses (ZIP32 or ZIP64 tail), and anything that does not start with a
-// local record at byte zero.
+// locator follows the central directory. A member whose size or packed size does
+// not fit its 32-bit slot is written with zip64 sizes, and a member placed past
+// 4 GiB-1 carries a zip64 directory offset, so a large source is recovered, not
+// refused. Refused: encryption, data descriptors, other methods, unsafe,
+// duplicated or legacy-coded names, an archive whose central directory still
+// parses (ZIP32 or ZIP64 tail), and anything that does not start with a local
+// record at byte zero.
 //
-// Limits: <= 50000 records, <= 16 GiB declared and packed payload, <= 4 GiB-256
-// of output, free space checked first. Only the zip64 size field is regenerated;
-// other member extra fields are not carried over, the DOS timestamp is kept.
+// Limits: <= 50000 records, <= 16 GiB declared and packed payload, <= 16 GiB of
+// output, free space checked first. Only the zip64 size and offset fields are
+// regenerated; other member extra fields are not carried over, the DOS timestamp
+// is kept.
 
 struct ZipRecord {
     Str name;          // legal path without the trailing slash
@@ -67,6 +70,30 @@ static QByteArray zip64Extra(const ZipRecord &item) {
     zipPutQword(extra, 4, quint64(item.size));
     zipPutQword(extra, 12, quint64(item.packed));
     return extra;
+}
+// The central entry carries the same field, and when the member starts past
+// 4 GiB-1 its offset joins the same 0x0001 field after the sizes: exactly one
+// such field per extra area, values only for the slots that hold a sentinel.
+static QByteArray zipCentralExtra(const ZipRecord &item, qint64 at) {
+    const bool wide = item.zip64 || at >= 0xFFFFFFFFLL;
+    QByteArray extra;
+    if (!wide)
+        return extra;
+    QByteArray body;
+    if (item.zip64) {
+        body.resize(16);
+        zipPutQword(body, 0, quint64(item.size));
+        zipPutQword(body, 8, quint64(item.packed));
+    }
+    if (at >= 0xFFFFFFFFLL) {
+        const int base = body.size();
+        body.resize(base + 8);
+        zipPutQword(body, base, quint64(at));
+    }
+    extra.resize(4);
+    zipPutWord(extra, 0, 0x0001);
+    zipPutWord(extra, 2, quint16(body.size()));
+    return extra + body;
 }
 // Independent CRC-32 for stored members: the engine checks the rest.
 static quint32 zipCrc(quint32 crc, const char *data, int size) {
@@ -278,22 +305,30 @@ Obj recoverZip(const Str &file, const Obj &r) {
         check(zipDword(zipRead(in,offset,4).constData())==0x02014b50u,"truncated");
         check(!zipCentralValid(in,offset,length,records),"format");
     }
-    // A source that used zip64 sizes keeps a zip64 directory in the copy: the
-    // 32-bit fields stay valid while an EOCD64 record carries the counts and the
-    // directory location, so members above 4 GiB would still be addressable.
-    bool zip64 = false;
-    qint64 outSize = 22;
-    for (const auto &item : records){
-        check(item.method!=0 || item.packed==item.size,"verify");
-        // The rebuilt directory is ZIP32 or ZIP64: every field must fit its slot.
-        check(item.packed < 0xFFFFFFFFLL && item.size < 0xFFFFFFFFLL,"limit");
-        zip64 = zip64 || item.zip64;
-        outSize += 30 + qint64(item.raw.size()) + item.packed + 46 + qint64(item.raw.size()) +
-                   (item.zip64 ? 2 * qint64(zip64Extra(item).size()) : 0);
+    // Lay out the copy before writing anything. A member whose size or packed
+    // size no longer fits its 32-bit slot is written with zip64 sizes in both its
+    // own header and its directory entry; a member that starts past 4 GiB-1 needs
+    // its offset in the directory extra field. All of it is 64-bit arithmetic with
+    // an explicit ceiling, so a large source is recovered instead of refused.
+    QVector<qint64> placed;
+    placed.reserve(records.size());
+    qint64 placedAt = 0, directorySize = 0;
+    for (auto &item : records) {
+        check(item.method != 0 || item.packed == item.size, "verify");
+        item.zip64 = item.zip64 || item.packed >= 0xFFFFFFFFLL || item.size >= 0xFFFFFFFFLL;
+        const qint64 localExtra = item.zip64 ? 20 : 0;
+        const qint64 centralExtra = qint64(zipCentralExtra(item, placedAt).size());
+        placed.append(placedAt);
+        placedAt += 30 + qint64(item.raw.size()) + localExtra + item.packed;
+        check(placedAt > 0 && placedAt <= maxBytes, "limit");
+        directorySize += 46 + qint64(item.raw.size()) + centralExtra;
     }
-    if (zip64)
-        outSize += 56 + 20;
-    check(outSize <= 0xFFFFFF00LL, "limit");
+    bool zip64 = placedAt >= 0xFFFFFFFFLL || directorySize >= 0xFFFFFFFFLL ||
+                 records.size() >= 0xFFFF;
+    for (const auto &item : records)
+        zip64 = zip64 || item.zip64;
+    const qint64 outSize = placedAt + directorySize + 22 + (zip64 ? 76 : 0);
+    check(outSize > 0 && outSize <= maxBytes, "limit");
     ensureSpace(folder, outSize);
 
     MarkedDir tmp(folder + "/.7zip-recover-XXXXXX");
@@ -303,9 +338,12 @@ Obj recoverZip(const Str &file, const Obj &r) {
     check(out.open(QIODevice::NewOnly | QIODevice::WriteOnly), "readonly");
     QByteArray directory;
     Meter meter{outSize};
-    for (const auto &item : records) {
-        const qint64 start = out.pos();
+    for (int i = 0; i < records.size(); ++i) {
+        const auto &item = records.at(i);
+        const qint64 start = placed.at(i);
+        check(out.pos() == start, "io");
         const QByteArray extra = zip64Extra(item);
+        const QByteArray central = zipCentralExtra(item, start);
         QByteArray head(30, '\0');
         zipPutDword(head, 0, 0x04034b50u);
         zipPutWord(head, 4, zip64 ? 45 : 20);
@@ -347,13 +385,14 @@ Obj recoverZip(const Str &file, const Obj &r) {
         zipPutDword(entry, 20, item.zip64 ? 0xFFFFFFFFu : quint32(item.packed));
         zipPutDword(entry, 24, item.zip64 ? 0xFFFFFFFFu : quint32(item.size));
         zipPutWord(entry, 28, quint16(item.raw.size()));
-        zipPutWord(entry, 30, quint16(extra.size()));
+        zipPutWord(entry, 30, quint16(central.size()));
         zipPutDword(entry, 38, item.folder ? 0x10u : 0u);
-        zipPutDword(entry, 42, quint32(start));
+        zipPutDword(entry, 42, start >= 0xFFFFFFFFLL ? 0xFFFFFFFFu : quint32(start));
         directory += entry;
         directory += item.raw;
-        directory += extra;
+        directory += central;
     }
+    check(directory.size() == directorySize, "io");
     const qint64 directoryAt = out.pos();
     check(out.write(directory) == directory.size(), "io");
     const qint64 directoryEnd = out.pos();
