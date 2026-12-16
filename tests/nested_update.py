@@ -3,7 +3,7 @@
 Run with: python3 tests/nested_update.py /abs/path/to/worker
 Synthetic files only; the outer archive is verified independently of worker codes.
 """
-import base64, json, os, secrets, shutil, subprocess as sp, sys, tempfile, zipfile
+import base64, hashlib, json, os, secrets, shutil, subprocess as sp, sys, tempfile, zipfile
 from pathlib import Path
 
 worker = Path(sys.argv[1]).resolve()
@@ -49,9 +49,9 @@ def call(archive, chain, expect=None, ack=True, hook=None, **args):
         p.stderr = None
     assert len(staged) <= 1, ('more than one commit barrier', staged)
     if expect:
-        assert rc == 1 and event.get('error') in expect.split(), (expect, event, args, chain, LAST_STDERR[:400])
+        assert rc == 1 and event.get('error') in expect.split(), (expect, rc, event.get('error'), chain)
     else:
-        assert rc == 0 and event.get('done') and len(staged) == 1, (event, staged, args, chain, LAST_STDERR[:400])
+        assert rc == 0 and event.get('done') and len(staged) == 1, (rc, event.get('error'), len(staged), chain)
     return event
 
 
@@ -389,7 +389,8 @@ with tempfile.TemporaryDirectory() as tmp:
                    input=b'\n', capture_output=True, timeout=120)
         return p.returncode != 0
 
-    def encrypted_chain(tag, secure_outer, secure_mid, secure_inner):
+    def encrypted_chain(tag, secure_outer, secure_mid, secure_inner, keys=None):
+        outer_key, mid_key, inner_key = keys if keys is not None else (secret,) * 3
         stage = root / ('enc-' + tag)
         stage.mkdir()
         (stage / 'report.txt').write_bytes(b'secure-old')
@@ -399,12 +400,12 @@ with tempfile.TemporaryDirectory() as tmp:
         if secure_inner:
             inner_args[5:5] = ['-p', '-mem=AES256']
         sp.run(inner_args, cwd=stage, check=True, timeout=120,
-               input=(secret + '\n').encode() if secure_inner else b'')
+               input=(inner_key + '\n').encode() if secure_inner else b'')
         mid_args = [cli, '-bso0', '-bsp0', 'a', '-t7z', '--', 'mid.7z', 'inner.zip', 'other.txt']
         if secure_mid:
             mid_args[5:5] = ['-p', '-mhe=on']
         sp.run(mid_args, cwd=stage, check=True, timeout=120,
-               input=(secret + '\n').encode() if secure_mid else b'')
+               input=(mid_key + '\n').encode() if secure_mid else b'')
         outer_dir = root / ('out-' + tag)
         outer_dir.mkdir()
         outer = outer_dir / 'outer.zip'
@@ -413,7 +414,7 @@ with tempfile.TemporaryDirectory() as tmp:
             (outer_dir / 'top.txt').write_bytes(b'top')
             sp.run([cli, '-bso0', '-bsp0', 'a', '-tzip', '-p', '-mem=AES256', '--',
                     'outer.zip', 'mid.7z', 'top.txt'], cwd=outer_dir, check=True, timeout=120,
-                   input=(secret + '\n').encode())
+                   input=(outer_key + '\n').encode())
         else:
             with zipfile.ZipFile(outer, 'w', zipfile.ZIP_STORED) as z:
                 z.writestr('mid.7z', (stage / 'mid.7z').read_bytes())
@@ -509,5 +510,61 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not leftovers(outer.parent) and not leftovers(root)
     assert member_pw(inner, 'renamed.txt', secret) == b'secure-old'
     print('NESTED SECURE OK: fully encrypted chain, every level still protects its data')
+
+    # 6e. Validate independent keys and a plaintext middle before testing a failed edit.
+    def distinct_fixture(tag, protect_middle):
+        keys = (secrets.token_hex(16), secrets.token_hex(16) if protect_middle else '', secrets.token_hex(16))
+        outer, chain, stage = encrypted_chain(tag, True, protect_middle, True, keys)
+        digest = hashlib.sha256(outer.read_bytes()).digest()
+        assert zip_secure(outer) and locked(stage / 'mid.7z') == protect_middle
+        assert member_pw(outer, 'mid.7z', keys[0]) == (stage / 'mid.7z').read_bytes()
+        inner = stage / 'inner.zip'
+        assert zip_secure(inner) and member_pw(stage / 'mid.7z', 'inner.zip', keys[1]) == inner.read_bytes()
+        assert member_pw(inner, 'report.txt', keys[2]) == b'secure-old'
+        assert member_pw(inner, 'keep.bin', keys[2]) == b'K' * 513
+        assert hashlib.sha256(outer.read_bytes()).digest() == digest
+        return outer, chain, keys, digest
+
+    for protected_mid in (True, False):
+        outer, chain, keys, before = distinct_fixture('distinct-' + str(protected_mid), protected_mid)
+        rev = info(outer, password=keys[0])['revision']
+        call(outer, chain, revision=rev, action='edit', members=['report.txt'], body=data(b'not-committed'),
+             password=keys[0], protected=True, expect='password backend readonly', ack=False)
+        assert hashlib.sha256(outer.read_bytes()).digest() == before
+        assert not leftovers(outer.parent) and not leftovers(root)
+        print('NESTED SECURE OK: outer key alone refused; protected middle:', protected_mid)
+
+        # The same chain edited with one key per level: the inner layer only opens
+        # with its own key, and every layer must keep the encryption it had.
+        def barrier(n):
+            assert n == 1, n
+            assert hashlib.sha256(outer.read_bytes()).digest() == before, 'outer replaced before the barrier'
+
+        rev_before = info(outer, password=keys[0])['revision']
+        result = call(outer, chain, revision=rev_before, action='edit',
+                      members=['report.txt'], body=data(b'split-new'), passwords=list(keys), hook=barrier)
+        assert result['revision'] != rev_before
+        assert outer.stat().st_mode & 0o777 == 0o640
+        assert not leftovers(outer.parent) and not leftovers(root)
+        assert zip_secure(outer), 'outer ZIP lost encryption'
+        mid = root / ('split-mid-{}.7z'.format(protected_mid))
+        mid.write_bytes(member_pw(outer, 'mid.7z', keys[0]))
+        assert locked(mid) == protected_mid, 'middle layer changed its encryption'
+        inner = root / ('split-inner-{}.zip'.format(protected_mid))
+        inner.write_bytes(member_pw(mid, 'inner.zip', keys[1]))
+        assert zip_secure(inner), 'innermost ZIP lost encryption'
+        assert member_pw(inner, 'report.txt', keys[2]) == b'split-new'
+        assert member_pw(inner, 'keep.bin', keys[2]) == b'K' * 513
+        assert member_pw(mid, 'other.txt', keys[1]) == b'other'
+        edited = hashlib.sha256(outer.read_bytes()).digest()
+        assert edited != before
+        # A wrong key on the innermost level is refused and the outer stays intact.
+        bad = list(keys)
+        bad[2] = 'bad-' + secrets.token_hex(8)
+        call(outer, chain, expect='password', revision=result['revision'], action='edit',
+             members=['report.txt'], body=data(b'x'), passwords=bad)
+        assert hashlib.sha256(outer.read_bytes()).digest() == edited
+        assert not leftovers(outer.parent) and not leftovers(root)
+        print('NESTED SECURE OK: per-level keys edit, wrong inner key refused; protected middle:', protected_mid)
 
 print('NESTED ALL OK: recursive bottom-up edits, safety barriers, read-only cases')

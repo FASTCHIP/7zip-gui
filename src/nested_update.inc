@@ -2,8 +2,11 @@
 // Nested single-volume 7z/ZIP chains (1..3 levels) are edited bottom-up on
 // private copies. Only the last call touches the real outer file, and that
 // call carries the single ready/commit barrier.
-// Every layer may be encrypted with the one password supplied in the request.
-// The password reaches only the engine's stdin and is never stored.
+// Every layer may be encrypted with its own password. The request carries
+// either the legacy single password (one secret for every encrypted level) or
+// one positional key per level, level 0 being the outer file. Keys reach only
+// the engine's stdin and are never stored, logged or put into an argument list.
+#include "nested_keys.h"
 
 // An archive is "secured" here when every payload entry is encrypted, which is
 // exactly the shape inventory() can verify again after a rewrap.
@@ -46,6 +49,27 @@ void nestedVolumes(const Str &file) {
     }
 }
 
+// The engine reports a wrong AES key on ZIP payload as a generic failure, so a
+// failed edit of an encrypted innermost layer is re-diagnosed on its smallest
+// protected member: if the supplied key cannot reproduce it, the key is wrong.
+// The probe is bounded and reads from the untouched private copy only.
+static bool innerKeyWorks(Archive &layer, const Str &key) {
+    const Entry *probe = nullptr;
+    for (const auto &e : layer.entries)
+        if (!e.folder && e.encrypted && e.size > 0 && e.size <= (1 << 20) &&
+            (probe == nullptr || e.size < probe->size))
+            probe = &e;
+    if (probe == nullptr)
+        return true; // nothing small enough to judge without a full pass
+    QByteArray bytes;
+    try {
+        layer.unpack(key, {}, List{probe->path}, 1 << 20, 50000, &bytes);
+    } catch (const char *) {
+        return false;
+    }
+    return true;
+}
+
 Obj changeNested(const Str &file, const Obj &r) {
     const QFileInfo original(file);
     const Str type = original.suffix().toLower();
@@ -58,11 +82,6 @@ Obj changeNested(const Str &file, const Obj &r) {
           "readonly");
     // Dispatch is coordinator-only: no internal switch may arrive from worker JSON.
     check(!r.contains("internal") && !r.contains("child") && !r.contains("replacement"), "readonly");
-    const Str pw = r["password"].toString();
-    check((pw.isEmpty() && !r["protected"].toBool()) || (!pw.isEmpty() && r["protected"].toBool()),
-          "readonly");
-    check(!pw.contains('\r') && !pw.contains('\n') && !pw.contains(QChar(0)) && pw.toUtf8().size() <= 1024,
-          "password");
     const Str action = r["action"].toString();
     check(List{"rename", "delete", "create", "mkdir", "edit", "add"}.contains(action), "format");
     const List chain = strings(r["chain"]);
@@ -72,6 +91,35 @@ Obj changeNested(const Str &file, const Obj &r) {
         const Str suffix = QFileInfo(member).suffix().toLower();
         check(suffix == "7z" || suffix == "zip", "readonly");
     }
+    // One key per level. Level 0 is the outer file itself and the last level is
+    // the archive the user edits, matching the order of the chain. The legacy
+    // single password still covers every encrypted level; positional keys must
+    // cover the chain exactly and are never mixed with the legacy form.
+    nestedkeys::Request keyRequest;
+    keyRequest.levels = std::size_t(chain.size()) + 1;
+    if (r.contains("password")) {
+        keyRequest.hasPassword = true;
+        keyRequest.password = r["password"].toString().toUtf8().toStdString();
+    }
+    if (r.contains("protected")) {
+        keyRequest.hasProtected = true;
+        keyRequest.protectedFlag = r["protected"].toBool();
+    }
+    if (r.contains("passwords")) {
+        check(r["passwords"].isArray(), "readonly");
+        keyRequest.hasPasswords = true;
+        for (const auto &value : r["passwords"].toArray()) {
+            check(value.isString(), "readonly");
+            keyRequest.passwords.push_back(value.toString().toUtf8().toStdString());
+        }
+    }
+    const nestedkeys::Plan keys = nestedkeys::plan(keyRequest);
+    check(keys.code != nestedkeys::Code::limit, "limit");
+    check(keys.code != nestedkeys::Code::format, "readonly");
+    check(keys.code != nestedkeys::Code::password, "password");
+    const auto keyAt = [&keys](std::size_t level) {
+        return Str::fromUtf8(QByteArray::fromStdString(keys.keys.at(level)));
+    };
     check(!outerRev.isEmpty() && revision(file) == outerRev, "changed");
     nestedVolumes(file);
     const Str parentPath = updateParent(file,r);
@@ -94,12 +142,12 @@ Obj changeNested(const Str &file, const Obj &r) {
     // Descend read-only: one private directory per level, only the named member.
     Str container = file;
     List layers;
-    QVector<bool> secured; // per opened container: wholly encrypted payload
-    bool innerSecured = false;
+    QVector<bool> locked; // per level: wholly encrypted by that level's own table
     for (int depth = 0; depth < chain.size(); ++depth) {
         const Str member = chain.at(depth);
+        const Str key = keyAt(std::size_t(depth));
         Archive layer;
-        layer.open(container, pw, 50000);
+        layer.open(container, key, 50000);
         const Entry *hit = nullptr;
         for (const auto &e : layer.entries)
             if (e.path == member) {
@@ -108,16 +156,16 @@ Obj changeNested(const Str &file, const Obj &r) {
             }
         check(hit != nullptr && !hit->folder, "changed");
         check(!hit->link && hit->size >= 0, "readonly");
-        // An encrypted layer is opened only with an explicit password.
-        check(!hit->encrypted || !pw.isEmpty(), "password");
-        innerSecured = hit->encrypted;
-        secured.append(!pw.isEmpty() && securedLayer(layer));
+        // An encrypted layer is opened only with the key of that very level.
+        check(!hit->encrypted || !key.isEmpty(), "password");
+        check(!securedLayer(layer) || !key.isEmpty(), "password");
+        locked.append(securedLayer(layer));
         const qint64 size = hit->size;
         const Str folder = session.path() + Str("/level-%1").arg(depth);
         check(QDir().mkdir(folder), "io");
         const qint64 room = qMin(budget, QStorageInfo(folder).bytesAvailable() - (64LL << 20));
         check(size <= room, "limit");
-        layer.unpack(pw, folder, List{member}, room, 50000);
+        layer.unpack(key, folder, List{member}, room, 50000);
         budget -= size;
         const QFileInfo info(folder + "/" + member);
         const Str real = info.canonicalFilePath();
@@ -130,26 +178,51 @@ Obj changeNested(const Str &file, const Obj &r) {
         layers.append(real);
         container = real;
     }
-    // A password that opens nothing is refused instead of being silently dropped.
-    bool anySecured = innerSecured;
-    for (bool flag : secured)
-        anySecured = anySecured || flag;
-    check(pw.isEmpty() || anySecured, "readonly");
+    // The innermost layer is inspected on its own entry table: the encrypted
+    // flag of the member that carried it says nothing about its real shape.
+    bool innerAnyEncrypted = false;
+    const Str innerKey = keyAt(std::size_t(chain.size()));
+    Archive inner;
+    inner.open(container, innerKey, 50000);
+    for (const auto &e : inner.entries) {
+        check(!e.link && e.size >= 0, "readonly");
+        innerAnyEncrypted = innerAnyEncrypted || (!e.folder && e.encrypted);
+    }
+    locked.append(securedLayer(inner));
+    check(!innerAnyEncrypted || !innerKey.isEmpty(), "password");
+    // A key that opens nothing and a level left without a key are both refused
+    // instead of being dropped or guessed.
+    const nestedkeys::Plan audited = nestedkeys::audit(keys, std::vector<bool>(locked.begin(), locked.end()));
+    check(audited.code != nestedkeys::Code::password, "password");
+    check(audited.code != nestedkeys::Code::format, "readonly");
     Obj request = r;
     request.remove("chain");
     request.remove("workspace");
+    request.remove("passwords");
     request["revision"] = revision(container);
-    // A plain innermost layer must not inherit the password: inventory() then
-    // requires every entry to be encrypted, which a plain archive is not.
-    if (!innerSecured) {
-        request.remove("password");
-        request.remove("protected");
+    request.remove("password");
+    request.remove("protected");
+    // A plain innermost layer must not inherit a key: inventory() then requires
+    // every entry to be encrypted, which a plain archive is not.
+    if (locked.last()) {
+        request["password"] = innerKey;
+        request["protected"] = true;
     }
-    const Obj edited = changeArchive(container, request, true, false, nullptr, false, true);
+    Obj edited;
+    try {
+        edited = changeArchive(container, request, true, false, nullptr, false, true);
+    } catch (const char *why) {
+        // A generic engine failure on an encrypted layer with a supplied key is
+        // only reported as a wrong key when a small protected member proves it.
+        if (qstrcmp(why, "backend") == 0 && locked.last() && !innerKeyWorks(inner, innerKey))
+            check(false, "password");
+        throw;
+    }
     const QJsonValue items = edited.value("items"), summary = edited.value("summary");
     inputs.remove(container);
     check(remember(container), "changed");
     // Rewrap bottom-up: every intermediate archive is private, so no barrier is due.
+    // Each level is sealed again with its own key only if it was encrypted before.
     Str child = container;
     for (int depth = chain.size() - 1; depth >= 1; --depth) {
         const Str parent = layers.at(depth - 1);
@@ -157,8 +230,8 @@ Obj changeNested(const Str &file, const Obj &r) {
                    {"members", Arr{chain.at(depth)}},
                    {"replacement", child},
                    {"revision", revision(parent)}};
-        if (secured.at(depth)) {
-            rewrap["password"] = pw;
+        if (locked.at(depth)) {
+            rewrap["password"] = keyAt(std::size_t(depth));
             rewrap["protected"] = true;
         }
         changeArchive(parent, rewrap, true, true, nullptr, false, true);
@@ -171,8 +244,8 @@ Obj changeNested(const Str &file, const Obj &r) {
               {"members", Arr{chain.first()}},
               {"replacement", child},
               {"revision", outerRev}};
-    if (secured.at(0)) {
-        outer["password"] = pw;
+    if (locked.at(0)) {
+        outer["password"] = keyAt(0);
         outer["protected"] = true;
     }
     if (r.contains("workspace"))
