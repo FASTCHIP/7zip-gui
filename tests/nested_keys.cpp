@@ -173,6 +173,58 @@ int main() {
         expect("rewrap plain chain no key", none.code == Code::ok && none.keys == std::vector<std::string>(2));
     }
 
+    // 13. Reading a chain: the legacy password needs no protection flag, because
+    //     a read never asserts how a level is sealed, and positional keys stay
+    //     the only form that names one level's secret.
+    {
+        Request r;
+        r.levels = 3;
+        r.hasPassword = true;
+        r.password = a;
+        const Plan p = nestedkeys::planRead(r);
+        expect("read single code", p.code == Code::ok);
+        expect("read single broadcast", p.keys == std::vector<std::string>(3, a));
+        expect("read single not positional", !p.perLevel);
+        expect("read edit still wants the flag", nestedkeys::plan(r).code == Code::format);
+        r.hasProtected = true;
+        r.protectedFlag = false;
+        expect("read ignores a false flag", nestedkeys::planRead(r).code == Code::ok);
+    }
+    {
+        const Plan p = nestedkeys::planRead(multi(3, {a, std::string(), c}));
+        expect("read positional", p.code == Code::ok && p.keys[0] == a && p.keys[1].empty() && p.keys[2] == c);
+        expect("read positional flag", p.perLevel);
+        expect("read short list", nestedkeys::planRead(multi(3, {a, b})).code == Code::format);
+        expect("read long list", nestedkeys::planRead(multi(2, {a, b, c})).code == Code::format);
+        expect("read bad bytes", nestedkeys::planRead(multi(2, {a, "x\ny"})).code == Code::password);
+        Request both = multi(2, {a, b});
+        both.hasPassword = true;
+        both.password = a;
+        expect("read both forms", nestedkeys::planRead(both).code == Code::format);
+        Request plain;
+        plain.levels = 2;
+        const Plan q = nestedkeys::planRead(plain);
+        expect("read plain", q.code == Code::ok && q.keys == std::vector<std::string>(2) && !q.perLevel);
+    }
+    // 14. Reading may descend deeper than an edit: eight members plus the outer
+    //     file are addressed, while a ninth member stays refused.
+    {
+        Request r = multi(9, std::vector<std::string>(9, a));
+        r.maxLevels = 9;
+        expect("read nine levels", nestedkeys::planRead(r).code == Code::ok);
+        r.levels = 10;
+        r.passwords.push_back(a);
+        expect("read ten levels", nestedkeys::planRead(r).code == Code::limit);
+        Request deep;
+        deep.levels = 9;
+        deep.maxLevels = 9;
+        const Plan p = nestedkeys::planRead(deep);
+        expect("read deep plain", p.code == Code::ok && p.keys.size() == 9);
+        Request editDeep;
+        editDeep.levels = 5;
+        expect("edit stays at four levels", nestedkeys::plan(editDeep).code == Code::limit);
+    }
+
     if (failures) {
         std::cerr << failures << " nested_keys checks failed\n";
         return 1;

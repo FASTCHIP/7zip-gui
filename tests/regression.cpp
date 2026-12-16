@@ -514,13 +514,20 @@ int main(int argc, char **argv) {
         CHECK(engine({"a","-tzip","-p","-mem=AES256","-bso0","-spd","--",innerZip,deep},"inner-rc9-key"));
         const auto outerZip=dir.filePath("layers/outer.zip");
         CHECK(engine({"a","-tzip","-p","-mem=AES256","-bso0","-spd","--",outerZip,innerZip},"outer-rc9-key"));
-        // The outer key is needed only to unpack the member that layer holds.
+        // The outer key is needed only to unpack the member that layer holds, the
+        // inner key only to read the archive inside it: a chain asks per level.
+        bool readLevels=false;
         QTimer outerPrompt;outerPrompt.setInterval(40);
         QObject::connect(&outerPrompt,&QTimer::timeout,[&]{
-            auto *input=qobject_cast<QInputDialog*>(app.activeModalWidget());
-            if(!input)return;auto *field=input->findChild<QLineEdit*>();
-            if(!field||field->echoMode()!=QLineEdit::Password)return;
-            field->setText("outer-rc9-key");input->accept();
+            auto *dialog=qobject_cast<QDialog*>(app.activeModalWidget());
+            if(!dialog)return;
+            auto *first=dialog->findChild<QLineEdit*>("levelPassword0");
+            auto *last=dialog->findChild<QLineEdit*>("levelPassword1");
+            if(!first||!last)return;
+            readLevels=first->echoMode()==QLineEdit::Password&&last->echoMode()==QLineEdit::Password;
+            first->setText("outer-rc9-key");last->setText("inner-rc9-key");
+            auto *box=dialog->findChild<QDialogButtonBox*>();
+            if(box)box->button(QDialogButtonBox::Ok)->click();
         });
         outerPrompt.start();
         chainPanel->navigateTo(outerZip);chainPanel->focusView();
@@ -528,7 +535,32 @@ int main(int argc, char **argv) {
         chainPanel->selectAllItems();chainPanel->openSelected();
         CHECK(waitUntil([&]{return chainPanel->property("chain").toJsonArray().size()==1;}));
         outerPrompt.stop();
+        CHECK(readLevels);
         CHECK(chainPanel->property("encrypted").toBool()&&chainPanel->model()->entryAt(0).name=="deep.txt");
+        // Reading the innermost member is the same story: the preview asks per
+        // level and only the inner key opens the data behind the plain listing.
+        bool previewed=false;
+        QTimer preview;preview.setInterval(30);
+        QObject::connect(&preview,&QTimer::timeout,[&]{
+            auto *dialog=qobject_cast<QDialog*>(app.activeModalWidget());
+            if(!dialog)return;
+            auto *first=dialog->findChild<QLineEdit*>("levelPassword0");
+            if(first){
+                auto *last=dialog->findChild<QLineEdit*>("levelPassword1");
+                if(!last)return;
+                first->setText("outer-rc9-key");last->setText("inner-rc9-key");
+                auto *box=dialog->findChild<QDialogButtonBox*>();
+                if(box)box->button(QDialogButtonBox::Ok)->click();
+                return;
+            }
+            auto *text=dialog->findChild<QPlainTextEdit*>("archivePreview");
+            if(text){previewed=text->toPlainText()=="inner body";dialog->reject();}
+        });
+        preview.start();
+        chainPanel->focusView();chainPanel->selectAllItems();chainPanel->openSelected();
+        wait.restart();while(!previewed&&wait.elapsed()<8000)app.processEvents(QEventLoop::AllEvents,25);
+        preview.stop();
+        CHECK(previewed);
         QAction *createFile=nullptr;
         for(QAction *action:window.findChildren<QAction*>())
             if(action->shortcut()==QKeySequence(Qt::SHIFT+Qt::Key_F4))createFile=action;

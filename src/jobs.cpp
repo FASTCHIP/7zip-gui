@@ -859,7 +859,7 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
             // A chain asks once per level, a single archive keeps the one field.
             QJsonObject retry = req;
             bool ready = false;
-            const bool chainCase = op=="update" && !retry.value("chain").toArray().isEmpty();
+            const bool chainCase = !retry.value("chain").toArray().isEmpty();
             if (chainCase) ready = requestLevelSecrets(retry);
             else {
                 bool accepted = false;

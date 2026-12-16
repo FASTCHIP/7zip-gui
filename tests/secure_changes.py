@@ -1,5 +1,5 @@
 """All samples and passwords are synthetic. No command contains password bytes."""
-import base64,json,os,subprocess as sp,sys,tempfile,secrets
+import base64,hashlib,json,os,subprocess as sp,sys,tempfile,secrets
 from pathlib import Path
 worker=Path(sys.argv[1]).resolve();cli=worker.with_name('7zz')
 old='prev-'+secrets.token_hex(8);new='next-'+secrets.token_hex(8)
@@ -99,3 +99,87 @@ with tempfile.TemporaryDirectory() as td:
         assert not (d/'bad').exists() and not list(d.rglob('.7zip-*'))
         assert original==[f.read_bytes() for f in (first,second)]
         print('PROTECTED SET OK',ext,'edit rekey re-split wrong-key cancel originals')
+
+    # 3. A chain whose layers carry different keys. Reading has to take each
+    #    layer's own key; the encrypted flag of the member in its parent says
+    #    nothing about the archive that member holds.
+    keys=(secrets.token_hex(16),secrets.token_hex(16),secrets.token_hex(16))
+    SECRETS=list(keys)
+    def read(file,op='list',expect='',**fields):
+        raw=(json.dumps(dict(paths=[str(file)],op=op,**fields))+'\n'+json.dumps({'commit':True})+'\n').encode()
+        proc=sp.run([worker],input=raw,capture_output=True,timeout=90)
+        for key in SECRETS:assert key.encode() not in proc.stdout+proc.stderr,'secret leaked'
+        events=[json.loads(line) for line in proc.stdout.splitlines()];last=events[-1]
+        if expect:
+            assert proc.returncode==1 and last.get('error') in expect.split() and not last.get('done'),(op,last.get('error'))
+        else:assert proc.returncode==0 and last.get('done'),(op,last.get('error'))
+        return last
+    def make(arc,kind,key,files,*extra):
+        args=[cli,'a','-t'+kind,'-p','-bso0','-spd',*extra,'--',arc.name]+[f.name for f in files]
+        built=sp.run(args,cwd=str(arc.parent),input=(key+'\n').encode(),capture_output=True)
+        assert built.returncode==0,(kind,arc.name,built.stderr[-200:])
+    for protected_mid in (True,False):
+        tag='mid-'+str(protected_mid)
+        layer=root/('chain-'+tag);layer.mkdir()
+        body=layer/'report.txt';payload=b'chain-body-'+tag.encode();body.write_bytes(payload)
+        keep=layer/'keep.bin';keep.write_bytes(b'K'*777)
+        inner=layer/'inner.zip';make(inner,'zip',keys[2],[body,keep],'-mem=AES256')
+        mid=layer/'mid.7z'
+        if protected_mid:make(mid,'7z',keys[1],[inner],'-mhe=on')
+        else:
+            plain=sp.run([cli,'a','-t7z','-bso0','-spd','--',mid.name,inner.name],cwd=str(layer),capture_output=True)
+            assert plain.returncode==0,plain.stderr[-200:]
+        outer=layer/'outer.zip';make(outer,'zip',keys[0],[mid],'-mem=AES256')
+        chain=['mid.7z','inner.zip'];levels=[keys[0],keys[1] if protected_mid else '',keys[2]]
+        pristine=hashlib.sha256(outer.read_bytes()).digest()
+        listing=read(outer,chain=chain,passwords=levels)
+        assert {x['path'] for x in listing['items']}=={'report.txt','keep.bin'},listing['items']
+        assert all(x['encrypted'] for x in listing['items'] if not x['folder'] and x['size'])
+        # Entry names need only the keys of the layers that carry the members.
+        assert {x['path'] for x in read(outer,chain=chain,passwords=[levels[0],levels[1],''])['items']}==\
+            {'report.txt','keep.bin'}
+        assert read(outer,'test',chain=chain,passwords=levels)
+        assert base64.b64decode(read(outer,'preview',chain=chain,members=['report.txt'],passwords=levels)['preview'])==payload
+        found=read(outer,'search',chain=chain,query='chain-body',content=True,passwords=levels)
+        assert [x['path'] for x in found['matches']]==['report.txt'],found
+        out=root/('out-'+tag);out.mkdir()
+        read(outer,'extract',chain=chain,members=['report.txt'],dest=str(out),passwords=levels)
+        assert (out/'report.txt').read_bytes()==payload and sorted(p.name for p in out.iterdir())==['report.txt']
+        # No key at all never reads the chain: the success above came from the
+        # positional keys, not from the encrypted flag of a parent entry.
+        read(outer,chain=chain,expect='password')
+        read(outer,'preview',chain=chain,members=['report.txt'],expect='password')
+        # A key of the neighbouring level never opens the innermost data, and the
+        # legacy single password covers only a chain that really shares one key.
+        wrong=list(levels);wrong[2]='bad-'+secrets.token_hex(8)
+        read(outer,'preview',chain=chain,members=['report.txt'],passwords=wrong,expect='password backend')
+        read(outer,'test',chain=chain,passwords=wrong,expect='password backend')
+        shifted=[keys[0],levels[1],keys[1]]
+        read(outer,'preview',chain=chain,members=['report.txt'],passwords=shifted,expect='password backend')
+        read(outer,'preview',chain=chain,members=['report.txt'],password=keys[0],expect='password backend')
+        read(outer,'preview',chain=chain,members=['report.txt'],passwords=[levels[0],levels[1],''],expect='password')
+        read(outer,'preview',chain=chain,members=['report.txt'],passwords=levels[:2],expect='format')
+        read(outer,'preview',chain=chain,members=['report.txt'],passwords=levels,password=keys[0],expect='format')
+        assert hashlib.sha256(outer.read_bytes()).digest()==pristine
+        assert read(outer,password=keys[0])['items'][0]['path']=='mid.7z'
+        assert not list(layer.glob('.7zip-*')) and not list(out.glob('.7zip-*'))
+        print('CHAIN READ OK: per-level keys for list/test/preview/extract; protected middle:',protected_mid)
+
+    # 4. A chain whose layers all share one secret still reads with the legacy
+    #    single password; the per-level form is additive, never a replacement.
+    shared='shared-'+secrets.token_hex(12);SECRETS.append(shared)
+    layer=root/'chain-shared';layer.mkdir()
+    body=layer/'report.txt';body.write_bytes(b'shared-body')
+    def shared_arc(name,kind,files,*extra):
+        args=[cli,'a','-t'+kind,'-p','-bso0','-spd',*extra,'--',name]+[f.name for f in files]
+        built=sp.run(args,cwd=str(layer),input=(shared+'\n').encode(),capture_output=True)
+        assert built.returncode==0,(kind,name,built.stderr[-200:])
+    shared_arc('inner.zip','zip',[body],'-mem=AES256')
+    shared_arc('mid.7z','7z',[layer/'inner.zip'],'-mhe=on')
+    shared_arc('outer.zip','zip',[layer/'mid.7z'],'-mem=AES256')
+    outer=layer/'outer.zip';chain=['mid.7z','inner.zip']
+    assert {x['path'] for x in read(outer,chain=chain,password=shared)['items']}=={'report.txt'}
+    assert base64.b64decode(read(outer,'preview',chain=chain,members=['report.txt'],password=shared)['preview'])==b'shared-body'
+    assert {x['path'] for x in read(outer,chain=chain,passwords=[shared]*3)['items']}=={'report.txt'}
+    read(outer,chain=chain,password='bad-'+secrets.token_hex(8),expect='password backend')
+    print('CHAIN READ OK: the shared password still opens every level')

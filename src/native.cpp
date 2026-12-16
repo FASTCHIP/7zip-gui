@@ -1417,9 +1417,36 @@ Obj job(Obj r) {
         }
         const List chain=strings(r["chain"]);
         check(chain.size()<=8,"limit");
+        // Reading a chain takes one key per level, level 0 being the outer file.
+        // The legacy single password still covers every level: reading never
+        // asserts how a level is sealed, so it needs no protection flag.
+        nestedkeys::Request keyRequest;
+        keyRequest.levels=std::size_t(chain.size())+1;
+        keyRequest.maxLevels=9;
+        if(r.contains("password")){
+            keyRequest.hasPassword=true;
+            keyRequest.password=r["password"].toString().toUtf8().toStdString();
+        }
+        if(r.contains("passwords")){
+            check(r["passwords"].isArray(),"format");
+            keyRequest.hasPasswords=true;
+            for(const auto &value:r["passwords"].toArray()){
+                check(value.isString(),"format");
+                keyRequest.passwords.push_back(value.toString().toUtf8().toStdString());
+            }
+        }
+        const nestedkeys::Plan keys=nestedkeys::planRead(keyRequest);
+        check(keys.code!=nestedkeys::Code::limit,"limit");
+        check(keys.code!=nestedkeys::Code::format,"format");
+        check(keys.code!=nestedkeys::Code::password,"password");
+        const auto keyAt=[&keys](std::size_t level){
+            return Str::fromUtf8(QByteArray::fromStdString(keys.keys.at(level)));
+        };
+        const Str innerKey=keyAt(std::size_t(chain.size()));
         std::unique_ptr<Archive> inner;
         qint64 layerBudget=ceiling;
         for (int depth=0;depth<=chain.size();++depth) {
+        const Str levelKey=keyAt(std::size_t(depth));
         const bool outer = depth==0 && r["outer"].toBool();
         Str scratch=temp.filePath(Str("level-%1").arg(depth));
         check(QDir().mkdir(scratch));
@@ -1466,7 +1493,7 @@ Obj job(Obj r) {
             }
         }
         inner = std::make_unique<Archive>();
-        inner->open(first, pw, count, tarOnly, depth>0);
+        inner->open(first, levelKey, count, tarOnly, depth>0);
         if(numbered&&!depth)volumes.verifyContainer(*inner);
         if (!outer && QRegularExpression("(\\.tar\\.(gz|xz|bz2|zst)|\\.t(gz|bz2|xz|zst))$",
                                QRegularExpression::CaseInsensitiveOption)
@@ -1475,12 +1502,12 @@ Obj job(Obj r) {
             check(inner->entries.size() == 1, "listing");
             Str folder = scratch+"/layer";
             check(QDir().mkdir(folder));
-            inner->unpack(pw,folder,{},available(),count);
+            inner->unpack(levelKey,folder,{},available(),count);
             Str next = scratch+"/inner.tar";
             check(QFile::rename(folder + "/" + inner->entries.first().path, next));
             inner = std::make_unique<Archive>();
             layerBudget-=QFileInfo(next).size();
-            inner->open(next, pw, count, true);
+            inner->open(next, levelKey, count, true);
         }
         if(depth==chain.size())break;
         const Str member=chain.at(depth);
@@ -1489,24 +1516,24 @@ Obj job(Obj r) {
         check(it!=inner->entries.cend(),"changed");
         const Str folder=scratch+"/member";
         check(QDir().mkdir(folder));
-        inner->unpack(pw,folder,List{member},available(),count);
+        inner->unpack(levelKey,folder,List{member},available(),count);
         first=folder+"/"+member;
         check(QFileInfo(first).isFile()&&!QFileInfo(first).isSymLink(),"path");
         layerBudget-=QFileInfo(first).size();
         verifyRead();
         }
         if(searching){
-            auto result=inner->search(r,pw,cap,Str::fromLatin1(searchIdentity.result().toHex()));
+            auto result=inner->search(r,innerKey,cap,Str::fromLatin1(searchIdentity.result().toHex()));
             verifyRead();return result;
         }
         if (viewing) {
             QByteArray bytes;
-            inner->unpack(pw,{},strings(r["members"]),qMin(cap,previewCap),count,&bytes);
+            inner->unpack(innerKey,{},strings(r["members"]),qMin(cap,previewCap),count,&bytes);
             verifyRead();
             return raster?rasterPreview(bytes):Obj{{"preview",Str::fromLatin1(bytes.toBase64())}};
         }
         if (testing) {
-            inner->unpack(pw, {}, {}, cap, count);
+            inner->unpack(innerKey, {}, {}, cap, count);
             verifyRead();
             return {};
         }
@@ -1527,7 +1554,7 @@ Obj job(Obj r) {
         }
         cap = qMin(cap, QStorageInfo(stage).bytesAvailable()-reserve);
         check(cap > 0, "limit");
-        inner->unpack(pw, stage, strings(r["members"]), cap, count);
+        inner->unpack(innerKey, stage, strings(r["members"]), cap, count);
         verifyRead();
         for (auto f : children(stage))
             pub.put(stage + "/" + f, dest + "/" + f);

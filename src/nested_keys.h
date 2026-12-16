@@ -27,6 +27,7 @@ enum class Code {
 
 struct Request {
     std::size_t levels = 0; // chain size + 1
+    std::size_t maxLevels = 4; // deepest supported chain + 1 for edits
     bool hasPassword = false;
     std::string password;
     bool hasPasswords = false;
@@ -54,7 +55,7 @@ inline bool usable(const std::string &key) {
 // Positional keys: one entry per level, in chain order.
 inline Plan plan(const Request &r) {
     Plan p;
-    if (r.levels == 0 || r.levels > 4) {
+    if (r.levels == 0 || r.levels > r.maxLevels) {
         p.code = Code::limit;
         return p;
     }
@@ -84,6 +85,43 @@ inline Plan plan(const Request &r) {
         return p;
     }
     if (r.hasProtected && r.protectedFlag) return p; // flag without a key
+    p.keys.assign(r.levels, std::string());
+    p.code = Code::ok;
+    return p;
+}
+
+// Read side: listing, previewing, searching and unpacking a chain never
+// asserts how a level is sealed, so the legacy password is accepted on its own
+// (the protection flag is an edit concern) and still covers every level.
+// Positional keys are the only form that can name one level's secret.
+inline Plan planRead(const Request &r) {
+    Plan p;
+    if (r.levels == 0 || r.levels > r.maxLevels) {
+        p.code = Code::limit;
+        return p;
+    }
+    if (r.hasPassword && r.hasPasswords) return p; // ambiguous, never guessed
+    if (r.hasPasswords) {
+        if (r.passwords.size() != r.levels) return p;
+        for (const auto &key : r.passwords)
+            if (!usable(key)) {
+                p.code = Code::password;
+                return p;
+            }
+        p.perLevel = true;
+        p.keys = r.passwords;
+        p.code = Code::ok;
+        return p;
+    }
+    if (r.hasPassword) {
+        if (!usable(r.password)) {
+            p.code = Code::password;
+            return p;
+        }
+        p.keys.assign(r.levels, r.password);
+        p.code = Code::ok;
+        return p;
+    }
     p.keys.assign(r.levels, std::string());
     p.code = Code::ok;
     return p;
