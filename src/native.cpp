@@ -674,12 +674,16 @@ QByteArray run(List args, Str pw = {}, Str cwd = {}, qint64 total = -1, bool reo
     p.closeWriteChannel();
     QByteArray data;
     int last=-1;
-    // Handle the bundled CLI's backspace-delimited records. Never forward file names.
+    // Handle the bundled CLI's progress records: horizontal-tab/backspace on
+    // some platforms, carriage-return-delimited on Windows. Never forward file names.
     auto progress=[&]{
         if(total<0)return;
         data+=p.readAllStandardOutput();
-        int end=0;
-        while((end=data.indexOf('\b'))>=0){
+        for (;;) {
+            const int bs=data.indexOf('\b'), cr=data.indexOf('\r');
+            if (bs<0 && cr<0)
+                break;
+            const int end = bs>=0 && (cr<0 || bs<cr) ? bs : cr;
             const auto part=data.left(end).trimmed();data.remove(0,end+1);
             int sep=part.indexOf('%');
             if(sep<1||sep>3)continue;

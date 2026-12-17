@@ -133,6 +133,15 @@ def main():
     ok({'op': 'combine', 'paths': [str(parts[0])], 'dest': str(join)})
     assert (join / 'big.bin').read_bytes() == big.read_bytes()
     print('SPLIT/COMBINE PASS')
+
+    # --- progress events from the engine (CR/BS delimited records) ---
+    prog = root / 'progress.bin'
+    prog.write_bytes(secrets.token_bytes(16 * 1024 * 1024))
+    rc, lines = invoke({'op': 'add', 'paths': [str(prog)], 'dest': str(dst), 'name': 'progress.7z'})
+    assert rc == 0 and lines[-1].get('done'), ('progress add', rc, lines[-1] if lines else None)
+    pcts = [x['progress'] for x in lines if 'progress' in x]
+    assert len(pcts) >= 2 and max(pcts) > 0, pcts
+    print('PROGRESS PASS', len(pcts), 'events, max', max(pcts))
     print('WINDOWS WORKER SMOKE OK')
 
 
