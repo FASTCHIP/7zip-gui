@@ -19,9 +19,9 @@
 - [x] Windows GUI/worker после переименования: smoke, jobs, compare, worker smoke, worker safety 19/19.
 - [x] Linux/РЕД ОС 8: чистая сборка с новыми именами, `ctest` 23/23 (включая `menus.py` для `z-zip-*.desktop`).
 - [x] RPM-миграция имени: `Provides: 7zip-gui`, `Obsoletes: 7zip-gui <= %{version}` в `packaging/rpm/z-zip.spec`.
-- [ ] Назначить версию релиза и обновить `CMakeLists.txt`, `z-zip.spec`, `README.md`, `tests/guest-init.sh`, `tests/release_identity.py`.
-- [ ] Собрать в чистом дереве Linux-комплект: `packaging/sources.py`, RPM, AppImage; проверить `z-zip`/`share/z-zip`/`libexec/z-zip`/меню/лицензии и миграцию с `7zip-gui`.
-- [ ] Обновить снимки экрана и раздел загрузок README под Z-ZIP (после сборки комплекта).
+- [x] Версия релиза оставлена `1.2.0`; identity в CMake/RPM/guest/README проверена (`release_identity.py` PASS).
+- [x] Собран Linux-комплект в чистом дереве: `z-zip-1.2.0-1.red80.x86_64.rpm`, `z-zip-1.2.0-x86_64.AppImage`, `z-zip-1.2.0-sources.tar.gz`; проверены пути `z-zip`/`libexec/z-zip`/`share/z-zip`, лицензии, worker из RPM и AppDir, миграция `7zip-gui 1.2.0 → z-zip 1.2.0` через `Obsoletes`; `qt_payload.py` PASS; комплект в `E:/hermes/7zip-releases/z-zip-1.2.0/dist`.
+- [ ] Обновить снимки экрана README под Z-ZIP (раздел загрузок уже обновлён, включая установщик Windows).
 - [ ] Проверить установщик и standalone на чистой Windows 11 x64 без Build Tools/VC++ Redistributable; подпись — отдельное решение.
 - [ ] Слить ветки в `main` и публиковать только по явному разрешению.
 

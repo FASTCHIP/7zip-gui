@@ -14,8 +14,9 @@
 | --- | --- |
 | [RPM для РЕД ОС 8](https://github.com/FASTCHIP/7zip-gui/releases/download/v1.2.0/z-zip-1.2.0-1.red80.x86_64.rpm) | Установка в систему и команды 7-Zip в контекстном меню файлового менеджера. |
 | [AppImage для Linux x86_64](https://github.com/FASTCHIP/7zip-gui/releases/download/v1.2.0/z-zip-1.2.0-x86_64.AppImage) | Запуск без установки и без расширений системного меню. |
+| [Установщик Windows x64](https://github.com/FASTCHIP/7zip-gui/releases/download/v1.2.0/z-zip-1.2.0-x64-setup.exe) | Установка для текущего пользователя без администратора; VC++ runtime, шрифты, справка и лицензии внутри. |
 | [Исходники с Qt и кодеками](https://github.com/FASTCHIP/7zip-gui/releases/download/v1.2.0/z-zip-1.2.0-sources.tar.gz) | Комплект для сборки. В автоматически созданных GitHub архивах **Source code** нет исходников Qt. |
-| [SHA256SUMS](https://github.com/FASTCHIP/7zip-gui/releases/download/v1.2.0/SHA256SUMS) | Контрольные суммы трёх файлов. RPM не подписан. |
+| [SHA256SUMS](https://github.com/FASTCHIP/7zip-gui/releases/download/v1.2.0/SHA256SUMS) | Контрольные суммы четырёх файлов. RPM и установщик не подписаны. |
 
 Обе сборки содержат собственные 7-Zip 26.06 и Qt 5.15.18. Системный 7-Zip не заменяется. Пакеты проверены на РЕД ОС 8.0.3 x86_64. Для других дистрибутивов нужны совместимые системные библиотеки; Debian 12 и 13 не проверялись. Версия для Windows x64 собирается из ветки `dev-windows-x64`: автономный каталог `standalone/` (bin + share/z-zip) и установщик `z-zip-1.2.0-x64-setup.exe`; проверено на Windows 11 x64, см. `docs/plans/2026-12-16-windows-x64.md`.
 
