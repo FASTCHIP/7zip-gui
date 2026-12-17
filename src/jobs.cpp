@@ -31,10 +31,14 @@
 #include <memory>
 #include <functional>
 #include <utility>
+#ifndef _WIN32
 #include <sys/xattr.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <fcntl.h>
+#else
+#include "win_fs.h"
+#endif
 #include <cerrno>
 #include <QPlainTextEdit>
 #include <QKeyEvent>
@@ -50,7 +54,13 @@
 #include <QTextDocument>
 
 namespace {
-QString worker() { return QCoreApplication::applicationDirPath()+"/worker"; }
+QString worker() {
+#ifdef _WIN32
+    return QCoreApplication::applicationDirPath()+"/worker.exe";
+#else
+    return QCoreApplication::applicationDirPath()+"/worker";
+#endif
+}
 void notice(QWidget *parent, const QString &text, bool warning = true) {
     QMessageBox box(warning ? QMessageBox::Warning : QMessageBox::Information,
                     "7-Zip", text, QMessageBox::Ok, parent);
@@ -436,6 +446,23 @@ void MainWindow::editExternal(QJsonObject req,const QByteArray &bytes){
     connect(buttons,&QDialogButtonBox::rejected,dlg,&MemberEditor::reject);
     connect(buttons,&QDialogButtonBox::accepted,dlg,[this,req,dlg,buttons,bytes,path,temp]() mutable {
         if(m_jobs||dlg->saving||!temp->isValid())return;
+        QByteArray body;
+#ifdef _WIN32
+        // No POSIX open/fstat: one Win32 handle opened without following
+        // reparse points, a single link required, and the identity re-checked
+        // after the read. The temporary directory belongs to the current user,
+        // so there is no owner check like st_uid == geteuid().
+        switch(Sez7::winfs::readPrivateFile(path,4<<20,&body)){
+        case Sez7::winfs::ReadStatus::Ok: break;
+        case Sez7::winfs::ReadStatus::TooLarge:
+            notice(dlg,tr("External editing limit: 4 MiB."));return;
+        case Sez7::winfs::ReadStatus::Changed:
+            notice(dlg,tr("Source changed during operation."));return;
+        case Sez7::winfs::ReadStatus::Unreadable:
+        default:
+            notice(dlg,tr("Cannot read the temporary copy."));return;
+        }
+#else
         QFile file;
         const int fd=::open(path.toUtf8(),O_RDONLY|O_NONBLOCK|O_NOFOLLOW|O_CLOEXEC);
         if(fd<0||!file.open(fd,QIODevice::ReadOnly,QFileDevice::AutoCloseHandle)){
@@ -447,10 +474,11 @@ void MainWindow::editExternal(QJsonObject req,const QByteArray &bytes){
             notice(dlg,tr("Cannot read the temporary copy."));return;
         }
         if(st.st_size>(4<<20)){notice(dlg,tr("External editing limit: 4 MiB."));return;}
-        auto body=file.read((4<<20)+1);
+        body=file.read((4<<20)+1);
         if(body.size()!=st.st_size||file.error()!=QFile::NoError||lstat(path.toUtf8(),&after)||
            after.st_ino!=st.st_ino||after.st_dev!=st.st_dev||after.st_ctim.tv_sec!=st.st_ctim.tv_sec||
            after.st_ctim.tv_nsec!=st.st_ctim.tv_nsec){notice(dlg,tr("Source changed during operation."));return;}
+#endif
         if(body==bytes){notice(dlg,tr("No changes saved by the editor yet."),false);return;}
         req["op"]="update";req["action"]="edit";req["body"]=QString::fromLatin1(body.toBase64());
         dlg->saving=true;buttons->setEnabled(false);startJob(req);
@@ -648,23 +676,40 @@ namespace {
 // inside. Never scan for abandoned workspaces or clean up another job.
 class UpdateWorkspace {
     QTemporaryDir directory;
+#ifdef _WIN32
+    Sez7::winfs::Info identity;
+#else
     struct stat identity{};
+#endif
     bool active=false;
 public:
     explicit UpdateWorkspace(const QString &archive):
         directory(QFileInfo(archive).absolutePath()+"/.7zip-session-XXXXXX") {
         if(!directory.isValid())return;
         directory.setAutoRemove(false);
+#ifdef _WIN32
+        // NTFS has no st_mode/st_uid: pin the directory by identity and reject
+        // reparse points. The temporary directory inherits the per-user ACL of
+        // the archive's folder, so there is no 0077 bit to test.
+        identity=Sez7::winfs::stat(directory.path());
+        active=identity.ok&&identity.isDir&&!identity.isReparse;
+#else
         active=!::lstat(directory.path().toUtf8(),&identity)&&S_ISDIR(identity.st_mode)&&
                identity.st_uid==geteuid()&&!(identity.st_mode&0077);
+#endif
     }
     QString path() const {return active?directory.path():QString();}
     void finish(){
         if(!active)return;
         active=false;
+#ifdef _WIN32
+        const auto now=Sez7::winfs::stat(directory.path());
+        if(now.ok&&now.isDir&&!now.isReparse&&Sez7::winfs::sameObject(now,identity))directory.remove();
+#else
         struct stat now{};
         if(!::lstat(directory.path().toUtf8(),&now) && now.st_dev==identity.st_dev &&
            now.st_ino==identity.st_ino && now.st_uid==identity.st_uid && S_ISDIR(now.st_mode))directory.remove();
+#endif
     }
     ~UpdateWorkspace(){finish();}
 };
@@ -1046,10 +1091,21 @@ void MainWindow::fileUtility(const QString &op) {
             {tr("Symbolic link"),tr("Hard link")},0,false,&ok);if(!ok)return;
         auto dst=QFileDialog::getSaveFileName(this,tr("&Link..."),path+".link",{},nullptr,QFileDialog::DontConfirmOverwrite);
         if(dst.isEmpty())return;
+#ifdef _WIN32
+        // CreateHardLinkW / CreateSymbolicLinkW instead of link()/symlink().
+        int rc=Sez7::winfs::createLink(path,dst,kind==tr("Hard link"));
+#else
         int rc=kind==tr("Hard link") ? ::link(path.toUtf8(),dst.toUtf8()) : ::symlink(path.toUtf8(),dst.toUtf8());
+#endif
         if(rc)notice(this,tr("Cannot create link. Check the name and filesystem."));else p->model()->refresh();return;
     }
     if(op=="comment"||op=="attributes"){
+#ifdef _WIN32
+        // NTFS has no POSIX xattr namespace: there is nothing to read or write
+        // here, and 7-Zip comments live inside archives, not in file streams.
+        notice(this,tr("Linux extended attributes are not available on Windows."),false);
+        return;
+#else
         QFile file(path);int fd=::open(path.toUtf8(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
         if(fd<0){notice(this,tr("Failed"));return;}
         if(!file.open(fd,QIODevice::ReadOnly,QFileDevice::AutoCloseHandle)){::close(fd);notice(this,tr("Failed"));return;}
@@ -1070,6 +1126,7 @@ void MainWindow::fileUtility(const QString &op) {
             }
             notice(this,tr("Linux extended attributes (not NTFS streams)")+"\n"+lines.join('\n'),false);
         }return;
+#endif
     }
     fileParts(op,path,false);
 }

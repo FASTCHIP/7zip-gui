@@ -15,14 +15,17 @@
 #include <QIcon>
 #include <QTimer>
 
+#ifndef _WIN32
 #include <langinfo.h>
 #include <locale.h>
+#endif
 
 namespace {
 
 // Force a UTF-8 locale before QApplication is constructed, so file names
 // (and later archive entry names) are not mangled under a C/POSIX locale.
 void ensureUtf8Locale() {
+#ifndef _WIN32
     setlocale(LC_ALL, "");
     const char *codeset = nl_langinfo(CODESET);
     const QString cs = QString::fromLatin1(codeset ? codeset : "");
@@ -31,6 +34,7 @@ void ensureUtf8Locale() {
         qputenv("LANG", "C.UTF-8");
         setlocale(LC_ALL, "");
     }
+#endif
 }
 
 // Locate the bundled-fonts directory (installed layout or dev tree).
@@ -84,10 +88,12 @@ int main(int argc, char *argv[]) {
     // Match the system locale to the UI language so dates and plural forms
     // follow it. ru_RU.UTF-8 is optional (glibc name: ru_RU.utf8); otherwise
     // the UTF-8 C locale set above is kept.
+#ifndef _WIN32
     if (Sez7::I18n::language() == QLatin1String("ru") && setlocale(LC_ALL, "ru_RU.UTF-8")) {
         qputenv("LC_ALL", "ru_RU.UTF-8");
         qputenv("LANG", "ru_RU.UTF-8");
     }
+#endif
 
     // Apply UI scale before QApplication creation (QT_SCALE_FACTOR).
     Sez7::Settings &settings = Sez7::Settings::instance();

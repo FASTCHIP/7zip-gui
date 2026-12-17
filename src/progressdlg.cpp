@@ -8,10 +8,40 @@
 #include <QShortcut>
 #include <QTimer>
 #include <QVBoxLayout>
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <signal.h>
 #include <sys/prctl.h>
 #include <unistd.h>
+#endif
 
+#ifdef _WIN32
+void JobProcess::setupChildProcess(){
+    // Qt calls this only on Unix before exec(). Windows children are created by
+    // CreateProcess, so there is no process group to configure here.
+}
+bool JobProcess::suspendGroup(bool paused){
+    if(state()!=QProcess::Running)return false;
+    const qint64 id=processId();
+    // QProcess::processId() returns the PID of the started process on Windows.
+    if(id<=0||id>qint64(0xFFFFFFFFu))return false;
+    const HMODULE ntdll=GetModuleHandleW(L"ntdll.dll");
+    if(!ntdll)return false;
+    // Undocumented but stable ntdll exports: freeze/resume every thread of the
+    // worker. There is no equivalent of a Unix process group on Windows.
+    using NtProcessState=LONG (NTAPI *)(HANDLE);
+    const auto change=reinterpret_cast<NtProcessState>(
+        GetProcAddress(ntdll,paused?"NtSuspendProcess":"NtResumeProcess"));
+    if(!change)return false;
+    const HANDLE process=OpenProcess(PROCESS_SUSPEND_RESUME|PROCESS_QUERY_LIMITED_INFORMATION,
+                                     FALSE,DWORD(id));
+    if(!process)return false;
+    const LONG status=change(process);
+    CloseHandle(process);
+    return status==0; // STATUS_SUCCESS
+}
+#else
 void JobProcess::setupChildProcess(){
     // Only async-safe system calls before exec. Refuse a shared group.
     if (::setpgid(0,0) || ::prctl(PR_SET_PDEATHSIG,SIGKILL)) ::_exit(125);
@@ -21,6 +51,7 @@ bool JobProcess::suspendGroup(bool paused){
     return state()==QProcess::Running && pid>1 && ::getpgid(pid)==pid &&
            ::kill(-pid,paused?SIGSTOP:SIGCONT)==0;
 }
+#endif
 static QString duration(qint64 sec){
     return QString("%1:%2:%3").arg(sec/3600,2,10,QChar('0')).arg(sec/60%60,2,10,QChar('0')).arg(sec%60,2,10,QChar('0'));
 }

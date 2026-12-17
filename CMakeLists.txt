@@ -45,8 +45,15 @@ foreach(module Core Gui Widgets qmake moc)
     endif()
 endforeach()
 file(WRITE "${CMAKE_BINARY_DIR}/private-qt.txt" "${_qt}")
-set(CMAKE_INSTALL_RPATH "$ORIGIN/../lib")
+if(NOT WIN32)
+    set(CMAKE_INSTALL_RPATH "$ORIGIN/../lib")
+endif()
 
+if(WIN32)
+    set(SEZ7_INTEGRATION_SOURCE src/integration_win.cpp)
+else()
+    set(SEZ7_INTEGRATION_SOURCE src/integration.cpp)
+endif()
 add_executable(7zip-gui
     src/i18n.cpp
     src/i18n.h
@@ -55,7 +62,7 @@ add_executable(7zip-gui
     src/measure.cpp
     src/archivesearch.h
     src/archivesearch.cpp
-    src/integration.cpp
+    ${SEZ7_INTEGRATION_SOURCE}
     src/desktopqt.h
     src/mainwindow.cpp
     src/mainwindow.h
@@ -78,6 +85,22 @@ add_executable(7zip-gui
 
 target_link_libraries(7zip-gui PRIVATE Qt5::Widgets)
 
+if(WIN32)
+    set_target_properties(7zip-gui PROPERTIES WIN32_EXECUTABLE TRUE)
+    target_compile_definitions(7zip-gui PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+    target_compile_options(7zip-gui PRIVATE /utf-8)
+    option(SEZ7_WINDOWS_TEST_HOOKS "Enable SEZ7_* GUI hooks in a Windows test build" OFF)
+    if(SEZ7_WINDOWS_TEST_HOOKS)
+        target_compile_definitions(7zip-gui PRIVATE SEZ7_TEST_HOOKS)
+    endif()
+    target_include_directories(7zip-gui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/packaging/context-menu)
+    include(packaging/engine_win.cmake)
+    install(TARGETS 7zip-gui RUNTIME DESTINATION .)
+    install(DIRECTORY fonts/ DESTINATION share/7zip-gui/fonts OPTIONAL)
+    install(FILES deploy/help-ru.txt deploy/help-en.txt DESTINATION share/7zip-gui)
+    install(FILES deploy/archive-32.png DESTINATION share/icons/hicolor/32x32/apps RENAME 7zip-gui.png)
+    install(FILES deploy/archive-48.png DESTINATION share/icons/hicolor/48x48/apps RENAME 7zip-gui.png)
+else()
 include(packaging/engine.cmake)
 install(TARGETS 7zip-gui RUNTIME DESTINATION bin)
 install(FILES deploy/7zip-gui.desktop DESTINATION share/applications)
@@ -187,3 +210,4 @@ if(BUILD_TESTING)
         add_test(NAME menus COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/menus.py ${CMAKE_BINARY_DIR})
     endif()
 endif()
+endif() # WIN32 else

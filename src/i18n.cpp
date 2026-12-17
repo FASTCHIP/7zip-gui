@@ -136,6 +136,8 @@ const QHash<QString, QString> &ruSimple() {
         {QStringLiteral("Cannot create link. Check the name and filesystem."),QStringLiteral("Не удалось создать ссылку. Проверьте имя и файловую систему.")},
         {QStringLiteral("Attributes unavailable"),QStringLiteral("Не удалось прочитать или изменить атрибуты.")},
         {QStringLiteral("Linux extended attributes (not NTFS streams)"),QStringLiteral("Расширенные атрибуты Linux (не потоки NTFS)")},
+        {QStringLiteral("Linux extended attributes are not available on Windows."),QStringLiteral("Расширенные атрибуты Linux недоступны в Windows.")},
+        {QStringLiteral("This portable Windows build does not add context menu entries to Explorer and does not register file associations. System and registry settings are not changed."),QStringLiteral("Эта переносимая сборка Windows не добавляет пункты контекстного меню в Проводник и не регистрирует ассоциации файлов. Системные параметры и реестр не изменяются.")},
         {QStringLiteral("Part size (MiB):"),QStringLiteral("Размер части (МиБ):")},
         {QStringLiteral("Select the first part (.001)."),QStringLiteral("Выберите первую часть (.001).")},
         {QStringLiteral("Missing or inconsistent parts."),QStringLiteral("Пропущена часть или не совпадают размеры частей.")},

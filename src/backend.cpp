@@ -3,8 +3,12 @@
 #include <QTemporaryDir>
 #include <QDirIterator>
 #include <QFileInfo>
+#ifndef _WIN32
 #include <fcntl.h>
 #include <sys/stat.h>
+#else
+#include "win_fs.h"
+#endif
 #include <cerrno>
 #include "backend.h"
 
@@ -80,7 +84,11 @@ int parsePercent(const QString &s) {
 } // namespace
 
 QString SevenZZ::exePath() {
+#ifdef _WIN32
+    return QCoreApplication::applicationDirPath()+"/7zz.exe";
+#else
     return QCoreApplication::applicationDirPath()+"/7zz";
+#endif
 }
 
 bool SevenZZ::isAvailable() {
@@ -312,12 +320,24 @@ QVector<ArchiveEntry> SevenZZ::list(const QString &archive, QString *error) {
 
 // RED OS: publish completed output without following or replacing existing names.
 static bool publishNew(const QString &source, const QString &dest, QString *error) {
+#ifndef _WIN32
     if (::renameat2(AT_FDCWD, QFile::encodeName(source).constData(), AT_FDCWD,
                     QFile::encodeName(dest).constData(), RENAME_NOREPLACE) == 0)
         return true;
     if (error) *error = errno == EEXIST ? QObject::tr("File already exists: %1").arg(dest.toHtmlEscaped())
                                         : QObject::tr("Invalid destination");
     return false;
+#else
+    // No renameat2: rename through the source handle with ReplaceIfExists=FALSE
+    // (0 = moved, 1 = name taken, -1 = other failure), so an existing name is
+    // never replaced and the operation stays one rename, not delete-and-rename.
+    const int rc = Sez7::winfs::moveNew(source, dest);
+    if (rc == 0)
+        return true;
+    if (error) *error = rc == 1 ? QObject::tr("File already exists: %1").arg(dest.toHtmlEscaped())
+                                : QObject::tr("Invalid destination");
+    return false;
+#endif
 }
 
 bool SevenZZ::extract(const QString &archive, const QString &destDir,
@@ -341,10 +361,19 @@ bool SevenZZ::extract(const QString &archive, const QString &destDir,
     const QDir::Filters filters = QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot;
     QDirIterator it(stage.path(), filters, QDirIterator::Subdirectories);
     while (it.hasNext()) {
+#ifdef _WIN32
+        // No lstat/S_ISDIR/S_ISREG: each staged entry is opened without
+        // following reparse points, and only real directories and plain files
+        // with a single link pass. NTFS has no SUID/SGID bits.
+        const Sez7::winfs::Info info = Sez7::winfs::stat(it.next());
+        const bool unsupported = !Sez7::winfs::publishable(info);
+#else
         const QByteArray path = QFile::encodeName(it.next());
         struct stat st{};
-        if (::lstat(path.constData(), &st) || (!S_ISDIR(st.st_mode) &&
-            !(S_ISREG(st.st_mode) && st.st_nlink == 1)) || (st.st_mode & (S_ISUID | S_ISGID))) {
+        const bool unsupported = ::lstat(path.constData(), &st) || (!S_ISDIR(st.st_mode) &&
+            !(S_ISREG(st.st_mode) && st.st_nlink == 1)) || (st.st_mode & (S_ISUID | S_ISGID));
+#endif
+        if (unsupported) {
             if (error) *error = QObject::tr("Unsupported archive entry");
             return false;
         }
@@ -405,20 +434,41 @@ QString SevenZZ::checksum(const QString &path, const QString &type, QString *err
     }
 
     QString tool;
-    if (type.contains(QStringLiteral("MD5"), Qt::CaseInsensitive))
+    QString algorithm; // 7zz -scrc<ALGO> selector, used on Windows
+    if (type.contains(QStringLiteral("MD5"), Qt::CaseInsensitive)) {
         tool = QStringLiteral("md5sum");
-    else if (type.contains(QStringLiteral("SHA-1"), Qt::CaseInsensitive) ||
-             type.contains(QStringLiteral("SHA1"), Qt::CaseInsensitive))
+        algorithm = QStringLiteral("MD5");
+    } else if (type.contains(QStringLiteral("SHA-1"), Qt::CaseInsensitive) ||
+             type.contains(QStringLiteral("SHA1"), Qt::CaseInsensitive)) {
         tool = QStringLiteral("sha1sum");
-    else if (type.contains(QStringLiteral("SHA-256"), Qt::CaseInsensitive) ||
-             type.contains(QStringLiteral("SHA256"), Qt::CaseInsensitive))
+        algorithm = QStringLiteral("SHA1");
+    } else if (type.contains(QStringLiteral("SHA-256"), Qt::CaseInsensitive) ||
+             type.contains(QStringLiteral("SHA256"), Qt::CaseInsensitive)) {
         tool = QStringLiteral("sha256sum");
-    else {
+        algorithm = QStringLiteral("SHA256");
+    } else {
         if (error)
             *error = QObject::tr("Unsupported checksum type: %1").arg(type);
         return QString();
     }
 
+#ifdef _WIN32
+    // Windows ships no md5sum/sha1sum/sha256sum: the bundled 7zz computes it.
+    QByteArray out;
+    const int code = runSync({"h", "-scrc" + algorithm, "-spd", "--", path}, &out, 60000);
+    if (code != 0) {
+        if (error)
+            *error = QObject::tr("%1 failed (code %2)").arg(algorithm).arg(code);
+        return QString();
+    }
+    // 7zz h prints a summary line: "SHA256 for data:      <hash>"
+    const QRegExp re(QStringLiteral("for data:\\s+([0-9A-Fa-f]+)"));
+    if (re.indexIn(QString::fromUtf8(out)) >= 0)
+        return re.cap(1).toUpper();
+    if (error)
+        *error = QObject::tr("Empty %1 output").arg(algorithm);
+    return QString();
+#else
     QByteArray out;
     const int code = runCmd("/usr/bin/" + tool, {"--zero", "--", path}, &out, 60000);
     if (code != 0) {
@@ -435,6 +485,7 @@ QString SevenZZ::checksum(const QString &path, const QString &type, QString *err
         return QString();
     }
     return hash.toUpper();
+#endif
 }
 
 QString SevenZZ::benchmark(QString *error) {

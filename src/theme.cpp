@@ -4,9 +4,14 @@
 #include <QColor>
 #include <QPalette>
 #include <QProcess>
+#ifdef _WIN32
+#include <QSettings>
+#include <QVariant>
+#endif
 
 namespace Sez7 {
 
+#ifndef _WIN32
 static QString gsettingsGet(const QString &schema, const QString &key) {
     QProcess proc;
     proc.start(QStringLiteral("/usr/bin/gsettings"),
@@ -15,8 +20,23 @@ static QString gsettingsGet(const QString &schema, const QString &key) {
         return QString();
     return QString::fromLocal8Bit(proc.readAllStandardOutput()).trimmed();
 }
+#endif
 
 bool Theme::systemPrefersDark() {
+#ifdef _WIN32
+    // Windows has neither GTK nor gsettings: the per-user personalization flag
+    // in HKCU decides. AppsUseLightTheme is a DWORD, 0 means the dark theme.
+    QSettings personalize(
+        QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows"
+                       "\\CurrentVersion\\Themes\\Personalize"),
+        QSettings::NativeFormat);
+    const QVariant value = personalize.value(QStringLiteral("AppsUseLightTheme"));
+    if (!value.isValid())
+        return false;
+    bool ok = false;
+    const int light = value.toInt(&ok);
+    return ok && light == 0;
+#else
     const QByteArray gtkTheme = qgetenv("GTK_THEME");
     if (!gtkTheme.isEmpty())
         return QString::fromLocal8Bit(gtkTheme).contains(QStringLiteral("dark"),
@@ -38,6 +58,7 @@ bool Theme::systemPrefersDark() {
             return true;
     }
     return false;
+#endif
 }
 
 bool Theme::resolveDark(ThemeMode mode) {

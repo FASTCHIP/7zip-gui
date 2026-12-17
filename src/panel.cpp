@@ -50,8 +50,8 @@ QStringList localDrop(const QDropEvent *event,QWidget *view) {
 }
 template<class View> class CopyView final : public View {
 public:
-    Panel *panel;
-    explicit CopyView(Panel *p):View(p),panel(p){}
+    ::Panel *panel;
+    explicit CopyView(::Panel *p):View(p),panel(p){}
 protected:
     void startDrag(Qt::DropActions) override {emit panel->dragRequested(this);}
     void dragEnterEvent(QDragEnterEvent *event) override {allow(event);}
