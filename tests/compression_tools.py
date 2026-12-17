@@ -82,7 +82,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert bad.returncode==1 and 'SFX_EXTRACT_FAILED' in bad.stdout,(bad.returncode,bad.stdout)
                 unknown=sp.run([archive,'x','-y'],capture_output=True,text=True,timeout=20)
                 assert unknown.returncode==3 and 'unknown argument' in unknown.stderr,(unknown.returncode,unknown.stderr)
-                assert '7zip-gui SFX' in sp.run([archive,'--version'],capture_output=True,text=True).stdout
+                assert 'Z-ZIP SFX' in sp.run([archive,'--version'],capture_output=True,text=True).stdout
                 # Encrypted payload: a missing or wrong password is its own refusal,
                 # and the right one still extracts the same bytes.
                 add('encrypted.run',sfx='linux-gui',password=secret)

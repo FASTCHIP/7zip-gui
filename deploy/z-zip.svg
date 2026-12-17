@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Z-ZIP</title>
+  <rect x="8" y="8" width="496" height="496" rx="110" fill="#18212D" stroke="#35455A" stroke-width="8"/>
+  <path fill="#F4FAFF" d="M132 112 H368 V166 L216 306 H368 V362 H132 V308 L284 168 H132 Z"/>
+  <polyline fill="none" stroke="#2CE4CC" stroke-linejoin="round" stroke-linecap="round" stroke-width="24" points="126,420 162,398 198,420 234,398 270,420 306,398 342,420 378,398 414,420"/>
+</svg>

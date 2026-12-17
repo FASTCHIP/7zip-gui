@@ -18,10 +18,10 @@ if 'BUILD_TESTING:BOOL=OFF' not in (build/'CMakeCache.txt').read_text().splitlin
 qt=Path((build/'private-qt.txt').read_text()).resolve(strict=True)
 archives=source/'third_party/qt'
 inputs(archives)
-prefix=root/'usr/libexec/7zip-gui'
+prefix=root/'usr/libexec/z-zip'
 if prefix.exists(): raise SystemExit('Use an empty staging directory')
 subprocess.run(['cmake','--install',str(build),'--prefix',str(prefix)],check=True)
-licenses=prefix/'share/7zip-gui/licenses'
+licenses=prefix/'share/z-zip/licenses'
 for part in ['applications','icons','kio']:
     src=prefix/'share'/part
     if part=='kio' and not src.exists():continue
@@ -46,7 +46,7 @@ for rel in [
     target=prefix/'plugins'/rel
     target.parent.mkdir(exist_ok=True,parents=True)
     shutil.copy2(src,target)
-files=[prefix/'bin/7zip-gui',prefix/'bin/worker',*sorted((prefix/'plugins').rglob('*.so'))]
+files=[prefix/'bin/z-zip',prefix/'bin/worker',*sorted((prefix/'plugins').rglob('*.so'))]
 
 def dependencies(directory):
     env={'LC_ALL':'C','PATH':'/usr/bin:/bin','LD_LIBRARY_PATH':str(directory)}
@@ -93,28 +93,28 @@ for binary in sorted([*lib.glob('libQt5*.so.5'),*files[2:]]):
 (licenses/'sources.txt').write_text('\n'.join(manifest)+'\n')
 shutil.copyfile(source/'THIRD_PARTY_NOTICES.md',licenses/'credits.txt')
 (prefix/'bin/qt.conf').write_text('[Paths]\nPrefix=..\nPlugins=plugins\nLibraries=lib\n')
-launcher=root/('AppRun' if portable else 'usr/bin/7zip-gui')
+launcher=root/('AppRun' if portable else 'usr/bin/z-zip')
 launcher.parent.mkdir(parents=True,exist_ok=True)
 launcher.write_text('''#!/bin/sh
 set -eu
 base=${0%/*}
 case "$base" in /*) ;; *) base=$PWD/$base ;; esac
-home="$base/RELATIVE/libexec/7zip-gui"
+home="$base/RELATIVE/libexec/z-zip"
 export LD_LIBRARY_PATH="$home/lib"
 export QT_PLUGIN_PATH="$home/plugins"
 export QT_QPA_PLATFORM_PLUGIN_PATH="$home/plugins/platforms"
 unset QT_QPA_PLATFORMTHEME QT_STYLE_OVERRIDE
-exec "$home/bin/7zip-gui" "$@"
+exec "$home/bin/z-zip" "$@"
 '''.replace('RELATIVE','usr' if portable else '..'))
 launcher.chmod(0o755)
 if portable:
-    shutil.copyfile(root/'usr/share/applications/7zip-gui.desktop',root/'7zip-gui.desktop')
-    shutil.copyfile(root/'usr/share/icons/hicolor/48x48/apps/7zip-gui.png',root/'7zip-gui.png')
+    shutil.copyfile(root/'usr/share/applications/z-zip.desktop',root/'z-zip.desktop')
+    shutil.copyfile(root/'usr/share/icons/hicolor/48x48/apps/z-zip.png',root/'z-zip.png')
     shutil.copyfile(source/'third_party/AppImage-LICENSE',licenses/'AppImage.txt')
     runtime=(source/'third_party/runtime-x86_64').read_bytes()
     if hashlib.sha256(runtime).hexdigest()!='617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46':
         raise SystemExit('Unexpected AppImage runtime digest')
-    image=root.parent/f'7zip-gui-{app_version}-x86_64.AppImage'
+    image=root.parent/f'z-zip-{app_version}-x86_64.AppImage'
     image.write_bytes(runtime)
     subprocess.run(['mksquashfs',str(root),str(image),'-offset',str(len(runtime)),'-noappend','-comp','zstd','-Xcompression-level','19','-b','1M','-processors','2','-all-root','-no-progress'],check=True)
     with image.open("r+b") as f: f.write(runtime)

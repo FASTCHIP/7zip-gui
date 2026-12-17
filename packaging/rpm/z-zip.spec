@@ -1,15 +1,15 @@
 %global debug_package %{nil}
 %global _binary_payload w7.xzdio
 %global _build_id_links none
-%global __provides_exclude_from ^(%{_libexecdir}/7zip-gui/.*|%{_libdir}/qt5/plugins/kf5/kfileitemaction/7zip-gui-kio[.]so)$
+%global __provides_exclude_from ^(%{_libexecdir}/z-zip/.*|%{_libdir}/qt5/plugins/kf5/kfileitemaction/z-zip-kio[.]so)$
 # Optional host plugin: do not install the KDE desktop on a MATE system.
-%global __requires_exclude_from ^%{_libdir}/qt5/plugins/kf5/kfileitemaction/7zip-gui-kio[.]so$
+%global __requires_exclude_from ^%{_libdir}/qt5/plugins/kf5/kfileitemaction/z-zip-kio[.]so$
 %global __requires_exclude ^(libQt5.*|7z[.]so.*)$
 %global __brp_check_rpaths %{nil}
-Name: 7zip-gui
+Name: z-zip
 Version: 1.2.0
 Release: 1%{?dist}
-Summary: Standalone archive manager for RED OS 8
+Summary: Z-ZIP standalone archive manager for RED OS 8
 License: GPL-3.0-or-later AND LGPL-2.1-or-later AND LGPL-3.0-only AND GPL-2.0-or-later AND BSD-3-Clause AND BSD-2-Clause AND MIT AND LicenseRef-unRAR AND OFL-1.1 AND Bitstream-Vera
 URL: https://github.com/FASTCHIP/7zip-gui
 Source0: %{name}-%{version}.tar.gz
@@ -20,7 +20,7 @@ BuildRequires: libxkbcommon-devel libxkbcommon-x11-devel wayland-devel wayland-p
 BuildRequires: dejavu-sans-mono-fonts dejavu-sans-fonts google-noto-cjk-fonts-common google-noto-color-emoji-fonts
 ExclusiveArch: x86_64
 %description
-Local archive operations with bundled 7-Zip, Qt and native desktop integrations.
+Z-ZIP: local archive operations with bundled 7-Zip, Qt and native desktop integrations.
 %prep
 %autosetup
 %build
@@ -36,15 +36,15 @@ cmake --build release -j4
 %install
 python3 packaging/bundle.py release %{buildroot}
 %files
-%{_bindir}/7zip-gui
-%{_libexecdir}/7zip-gui
-%{_datadir}/applications/7zip-gui.desktop
-%{_datadir}/icons/hicolor/*/apps/7zip-gui.png
-%{_libdir}/qt5/plugins/kf5/kfileitemaction/7zip-gui-kio.so
-%{_libdir}/caja/extensions-2.0/lib7zip-gui-caja.so
-%{_libdir}/nemo/extensions-3.0/lib7zip-gui-nemo.so
-%{_libdir}/nautilus/extensions-4/lib7zip-gui-nautilus.so
-%{_libdir}/thunarx-3/lib7zip-gui-thunarx.so
+%{_bindir}/z-zip
+%{_libexecdir}/z-zip
+%{_datadir}/applications/z-zip.desktop
+%{_datadir}/icons/hicolor/*/apps/z-zip.png
+%{_libdir}/qt5/plugins/kf5/kfileitemaction/z-zip-kio.so
+%{_libdir}/caja/extensions-2.0/libz-zip-caja.so
+%{_libdir}/nemo/extensions-3.0/libz-zip-nemo.so
+%{_libdir}/nautilus/extensions-4/libz-zip-nautilus.so
+%{_libdir}/thunarx-3/libz-zip-thunarx.so
 %changelog
 * Mon Dec 14 2026 FASTCHIP - 1.2.0-1
 - ZIP64 directory recovery, graphical SFX for Linux and Windows, streamed .tar.* creation, measured compatibility and performance

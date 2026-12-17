@@ -348,7 +348,7 @@ bool SevenZZ::extract(const QString &archive, const QString &destDir,
         return false;
     }
     const QDir dest(target.canonicalFilePath());
-    QTemporaryDir stage(dest.filePath(".7zip-gui-XXXXXX"));
+    QTemporaryDir stage(dest.filePath(".z-zip-XXXXXX"));
     if (!stage.isValid()) {
         if (error) *error = stage.errorString();
         return false;
@@ -398,7 +398,7 @@ bool SevenZZ::createArchive(const QString &archive, const QStringList &inputs,
         if (error) *error = QObject::tr("File already exists: %1").arg(archive.toHtmlEscaped());
         return false;
     }
-    QTemporaryDir stage(target.absoluteDir().filePath(".7zip-gui-XXXXXX"));
+    QTemporaryDir stage(target.absoluteDir().filePath(".z-zip-XXXXXX"));
     if (!stage.isValid()) {
         if (error) *error = stage.errorString();
         return false;

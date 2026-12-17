@@ -47,11 +47,11 @@ if(SEZ7_WINDOWS_TEST_HOOKS)
     target_compile_definitions(worker PRIVATE SEZ7_TEST_HOOKS)
 endif()
 target_link_libraries(worker PRIVATE Qt5::Gui Qt5::Core "${SEZ7_ENGINE_DIR}/7z.lib" libzstd_static)
-add_dependencies(7zip-gui worker)
+add_dependencies(z-zip worker)
 
-add_custom_command(TARGET 7zip-gui POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SEZ7_ENGINE_DIR}/7zz.exe" "$<TARGET_FILE_DIR:7zip-gui>/7zz.exe"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SEZ7_ENGINE_DIR}/7z.dll" "$<TARGET_FILE_DIR:7zip-gui>/7z.dll"
+add_custom_command(TARGET z-zip POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SEZ7_ENGINE_DIR}/7zz.exe" "$<TARGET_FILE_DIR:z-zip>/7zz.exe"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SEZ7_ENGINE_DIR}/7z.dll" "$<TARGET_FILE_DIR:z-zip>/7z.dll"
     VERBATIM)
 
 install(TARGETS worker RUNTIME DESTINATION bin)
@@ -61,10 +61,10 @@ install(FILES
     "${SEZ7_7ZIP_SRC_DIR}/DOC/License.txt"
     "${SEZ7_7ZIP_SRC_DIR}/DOC/copying.txt"
     "${SEZ7_7ZIP_SRC_DIR}/DOC/unRarLicense.txt"
-    DESTINATION share/7zip-gui/licenses/7zip)
+    DESTINATION share/z-zip/licenses/7zip)
 install(FILES "${zstd_dir}/LICENSE" "${zstd_dir}/COPYING"
-        DESTINATION share/7zip-gui/licenses/zstd)
+        DESTINATION share/z-zip/licenses/zstd)
 
 # The external filters of the worker (brotli, lz4, lzip) are built from the same
-# pinned archives as on Linux and staged next to worker.exe and 7zip-gui.exe.
+# pinned archives as on Linux and staged next to worker.exe and z-zip.exe.
 include(packaging/windows/codecs_win.cmake)

@@ -57,7 +57,7 @@ def png_size(path):
 
 
 def run_desktop(exe, cwd, env, timeout_ms=20000):
-    name = f'7zip-gui-test-{os.getpid()}'
+    name = f'z-zip-test-{os.getpid()}'
     desk = user32.CreateDesktopW(name, None, None, 0, 0x000F01FF, None)
     require(bool(desk), f'CreateDesktopW failed: {ct.get_last_error()}')
     try:

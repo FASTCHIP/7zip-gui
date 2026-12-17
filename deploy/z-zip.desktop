@@ -1,14 +1,14 @@
 [Desktop Entry]
 Type=Application
-Name=7-Zip File Manager
-Name[ru]=Файловый менеджер 7-Zip
+Name=Z-ZIP
+Name[ru]=Z-ZIP
 GenericName=File Manager
 GenericName[ru]=Файловый менеджер
-Comment=Manage 7-Zip archives (GUI replica of 7zFM)
-Comment[ru]=Работа с архивами 7-Zip (GUI-реплика 7zFM)
-Exec=7zip-gui open %f
+Comment=Z-ZIP archive manager and two-panel file manager
+Comment[ru]=Z-ZIP — архиватор и двухпанельный файловый менеджер
+Exec=z-zip open %f
 MimeType=application/x-7z-compressed;application/zip;application/vnd.rar;application/x-rar;application/x-tar;application/gzip;application/x-compressed-tar;application/x-bzip;application/x-bzip-compressed-tar;application/x-xz;application/x-xz-compressed-tar;application/zstd;application/x-zstd-compressed-tar;application/x-lzma;application/x-cpio;application/x-iso9660-image;application/vnd.ms-cab-compressed;application/x-rpm;application/vnd.debian.binary-package;application/x-lz4;application/x-lzip;application/x-lz4-compressed-tar;application/x-lzip-compressed-tar;application/x-brotli;application/x-arj;application/x-lha;application/x-ms-wim;application/x-apple-diskimage;application/x-xar;application/x-msi;application/x-virtualbox-vdi;application/x-vhd-disk;application/x-qemu-disk;
-Icon=7zip-gui
+Icon=z-zip
 Terminal=false
 Categories=Utility;Archiving;
 StartupNotify=true

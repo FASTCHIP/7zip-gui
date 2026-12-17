@@ -17,10 +17,10 @@ static void launch(gpointer unused,gpointer data){
 typedef struct {gpointer menu; gchar **paths;guint n;} Menu;
 static void insert_action(const char *verb,const char *text,void *ptr){
     Menu *m=ptr;
-    gchar *id=g_strconcat("7zip-gui::",verb,NULL);
+    gchar *id=g_strconcat("z-zip::",verb,NULL);
     gchar **tokens=g_strsplit(text,"_",-1);gchar *label=g_strjoinv("__",tokens);g_strfreev(tokens);
-    gpointer item=@api@_menu_item_new(id,label,text,"7zip-gui");g_free(id);g_free(label);
-    gchar **argv=g_new0(gchar*,m->n+3);argv[0]=g_strdup("/usr/bin/7zip-gui");argv[1]=g_strdup(verb);
+    gpointer item=@api@_menu_item_new(id,label,text,"z-zip");g_free(id);g_free(label);
+    gchar **argv=g_new0(gchar*,m->n+3);argv[0]=g_strdup("/usr/bin/z-zip");argv[1]=g_strdup(verb);
     for(guint j=0;j<m->n;++j)argv[j+2]=g_strdup(m->paths[j]);
     g_signal_connect_data(item,"activate",G_CALLBACK(launch),argv,free_args,0);
     @api@_menu_append_item(m->menu,item);g_object_unref(item);
@@ -40,7 +40,7 @@ static GList *items(gpointer provider, @window@ GList *files){
     unsigned shown=sz_actions((const char *const*)paths,n,NULL,g_str_has_prefix(g_get_language_names()[0],"ru"),insert_action,&m);
     g_strfreev(paths);
     if(!shown){g_object_unref(menu);return NULL;}
-    gpointer top=@api@_menu_item_new("7zip-gui::menu","7-Zip","7-Zip","7zip-gui");
+    gpointer top=@api@_menu_item_new("z-zip::menu","Z-ZIP","Z-ZIP","z-zip");
     @api@_menu_item_@setter@(top,menu);g_object_unref(menu);return g_list_append(NULL,top);
 }
 typedef struct {GTypeInterface parent; GList *(*get_items)(gpointer,@window@ GList*);} Slot;

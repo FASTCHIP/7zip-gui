@@ -8,7 +8,7 @@
 // special file or a live operation - is left untouched. Nothing is ever removed
 // by name prefix or age alone, and the directory being published never contains
 // the lock, so publishing cannot copy it.
-static const QByteArray kWorkMagic("7zip-gui workdir v1\n");
+static const QByteArray kWorkMagic("z-zip workdir v1\n");
 static const QStringList kWorkKinds{"change", "layer", "volumes", "recover", "prep", "extract"};
 
 static Str workKind(const Str &base) {

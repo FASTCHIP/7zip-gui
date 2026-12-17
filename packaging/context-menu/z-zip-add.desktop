@@ -2,31 +2,31 @@
 Type=Service
 MimeType=all/all;all/allfiles;inode/directory;
 Actions=add;add-7z;add-zip;add-volume;
-Icon=7zip-gui
-X-KDE-Submenu=7-Zip
+Icon=z-zip
+X-KDE-Submenu=Z-ZIP
 X-KDE-Priority=TopLevel
 X-KDE-Protocol=file
 
 [Desktop Action add]
 Name=Add to archive…
 Name[ru]=Добавить к архиву…
-Icon=7zip-gui
-Exec=/usr/bin/7zip-gui add %F
+Icon=z-zip
+Exec=/usr/bin/z-zip add %F
 
 [Desktop Action add-7z]
 Name=Quick compress to 7z
 Name[ru]=Быстро сжать в 7z
-Icon=7zip-gui
-Exec=/usr/bin/7zip-gui add-7z %F
+Icon=z-zip
+Exec=/usr/bin/z-zip add-7z %F
 
 [Desktop Action add-zip]
 Name=Quick compress to ZIP
 Name[ru]=Быстро сжать в ZIP
-Icon=7zip-gui
-Exec=/usr/bin/7zip-gui add-zip %F
+Icon=z-zip
+Exec=/usr/bin/z-zip add-zip %F
 
 [Desktop Action add-volume]
 Name=Split archive into volumes…
 Name[ru]=Создать многотомный архив…
-Icon=7zip-gui
-Exec=/usr/bin/7zip-gui add-volume %F
+Icon=z-zip
+Exec=/usr/bin/z-zip add-volume %F

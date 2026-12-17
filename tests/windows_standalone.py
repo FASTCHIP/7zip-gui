@@ -48,7 +48,7 @@ import time
 user32 = ct.WinDLL('user32', use_last_error=True)
 kernel32 = ct.WinDLL('kernel32', use_last_error=True)
 
-PROGRAMS = ('7zip-gui.exe', 'worker.exe', '7zz.exe', '7z.dll',
+PROGRAMS = ('z-zip.exe', 'worker.exe', '7zz.exe', '7z.dll',
             'lz4.exe', 'brotli.exe', 'lzip.exe')
 QT_DLLS = ('Qt5Core.dll', 'Qt5Gui.dll', 'Qt5Widgets.dll', 'Qt5Svg.dll')
 PLUGINS = ('plugins/platforms/qwindows.dll',
@@ -385,7 +385,7 @@ def spawn(exe, cwd, environment, payload=b'', timeout_ms=60000, watch=True, args
 
 def check_layout(tree):
     bindir = tree / 'bin'
-    share = tree / 'share' / '7zip-gui'
+    share = tree / 'share' / 'z-zip'
     missing = [name for name in PROGRAMS + QT_DLLS + PLUGINS
                if not (bindir / name).is_file()]
     require(not missing, 'missing from bin/: %s' % ', '.join(missing))
@@ -405,7 +405,7 @@ def check_layout(tree):
                                ('licenses/7zip/License.txt', 1000)):
         path = share / text_file
         require(path.is_file() and path.stat().st_size >= minimum,
-                'missing or empty share/7zip-gui/%s' % text_file)
+                'missing or empty share/z-zip/%s' % text_file)
     for rel in ('help-ru.txt', 'help-en.txt', 'licenses/credits.txt',
                 'licenses/sources.txt', 'licenses/7zip/License.txt',
                 'licenses/zstd/LICENSE', 'licenses/lz4/COPYING',
@@ -414,7 +414,7 @@ def check_layout(tree):
                 'licenses/fonts/DejaVu-LICENSE.txt',
                 'licenses/fonts/NotoSansCJK-LICENSE.txt',
                 'licenses/fonts/NotoColorEmoji-LICENSE.txt'):
-        require((share / rel).is_file(), 'missing share/7zip-gui/%s' % rel)
+        require((share / rel).is_file(), 'missing share/z-zip/%s' % rel)
     return '%d files (bin+share+licenses+fonts)' % sum(1 for p in tree.rglob('*') if p.is_file())
 
 
@@ -442,7 +442,7 @@ def check_imports(tree):
                 if name.lower().startswith('api-ms-win-crt-') and name.lower() not in local:
                     problems.append('%s -> %s (dumpbin UCRT)' % (path.relative_to(tree), name))
     require(not problems, 'unresolved imports: %s' % ', '.join(problems))
-    gui = [name.lower() for name in pe_info(tree / 'bin' / '7zip-gui.exe')[1]]
+    gui = [name.lower() for name in pe_info(tree / 'bin' / 'z-zip.exe')[1]]
     require({'qt5core.dll', 'qt5gui.dll', 'qt5widgets.dll'} <= set(gui),
             'GUI does not import the Qt modules: %s' % gui)
     worker = [name.lower() for name in pe_info(tree / 'bin' / 'worker.exe')[1]]
@@ -541,7 +541,7 @@ def run_gui_offscreen(tree, root, env):
     local_env = dict(env, QT_QPA_PLATFORM='offscreen', QT_DEBUG_PLUGINS='1',
                      QT_LOGGING_TO_CONSOLE='1',
                      SEZ7_THEME='light', SEZ7_LANG='ru', SEZ7_NAV=str(docs), SEZ7_DUMP='1')
-    code, text, modules = spawn(tree / 'bin' / '7zip-gui.exe', tree, local_env,
+    code, text, modules = spawn(tree / 'bin' / 'z-zip.exe', tree, local_env,
                                 timeout_ms=40000, watch=True)
     require(code == 0, 'offscreen GUI rc=%d: %s' % (code, text[-600:]))
     require('platform=offscreen' in text, 'platform hook missing: %s' % text[:300])
@@ -551,8 +551,8 @@ def run_gui_offscreen(tree, root, env):
     font_line = next((line.split('=', 1)[1].strip() for line in text.splitlines()
                       if line.startswith('fontDir=')), '')
     require(font_line and Path(font_line).resolve().is_relative_to(
-        (tree / 'share' / '7zip-gui' / 'fonts').resolve()),
-        'fonts were not loaded from share/7zip-gui/fonts: %s' % font_line)
+        (tree / 'share' / 'z-zip' / 'fonts').resolve()),
+        'fonts were not loaded from share/z-zip/fonts: %s' % font_line)
     return text, modules
 
 
@@ -598,7 +598,7 @@ def check_gui_desktop(tree, root, env):
                      QT_LOGGING_TO_CONSOLE='1',
                      SEZ7_THEME='dark', SEZ7_LANG='en', SEZ7_NAV=str(root / 'home' / 'Документы'),
                      SEZ7_SHOT=str(shot))
-    code, text, modules = spawn(tree / 'bin' / '7zip-gui.exe', tree, local_env,
+    code, text, modules = spawn(tree / 'bin' / 'z-zip.exe', tree, local_env,
                                 timeout_ms=40000, watch=True)
     require(code == 0, 'desktop GUI rc=%d: %s' % (code, text[-600:]))
     require(shot.is_file(), 'no screenshot was written')
@@ -768,7 +768,7 @@ def check_negative_control(tree, root, env):
     """
     bare = root / 'bare'
     bare.mkdir(exist_ok=True)
-    for name in ('7zip-gui.exe', 'worker.exe'):
+    for name in ('z-zip.exe', 'worker.exe'):
         shutil.copy2(tree / 'bin' / name, bare / name)
 
     def outcome(exe, environment, payload=b''):
@@ -779,7 +779,7 @@ def check_negative_control(tree, root, env):
         except AssertionError:
             return ct.get_last_error() or 1
 
-    gui_rc = outcome(bare / '7zip-gui.exe', dict(env, QT_QPA_PLATFORM='offscreen',
+    gui_rc = outcome(bare / 'z-zip.exe', dict(env, QT_QPA_PLATFORM='offscreen',
                                                  SEZ7_DUMP='1'))
     require(gui_rc != 0, 'a GUI copy without the staged Qt DLLs started (rc=%d)' % gui_rc)
     worker_rc = outcome(bare / 'worker.exe', env, b'{"op":"list","paths":[]}\n')

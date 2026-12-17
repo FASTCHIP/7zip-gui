@@ -1,8 +1,8 @@
 {
   "KPlugin": {
-    "Id": "7zip-gui-kio",
-    "Name": "7-Zip",
-    "Icon": "7zip-gui",
+    "Id": "z-zip-kio",
+    "Name": "Z-ZIP",
+    "Icon": "z-zip",
     "MimeTypes": [
       "application/octet-stream",
       "inode/directory"

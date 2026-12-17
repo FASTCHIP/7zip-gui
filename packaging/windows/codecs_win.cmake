@@ -119,7 +119,7 @@ add_custom_target(sez7_lzip DEPENDS "${lzip_exe}")
 
 # --- staging target -----------------------------------------------------------
 # `codecs` builds all three programs and copies them next to worker.exe and
-# 7zip-gui.exe. It is part of ALL and worker depends on it, so a plain build of
+# z-zip.exe. It is part of ALL and worker depends on it, so a plain build of
 # either target leaves a complete, runnable directory. The destination is the
 # generator's runtime directory; $<TARGET_FILE_DIR:worker> cannot be used here
 # because it would create a dependency cycle (worker already depends on codecs).
@@ -145,8 +145,8 @@ install(TARGETS lz4cli brotli RUNTIME DESTINATION bin)
 install(PROGRAMS "${lzip_exe}" DESTINATION bin)
 install(FILES "${SEZ7_CODECS_DIR}/lz4/lz4-1.10.0/programs/COPYING"
               "${SEZ7_CODECS_DIR}/lz4/lz4-1.10.0/lib/LICENSE"
-        DESTINATION share/7zip-gui/licenses/lz4)
+        DESTINATION share/z-zip/licenses/lz4)
 install(FILES "${SEZ7_CODECS_DIR}/brotli/brotli-1.2.0/LICENSE"
-        DESTINATION share/7zip-gui/licenses/brotli)
+        DESTINATION share/z-zip/licenses/brotli)
 install(FILES "${SEZ7_CODECS_DIR}/lzip/lzip-1.25/COPYING"
-        DESTINATION share/7zip-gui/licenses/lzip)
+        DESTINATION share/z-zip/licenses/lzip)

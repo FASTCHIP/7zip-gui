@@ -57,11 +57,11 @@ void ensureUtf8Locale() {
 QString findFontDir() {
     const QString appDir = QCoreApplication::applicationDirPath();
     const QStringList candidates = {
-        appDir + QStringLiteral("/../share/7zip-gui/fonts"),
+        appDir + QStringLiteral("/../share/z-zip/fonts"),
         appDir + QStringLiteral("/../fonts"),
         appDir + QStringLiteral("/fonts"),
-        QStringLiteral("/usr/share/7zip-gui/fonts"),
-        QStringLiteral("/usr/share/fonts/7zip-gui"),
+        QStringLiteral("/usr/share/z-zip/fonts"),
+        QStringLiteral("/usr/share/fonts/z-zip"),
     };
     for (const QString &dir : candidates) {
         if (QDir(dir).exists())
@@ -330,11 +330,23 @@ int main(int argc, char *argv[]) {
     // 8-bit codec silently erase non-ASCII path components.
     QTextCodec::setCodecForLocale(QTextCodec::codecForName("UTF-8"));
     QApplication app(argc, argv);
-    app.setDesktopFileName("7zip-gui");
-    app.setApplicationName(QStringLiteral("7zip-gui"));
-    app.setApplicationDisplayName(QStringLiteral("7-Zip File Manager"));
-    app.setOrganizationDomain(QStringLiteral("7zip-gui.local"));
-    app.setWindowIcon(QIcon::fromTheme(QStringLiteral("7zip-gui")));
+    app.setDesktopFileName("z-zip");
+    app.setApplicationName(QStringLiteral("z-zip"));
+    app.setApplicationDisplayName(QStringLiteral("Z-ZIP"));
+    app.setOrganizationDomain(QStringLiteral("z-zip.local"));
+    QIcon appIcon = QIcon::fromTheme(QStringLiteral("z-zip"));
+    if (appIcon.isNull()) {
+        const QString dir = QCoreApplication::applicationDirPath();
+        for (const QString &rel : {QStringLiteral("/../share/icons/z-zip.ico"),
+                                    QStringLiteral("/../share/icons/hicolor/48x48/apps/z-zip.png"),
+                                    QStringLiteral("/../share/z-zip/z-zip.png")}) {
+            if (QFileInfo::exists(dir + rel)) {
+                appIcon = QIcon(dir + rel);
+                break;
+            }
+        }
+    }
+    app.setWindowIcon(appIcon);
 
     // Bundled fonts: the app must not depend on the system font set.
     const QString fontDir = findFontDir();
@@ -361,7 +373,7 @@ int main(int argc, char *argv[]) {
     // Localization: Russian by default; English is the tr() source language.
     Sez7::I18n::install();
 
-    // OS context-menu verbs: 7zip-gui <verb> [paths...] (Caja extension).
+    // OS context-menu verbs: z-zip <verb> [paths...] (Caja extension).
     QString cliVerb;
     QStringList cliArgs;
     if (argc > 1) {

@@ -30,12 +30,12 @@ const char *const kEnTitles[]={
     "Add to archive…","Quick compress to 7z","Quick compress to ZIP",
     "Split archive into volumes…","Split file without compression…",
     "Combine parts (.001)…","Extract here","Extract to subfolder",
-    "Extract to…","Test","Open in 7zip-gui"};
+    "Extract to…","Test","Open in Z-ZIP"};
 const char *const kRuTitles[]={
     "Добавить к архиву…","Быстро сжать в 7z","Быстро сжать в ZIP",
     "Создать многотомный архив…","Разделить файл без сжатия…",
     "Объединить части (.001)…","Распаковать здесь","Распаковать в подпапку",
-    "Распаковать в…","Тестировать","Открыть в 7zip-gui"};
+    "Распаковать в…","Тестировать","Открыть в Z-ZIP"};
 constexpr int kTitleCount=int(sizeof(kEnTitles)/sizeof(kEnTitles[0]));
 
 // A name we are willing to hand to the filesystem. Rejects "." and "..", path
@@ -165,7 +165,7 @@ unsigned sz_actions(const char *const *paths,unsigned n,const char *dest,int rus
     }
     // menu.ini keeps the same layout as on Linux, so settings stay portable.
     QSettings config(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)+
-                     QStringLiteral("/7zip-gui/menu.ini"),QSettings::IniFormat);
+                     QStringLiteral("/z-zip/menu.ini"),QSettings::IniFormat);
     const auto enabled=[&config](const char *key){
         const QString name=QStringLiteral("Menu/")+QString::fromLatin1(key);
         return !config.contains(name)||config.value(name).toBool();

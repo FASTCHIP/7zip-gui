@@ -2,7 +2,7 @@
 from pathlib import Path
 import json,os,stat,subprocess as sp,sys,tempfile,time
 worker=Path(sys.argv[1]).resolve()
-magic=b'7zip-gui workdir v1\n'
+magic=b'z-zip workdir v1\n'
 def lockpath(d):return d.with_name(d.name+'.lock')
 def marker_body(kind,d):
     st=os.lstat(d)

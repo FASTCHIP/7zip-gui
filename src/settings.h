@@ -8,7 +8,7 @@ namespace Sez7 {
 
 enum class ThemeMode { FollowSystem = 0, Light = 1, Dark = 2 };
 
-// Persistent application settings (INI, ~/.config/7zip-gui/7zip-gui.conf).
+// Persistent application settings (INI, ~/.config/z-zip/z-zip.conf).
 // Replaces the original's registry key Software\7-Zip\FM.
 class Settings {
 public:

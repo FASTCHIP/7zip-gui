@@ -44,14 +44,14 @@ def main():
     repo = Path(__file__).resolve().parents[2]
     standalone = args.standalone.resolve()
     out = args.out.resolve()
-    if not (standalone / 'bin' / '7zip-gui.exe').is_file():
+    if not (standalone / 'bin' / 'z-zip.exe').is_file():
         raise SystemExit('Not a standalone tree: %s' % standalone)
-    if not (standalone / 'share' / '7zip-gui' / 'fonts').is_dir():
+    if not (standalone / 'share' / 'z-zip' / 'fonts').is_dir():
         raise SystemExit('Standalone tree has no fonts/licenses: %s' % standalone)
     version = args.version
     if not version:
         text = (repo / 'CMakeLists.txt').read_text(encoding='utf-8')
-        m = re.search(r'project\s*\(\s*7zip-gui\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)', text)
+        m = re.search(r'project\s*\(\s*z-zip\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)', text)
         if not m:
             raise SystemExit('Cannot read project version from CMakeLists.txt')
         version = m.group(1)

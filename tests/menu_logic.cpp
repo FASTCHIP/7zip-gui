@@ -15,7 +15,7 @@ Map actions(QStringList paths,const QString &dest={}){
 }
 int main(int argc,char **argv){
     QTemporaryDir tmp; REQUIRE(tmp.isValid());qputenv("XDG_CONFIG_HOME",tmp.path().toUtf8());
-    QCoreApplication app(argc,argv);QDir base(tmp.path());REQUIRE(base.mkdir("7zip-gui")&&base.mkdir("Мои файлы"));
+    QCoreApplication app(argc,argv);QDir base(tmp.path());REQUIRE(base.mkdir("z-zip")&&base.mkdir("Мои файлы"));
     const auto folder=base.filePath("Мои файлы");
     const auto file=folder+"/пример.v2.txt",zip=folder+"/пример.zip",part=folder+"/abc.7z.001",hidden=folder+"/.profile";
     for(auto path:{file,zip,part,hidden}){QFile f(path);REQUIRE(f.open(QIODevice::NewOnly|QIODevice::WriteOnly));}
@@ -26,7 +26,7 @@ int main(int argc,char **argv){
     REQUIRE(actions({hidden})["add-zip"].contains(".profile.zip"));
     auto multi=actions({zip,file});REQUIRE(multi.size()==4&&multi["add-zip"].contains("Мои файлы.zip"));
     REQUIRE(actions({file,"relative"}).isEmpty());REQUIRE(actions({}).isEmpty());
-    auto prefs=[&](QByteArray text){QFile conf(base.filePath("7zip-gui/menu.ini"));return conf.open(QIODevice::WriteOnly)&&conf.write(text)==text.size();};
+    auto prefs=[&](QByteArray text){QFile conf(base.filePath("z-zip/menu.ini"));return conf.open(QIODevice::WriteOnly)&&conf.write(text)==text.size();};
     REQUIRE(prefs("[Menu]\nadd-zip=false\ndynamic=false\n"));
     auto reduced=actions({zip}); REQUIRE(!reduced.contains("add-zip") && reduced["add-7z"]=="Быстро сжать в 7z");
     REQUIRE(prefs("[Menu]\nenabled=false\n"));REQUIRE(actions({file}).isEmpty());

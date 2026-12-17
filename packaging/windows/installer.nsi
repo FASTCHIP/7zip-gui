@@ -1,4 +1,4 @@
-# 7zip-gui Windows x64 installer (NSIS 3, per-user install, no admin).
+# z-zip Windows x64 installer (NSIS 3, per-user install, no admin).
 Unicode true
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
@@ -19,12 +19,12 @@ Unicode true
   !define ICON "${NSISDIR}\Contrib\Graphics\Icons\modern-install.ico"
 !endif
 
-Name "7-Zip File Manager"
-Caption "7-Zip File Manager ${VERSION} Setup"
-BrandingText "7-Zip File Manager ${VERSION} x64"
+Name "Z-ZIP"
+Caption "Z-ZIP ${VERSION} Setup"
+BrandingText "Z-ZIP ${VERSION} x64"
 OutFile "${OUTFILE}"
-InstallDir "$LOCALAPPDATA\Programs\7zip-gui"
-InstallDirRegKey HKCU "Software\7zip-gui" "InstallDir"
+InstallDir "$LOCALAPPDATA\Programs\z-zip"
+InstallDirRegKey HKCU "Software\z-zip" "InstallDir"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 SetCompressorDictSize 32
@@ -33,18 +33,18 @@ ShowUninstDetails show
 Icon "${ICON}"
 UninstallIcon "${ICON}"
 VIProductVersion "${VERSION4}"
-VIAddVersionKey "ProductName" "7-Zip File Manager"
-VIAddVersionKey "FileDescription" "7-Zip File Manager ${VERSION} x64 installer"
+VIAddVersionKey "ProductName" "Z-ZIP"
+VIAddVersionKey "FileDescription" "Z-ZIP ${VERSION} x64 installer"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "FASTCHIP"
-VIAddVersionKey "OriginalFilename" "7zip-gui-${VERSION}-x64-setup.exe"
+VIAddVersionKey "OriginalFilename" "z-zip-${VERSION}-x64-setup.exe"
 
 !define MUI_ABORTWARNING
 !define MUI_ICON "${ICON}"
 !define MUI_UNICON "${ICON}"
-!define MUI_FINISHPAGE_RUN "$INSTDIR\bin\7zip-gui.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "Launch 7-Zip File Manager"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\bin\z-zip.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "Launch Z-ZIP"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -54,49 +54,49 @@ VIAddVersionKey "OriginalFilename" "7zip-gui-${VERSION}-x64-setup.exe"
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Russian"
 
-Section "7-Zip File Manager" SecMain
+Section "Z-ZIP" SecMain
   SectionIn RO
   SetOutPath "$INSTDIR"
   File /r "${STAGE}\*.*"
   WriteUninstaller "$INSTDIR\uninstall.exe"
-  CreateDirectory "$SMPROGRAMS\7-Zip File Manager"
-  CreateShortcut "$SMPROGRAMS\7-Zip File Manager\7-Zip File Manager.lnk" \
-    "$INSTDIR\bin\7zip-gui.exe" "" "$INSTDIR\share\icons\7zip-gui.ico" 0
-  CreateShortcut "$SMPROGRAMS\7-Zip File Manager\Uninstall.lnk" \
+  CreateDirectory "$SMPROGRAMS\Z-ZIP"
+  CreateShortcut "$SMPROGRAMS\Z-ZIP\Z-ZIP.lnk" \
+    "$INSTDIR\bin\z-zip.exe" "" "$INSTDIR\share\icons\z-zip.ico" 0
+  CreateShortcut "$SMPROGRAMS\Z-ZIP\Uninstall.lnk" \
     "$INSTDIR\uninstall.exe" "" "$INSTDIR\uninstall.exe" 0
-  CreateShortcut "$DESKTOP\7-Zip File Manager.lnk" \
-    "$INSTDIR\bin\7zip-gui.exe" "" "$INSTDIR\share\icons\7zip-gui.ico" 0
-  WriteRegStr HKCU "Software\7zip-gui" "InstallDir" "$INSTDIR"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\7zip-gui" \
-    "DisplayName" "7-Zip File Manager"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\7zip-gui" \
+  CreateShortcut "$DESKTOP\Z-ZIP.lnk" \
+    "$INSTDIR\bin\z-zip.exe" "" "$INSTDIR\share\icons\z-zip.ico" 0
+  WriteRegStr HKCU "Software\z-zip" "InstallDir" "$INSTDIR"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\z-zip" \
+    "DisplayName" "Z-ZIP"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\z-zip" \
     "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\7zip-gui" \
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\z-zip" \
     "Publisher" "FASTCHIP"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\7zip-gui" \
-    "DisplayIcon" "$INSTDIR\share\icons\7zip-gui.ico"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\7zip-gui" \
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\z-zip" \
+    "DisplayIcon" "$INSTDIR\share\icons\z-zip.ico"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\z-zip" \
     "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\7zip-gui" \
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\z-zip" \
     "UninstallString" '"$INSTDIR\uninstall.exe"'
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\7zip-gui" \
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\z-zip" \
     "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
-  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\7zip-gui" \
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\z-zip" \
     "NoModify" 1
-  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\7zip-gui" \
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\z-zip" \
     "NoRepair" 1
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   IntFmt $0 "0x%08X" $0
-  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\7zip-gui" \
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\z-zip" \
     "EstimatedSize" "$0"
 SectionEnd
 
 Section "Uninstall"
-  Delete "$DESKTOP\7-Zip File Manager.lnk"
-  Delete "$SMPROGRAMS\7-Zip File Manager\7-Zip File Manager.lnk"
-  Delete "$SMPROGRAMS\7-Zip File Manager\Uninstall.lnk"
-  RMDir "$SMPROGRAMS\7-Zip File Manager"
+  Delete "$DESKTOP\Z-ZIP.lnk"
+  Delete "$SMPROGRAMS\Z-ZIP\Z-ZIP.lnk"
+  Delete "$SMPROGRAMS\Z-ZIP\Uninstall.lnk"
+  RMDir "$SMPROGRAMS\Z-ZIP"
   RMDir /r "$INSTDIR"
-  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\7zip-gui"
-  DeleteRegKey HKCU "Software\7zip-gui"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\z-zip"
+  DeleteRegKey HKCU "Software\z-zip"
 SectionEnd

@@ -1,10 +1,10 @@
 """Check a relocated root against its Qt manifest and optional original SDK."""
 from pathlib import Path
 import hashlib, subprocess as sp, sys
-root=Path(sys.argv[1]).resolve()/'usr/libexec/7zip-gui'
+root=Path(sys.argv[1]).resolve()/'usr/libexec/z-zip'
 sdk=Path(sys.argv[2]).resolve() if len(sys.argv)>2 else None
 files={*root.glob('lib/libQt5*.so*'),*root.glob('plugins/**/*.so')}
-manifest=(root/'share/7zip-gui/licenses/sources.txt').read_text().splitlines()
+manifest=(root/'share/z-zip/licenses/sources.txt').read_text().splitlines()
 records=manifest[manifest.index('SDK SHA256 | staged SHA256 | relative path')+1:]
 if not files or len(files)!=len(records):raise RuntimeError('Qt file count mismatch')
 covered=set()
@@ -18,7 +18,7 @@ for row in records:
 if covered!=files:raise RuntimeError('Unlisted Qt file')
 for rel in ['platforms/libqxcb.so','platforms/libqwayland-generic.so','platforms/libqoffscreen.so']:
     if root/'plugins'/rel not in covered:raise RuntimeError('Missing '+rel)
-for target in [root/'bin/7zip-gui',root/'bin/worker',*files]:
+for target in [root/'bin/z-zip',root/'bin/worker',*files]:
     report=sp.check_output(['ldd',target],env={'LC_ALL':'C','PATH':'/usr/bin:/bin'},text=True)
     if 'not found' in report: raise RuntimeError(report)
     for line in report.splitlines():

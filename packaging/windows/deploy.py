@@ -8,16 +8,16 @@ and ``--ucrt``, auto-detected in the Build Tools / Windows Kits). Nothing is
 installed into the system, the registry or the SDK.
 
 The layout follows the Linux install prefix so the application's existing
-``applicationDirPath() + "/../share/7zip-gui"`` lookup works unchanged:
+``applicationDirPath() + "/../share/z-zip"`` lookup works unchanged:
 
-    <out>/bin/7zip-gui.exe  worker.exe  7zz.exe  7z.dll
+    <out>/bin/z-zip.exe  worker.exe  7zz.exe  7z.dll
          lz4.exe  brotli.exe  lzip.exe
          Qt5Core.dll Qt5Gui.dll Qt5Widgets.dll Qt5Svg.dll
          vcruntime140.dll msvcp140.dll ...  ucrtbase.dll api-ms-win-crt-*.dll ...
          plugins/platforms/qwindows.dll qoffscreen.dll
          plugins/imageformats/*.dll plugins/iconengines/*.dll plugins/styles/*.dll
          qt.conf
-    <out>/share/7zip-gui/fonts/*.ttf *.ttc
+    <out>/share/z-zip/fonts/*.ttf *.ttc
          help-ru.txt help-en.txt README.md THIRD_PARTY_NOTICES.md
          licenses/7zip/... licenses/zstd/... licenses/lz4/... licenses/brotli/...
          licenses/lzip/... licenses/qtbase/... licenses/qtsvg/...
@@ -41,7 +41,7 @@ import sys
 import tarfile
 
 # Programs and DLLs produced by the CMake build (Release).
-BINARIES = ('7zip-gui.exe', 'worker.exe', '7zz.exe', '7z.dll',
+BINARIES = ('z-zip.exe', 'worker.exe', '7zz.exe', '7z.dll',
             'lz4.exe', 'brotli.exe', 'lzip.exe')
 
 # Qt runtime DLLs the application links against directly.
@@ -297,7 +297,7 @@ def extract_qt_licenses(licenses, qt_sources, repo):
 
 
 def stage_licenses(out, qt_sources, repo, qt, pulled, version):
-    share = out / 'share' / '7zip-gui'
+    share = out / 'share' / 'z-zip'
     licenses = share / 'licenses'
     if not (licenses / '7zip' / 'License.txt').is_file():
         raise SystemExit('cmake --install did not stage the 7zip license')
@@ -370,7 +370,7 @@ def embedded(data, needle):
 
 def verify(out, qt):
     bindir = out / 'bin'
-    share = out / 'share' / '7zip-gui'
+    share = out / 'share' / 'z-zip'
     licenses = share / 'licenses'
     problems, notes = [], []
     qt_low = str(qt.resolve()).lower()
@@ -419,7 +419,7 @@ def verify(out, qt):
         if not path.is_file():
             problems.append('missing staged file: %s' % path.relative_to(out))
     if not list((share / 'fonts').glob('*.tt*')):
-        problems.append('missing staged fonts under share/7zip-gui/fonts')
+        problems.append('missing staged fonts under share/z-zip/fonts')
     return problems, notes
 
 
@@ -504,7 +504,7 @@ def main():
     if problems:
         raise SystemExit('Staged tree is not self-contained:\n  ' + '\n  '.join(problems))
 
-    lines = ['7zip-gui Windows x64 standalone tree',
+    lines = ['z-zip Windows x64 standalone tree',
              'Qt version: %s' % version,
              'source Release: %s' % release,
              'source Qt: %s' % qt,

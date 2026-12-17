@@ -26,7 +26,7 @@
 
 namespace {
 using Sez7::Settings;
-const QByteArray id="7zip-gui.desktop";
+const QByteArray id="z-zip.desktop";
 const QByteArray group="[Default Applications]";
 struct Type { const char *suffix;const char *mime; };
 const Type types[]={
@@ -116,10 +116,10 @@ void MainWindow::desktopIntegration(){
     if(m_jobs||!m_pending.isEmpty())return;
     const QString config=QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
     if(config.isEmpty()||!QDir::isAbsolutePath(config))return;
-    const QString dir=config+"/7zip-gui",menuName=dir+"/menu.ini",mimeName=config+"/mimeapps.list";
+    const QString dir=config+"/z-zip",menuName=dir+"/menu.ini",mimeName=config+"/mimeapps.list";
     const bool ru=Settings::instance().language()=="ru";
-    const bool installed=QCoreApplication::applicationFilePath()=="/usr/libexec/7zip-gui/bin/7zip-gui" &&
-        QFileInfo("/usr/share/applications/7zip-gui.desktop").isFile()&&QFileInfo("/usr/bin/7zip-gui").isExecutable();
+    const bool installed=QCoreApplication::applicationFilePath()=="/usr/libexec/z-zip/bin/z-zip" &&
+        QFileInfo("/usr/share/applications/z-zip.desktop").isFile()&&QFileInfo("/usr/bin/z-zip").isExecutable();
     QDialog dlg(this);dlg.setWindowTitle(tr("Desktop integration"));dlg.setMinimumWidth(620);
     auto *layout=new QVBoxLayout(&dlg);auto *tabs=new QTabWidget(&dlg);layout->addWidget(tabs);
     auto *menuTab=new QWidget;tabs->addTab(menuTab,tr("Context menu"));auto *v=new QVBoxLayout(menuTab);

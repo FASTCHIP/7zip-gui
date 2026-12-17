@@ -7,9 +7,9 @@ root=Path(__file__).resolve().parents[1]
 folder=root/'third_party/qt'
 inputs(folder)
 output=Path(sys.argv[1]).resolve();output.parent.mkdir(parents=True,exist_ok=True)
-version=re.search(r'project\(7zip-gui VERSION ([0-9.]+)',(root/'CMakeLists.txt').read_text(encoding='utf-8'))
+version=re.search(r'project\(z-zip VERSION ([0-9.]+)',(root/'CMakeLists.txt').read_text(encoding='utf-8'))
 if not version: raise SystemExit('Missing project version')
-prefix='7zip-gui-'+version.group(1)+'/'
+prefix='z-zip-'+version.group(1)+'/'
 
 def git(*args):
     return subprocess.check_output(['git',*args],cwd=root,text=True).strip()

@@ -129,7 +129,7 @@ class Desktop:
     """A private desktop: nothing appears on the user's screen."""
 
     def __init__(self):
-        self.name = f'7zip-gui-jobs-{os.getpid()}'
+        self.name = f'z-zip-jobs-{os.getpid()}'
         self.handle = None
 
     def __enter__(self):
@@ -181,7 +181,7 @@ def run_gui(exe, env, desktop, timeout=120, watch_workers=False):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('--exe', type=Path, required=True, help='7zip-gui.exe of a test build')
+    ap.add_argument('--exe', type=Path, required=True, help='z-zip.exe of a test build')
     ap.add_argument('--out', type=Path, required=True, help='fresh directory for fixtures')
     ap.add_argument('--qt-bin', type=Path, required=True)
     ap.add_argument('--qt-plugins', type=Path, required=True)

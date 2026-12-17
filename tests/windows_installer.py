@@ -44,26 +44,26 @@ def main():
     root.mkdir(parents=True)
     install = root / 'installed'
     user = Path(os.environ['USERPROFILE'])
-    desktop = user / 'Desktop' / '7-Zip File Manager.lnk'
-    start = Path(os.environ['APPDATA']) / 'Microsoft' / 'Windows' / 'Start Menu' / 'Programs' / '7-Zip File Manager'
-    reg = r'Software\Microsoft\Windows\CurrentVersion\Uninstall\7zip-gui'
-    appreg = r'Software\7zip-gui'
+    desktop = user / 'Desktop' / 'Z-ZIP.lnk'
+    start = Path(os.environ['APPDATA']) / 'Microsoft' / 'Windows' / 'Start Menu' / 'Programs' / 'Z-ZIP'
+    reg = r'Software\Microsoft\Windows\CurrentVersion\Uninstall\z-zip'
+    appreg = r'Software\z-zip'
     assert not install.exists()
     assert not reg_exists(reg), 'uninstall registry key already exists'
 
     try:
         p = sp.run([str(setup), '/S', '/D=' + str(install)], capture_output=True, timeout=300)
         assert p.returncode == 0, (p.returncode, p.stdout[-300:], p.stderr[-300:])
-        assert (install / 'bin' / '7zip-gui.exe').is_file()
+        assert (install / 'bin' / 'z-zip.exe').is_file()
         assert (install / 'bin' / 'vcruntime140.dll').is_file()
         assert (install / 'bin' / 'msvcp140.dll').is_file()
         assert (install / 'bin' / 'ucrtbase.dll').is_file()
-        assert (install / 'share' / '7zip-gui' / 'fonts' / 'DejaVuSans.ttf').is_file()
-        assert (install / 'share' / '7zip-gui' / 'help-ru.txt').is_file()
-        assert (install / 'share' / '7zip-gui' / 'licenses' / 'qtbase' / 'LICENSE.LGPL3').is_file()
-        assert (install / 'share' / 'icons' / '7zip-gui.ico').is_file()
+        assert (install / 'share' / 'z-zip' / 'fonts' / 'DejaVuSans.ttf').is_file()
+        assert (install / 'share' / 'z-zip' / 'help-ru.txt').is_file()
+        assert (install / 'share' / 'z-zip' / 'licenses' / 'qtbase' / 'LICENSE.LGPL3').is_file()
+        assert (install / 'share' / 'icons' / 'z-zip.ico').is_file()
         assert (install / 'uninstall.exe').is_file()
-        assert desktop.is_file() and (start / '7-Zip File Manager.lnk').is_file(), 'shortcuts missing'
+        assert desktop.is_file() and (start / 'Z-ZIP.lnk').is_file(), 'shortcuts missing'
         assert reg_exists(reg) and reg_exists(appreg), 'uninstall registry keys missing'
 
         installed = {p.relative_to(install).as_posix(): p for p in install.rglob('*') if p.is_file()}
@@ -101,7 +101,7 @@ def main():
                 time.sleep(0.5)
             if install.exists():
                 shutil.rmtree(install, ignore_errors=True)
-            for path in (desktop, start / '7-Zip File Manager.lnk', start / 'Uninstall.lnk'):
+            for path in (desktop, start / 'Z-ZIP.lnk', start / 'Uninstall.lnk'):
                 if path.exists():
                     path.unlink()
             if start.exists():

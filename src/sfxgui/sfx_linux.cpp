@@ -56,7 +56,7 @@ struct Labels
 };
 
 Labels g_en = {
-    "7zip-gui - extract files",
+    "Z-ZIP - extract files",
     "Archive:",
     "Extract to:",
     "Browse...",
@@ -75,7 +75,7 @@ Labels g_en = {
      "empty component", "reserved name", "too long", "refused"}};
 
 Labels g_ru = {
-    "7zip-gui - распаковка",
+    "Z-ZIP - распаковка",
     "Архив:",
     "Распаковать в:",
     "Обзор...",
@@ -763,7 +763,7 @@ int main(int argc, char **argv)
     }
     else if (arg == "--version" || arg == "-v")
     {
-      std::printf("7zip-gui SFX\n");
+      std::printf("Z-ZIP SFX\n");
       return 0;
     }
     else if (arg == "--help" || arg == "-h")

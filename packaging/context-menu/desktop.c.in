@@ -3,8 +3,8 @@
 #include <string.h>
 
 const char *const sz_commands[]={"add","add-7z","add-zip","add-volume","split","combine","extract-here","extract-folder","extract-to","test","open",NULL};
-static const char *const en[]={"Add to archive…","Quick compress to 7z","Quick compress to ZIP","Split archive into volumes…","Split file without compression…","Combine parts (.001)…","Extract here","Extract to subfolder","Extract to…","Test","Open in 7zip-gui"};
-static const char *const ru[]={"Добавить к архиву…","Быстро сжать в 7z","Быстро сжать в ZIP","Создать многотомный архив…","Разделить файл без сжатия…","Объединить части (.001)…","Распаковать здесь","Распаковать в подпапку","Распаковать в…","Тестировать","Открыть в 7zip-gui"};
+static const char *const en[]={"Add to archive…","Quick compress to 7z","Quick compress to ZIP","Split archive into volumes…","Split file without compression…","Combine parts (.001)…","Extract here","Extract to subfolder","Extract to…","Test","Open in Z-ZIP"};
+static const char *const ru[]={"Добавить к архиву…","Быстро сжать в 7z","Быстро сжать в ZIP","Создать многотомный архив…","Разделить файл без сжатия…","Объединить части (.001)…","Распаковать здесь","Распаковать в подпапку","Распаковать в…","Тестировать","Открыть в Z-ZIP"};
 const char *sz_title(int i,int russian){ return russian?ru[i]:en[i]; }
 void sz_free(char *s){ g_free(s); }
 static gboolean valid(const char *s){return s&&*s&&!strchr(s,'/')&&strcmp(s,".")&&strcmp(s,"..");}
@@ -49,7 +49,7 @@ unsigned sz_actions(const char *const *paths,unsigned n,const char *dest,int rus
     for(unsigned i=0;i<n;++i)
         if(!paths[i]||!g_path_is_absolute(paths[i])||!g_utf8_validate(paths[i],-1,NULL)||
            g_file_test(paths[i],G_FILE_TEST_IS_SYMLINK))return 0;
-    gchar *config=g_build_filename(g_get_user_config_dir(),"7zip-gui","menu.ini",NULL);
+    gchar *config=g_build_filename(g_get_user_config_dir(),"z-zip","menu.ini",NULL);
     GKeyFile *cfg=g_key_file_new();g_key_file_load_from_file(cfg,config,0,NULL);g_free(config);
     if(!enabled(cfg,"enabled")){g_key_file_unref(cfg);return 0;}
     gboolean dynamic=enabled(cfg,"dynamic");

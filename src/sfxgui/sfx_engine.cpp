@@ -660,7 +660,7 @@ Result Extract(const std::string &archivePath, const std::string &destDir, Ui *u
   // Stage everything inside the destination so the final move is a rename.
   FString staging = destFs;
   staging.Add_PathSepar();
-  staging += FromUtf8(".7zip-gui-sfx.");
+  staging += FromUtf8(".z-zip-sfx.");
   {
     char suffix[32];
     std::snprintf(suffix, sizeof(suffix), "%lu", ProcessId());

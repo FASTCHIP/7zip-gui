@@ -24,13 +24,13 @@ public:
             ctx.paths<<path;bytes<<path.toUtf8();
         }
         for(const auto &s:bytes)names<<s.constData();
-        ctx.menu=new QMenu(QStringLiteral("7-Zip"),parent);ctx.menu->setIcon(QIcon::fromTheme("7zip-gui"));
+        ctx.menu=new QMenu(QStringLiteral("Z-ZIP"),parent);ctx.menu->setIcon(QIcon::fromTheme("z-zip"));
         auto count=sz_actions(names.constData(),names.size(),nullptr,QLocale().language()==QLocale::Russian,
             [](const char *verb,const char *text,void *opaque){
                 auto &ctx=*static_cast<Actions*>(opaque);
                 auto *action=ctx.menu->addAction(QString::fromUtf8(text).replace('&',"&&"));
                 const auto args=QStringList{QString::fromLatin1(verb)}+ctx.paths;
-                QObject::connect(action,&QAction::triggered,action,[args]{QProcess::startDetached("/usr/bin/7zip-gui",args);});
+                QObject::connect(action,&QAction::triggered,action,[args]{QProcess::startDetached("/usr/bin/z-zip",args);});
             },&ctx);
         if(!count){delete ctx.menu;return {};}
         return {ctx.menu->menuAction()};

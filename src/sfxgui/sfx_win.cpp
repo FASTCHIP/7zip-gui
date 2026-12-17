@@ -53,12 +53,12 @@ struct Labels
 };
 
 const Labels g_en = {
-    L"7zip-gui - extract files", L"Archive:", L"Extract to:", L"Browse...",
+    L"Z-ZIP - extract files", L"Archive:", L"Extract to:", L"Browse...",
     L"Password:", L"(if required)", L"Extract", L"Cancel", L"Close",
     L"Ready to extract", L"Extracting", L"Reading archive", L"Done", L"Cancelled"};
 
 const Labels g_ru = {
-    L"7zip-gui — распаковка", L"Архив:", L"Распаковать в:", L"Обзор...",
+    L"Z-ZIP — распаковка", L"Архив:", L"Распаковать в:", L"Обзор...",
     L"Пароль:", L"(если нужен)", L"Распаковать", L"Отмена", L"Закрыть",
     L"Готово к распаковке", L"Распаковка", L"Чтение архива", L"Готово", L"Отменено"};
 
@@ -797,7 +797,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int)
       stdinPassword = true;
     else if (arg == L"--version" || arg == L"-v")
     {
-      printf("7zip-gui SFX\n");
+      printf("Z-ZIP SFX\n");
       fflush(stdout);
       return 0;
     }

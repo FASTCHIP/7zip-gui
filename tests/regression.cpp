@@ -89,7 +89,7 @@ int main(int argc, char **argv) {
     err.clear();
     CHECK(SevenZZ::list(dir.filePath("bad.zip"), &err).isEmpty() && !err.isEmpty());
     CHECK(!SevenZZ::extract(dir.filePath("bad.zip"), out, {}, &err));
-    CHECK(QDir(out).entryList({".7zip-gui-*"}, QDir::Hidden | QDir::Dirs).isEmpty());
+    CHECK(QDir(out).entryList({".z-zip-*"}, QDir::Hidden | QDir::Dirs).isEmpty());
     const QString link = dir.filePath("in/loop");
     CHECK(QFile::link(dir.filePath("in"), link));
     DirModel model;
@@ -164,7 +164,7 @@ int main(int argc, char **argv) {
         buttons->button(QDialogButtonBox::Ok)->click();
     });
     integration->trigger();CHECK(preferences);
-    QSettings menuPrefs(tmp.filePath("7zip-gui/menu.ini"),QSettings::IniFormat);
+    QSettings menuPrefs(tmp.filePath("z-zip/menu.ini"),QSettings::IniFormat);
     CHECK(!menuPrefs.value("Menu/add-zip",true).toBool());
     QTimer::singleShot(70,[&]{
         auto *d=qobject_cast<QDialog*>(app.activeModalWidget());if(!d)return;
@@ -950,7 +950,7 @@ int main(int argc, char **argv) {
     });
     auto *left=window.leftPanel();left->navigateTo(dir.filePath("in"));left->selectAllItems();left->focusView();app.processEvents();
     bar->actions().first()->trigger();CHECK(profileOK);
-    QSettings ini(QSettings::IniFormat,QSettings::UserScope,"7zip-gui","7zip-gui");ini.sync();
+    QSettings ini(QSettings::IniFormat,QSettings::UserScope,"z-zip","z-zip");ini.sync();
     CHECK(!read(ini.fileName()).contains("notstored-123")&&!read(ini.fileName()).contains(archive.toUtf8()));
     auto &config=Sez7::Settings::instance();
     config.setCompression(false,{{"format","7z"},{"solidMiB",64},{"fastBytes",128},{"searchCycles",96},
@@ -1102,7 +1102,7 @@ int main(int argc, char **argv) {
             verified = info && info->openExternalLinks() &&
                 info->text().contains("href=\"https://github.com/FASTCHIP/7zip-gui\"") &&
                 info->text().contains("<b>FASTCHIP</b>") && info->text().contains(SEZ7_VERSION) &&
-                info->text().contains(lang == "ru" ? "Автор 7zip-gui:" : "7zip-gui author:");
+                info->text().contains(lang == "ru" ? "Автор Z-ZIP:" : "Z-ZIP author:");
             if (qEnvironmentVariableIsSet("ABOUT_SHOT_DIR"))
                 dlg->grab().save(qEnvironmentVariable("ABOUT_SHOT_DIR") + "/about-" + lang + ".png");
             dlg->accept();

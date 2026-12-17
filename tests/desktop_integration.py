@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
         def run(*cmd):return sp.check_output(cmd,cwd=home,env=env,timeout=8,text=True).strip()
         def x(*args):return run('xdotool',*map(str,args))
         def default():return run('gio','mime','application/zip').splitlines()[0].split(': ')[-1]
-        mimelist=config/'mimeapps.list';menu=config/'7zip-gui/menu.ini'
+        mimelist=config/'mimeapps.list';menu=config/'z-zip/menu.ini'
         original=b'# untouched\n[Default Applications]\napplication/zip=engrampa.desktop;\ntext/plain=pluma.desktop;\n[Added Associations]\ntext/plain=pluma.desktop;\n'
         mimelist.write_bytes(original);assert default()=='engrampa.desktop',default()
         proc=sp.Popen([exe],cwd=home,env=env)
@@ -35,11 +35,11 @@ with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
             click_at(33,179);x('key','Escape');time.sleep(.15)
             assert mimelist.read_bytes()==original and not menu.exists()
             d=dialog();click_at(40,208);click_at(245,26);time.sleep(.8);click_at(33,179);click_at(483,434);time.sleep(.35)
-            assert default()=='7zip-gui.desktop', (default(),mimelist.read_bytes())
+            assert default()=='z-zip.desktop', (default(),mimelist.read_bytes())
             assert b'add-zip=false' in menu.read_bytes() and b'add-7z=true' in menu.read_bytes()
             (artifacts/'filtered.ini').write_bytes(menu.read_bytes())
             assert b'text/plain=pluma.desktop;' in mimelist.read_bytes()
-            print('ZIP: engrampa -> 7zip-gui; menu ZIP disabled; untouched other keys')
+            print('ZIP: engrampa -> z-zip; menu ZIP disabled; untouched other keys')
             choose_zip();click_at(483,434);time.sleep(.35)
             assert default()=='engrampa.desktop' and mimelist.read_bytes()==original,mimelist.read_bytes()
             print('ZIP: previous default restored byte for byte')

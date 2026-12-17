@@ -10,7 +10,7 @@ namespace Sez7 {
 namespace {
 QSettings &cs() {
     static QSettings s(QSettings::IniFormat, QSettings::UserScope,
-                       QStringLiteral("7zip-gui"), QStringLiteral("7zip-gui"));
+                       QStringLiteral("z-zip"), QStringLiteral("z-zip"));
     return s;
 }
 } // namespace

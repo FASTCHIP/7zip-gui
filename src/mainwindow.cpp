@@ -63,7 +63,7 @@ QIcon themedIcon(const QString &name, QStyle::StandardPixmap fallback) {
 } // namespace
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
-    setWindowTitle(QStringLiteral("7-Zip File Manager"));
+    setWindowTitle(QStringLiteral("Z-ZIP"));
     resize(1024, 640);
 
     m_manager=new ProgressDlg(this);
@@ -535,7 +535,7 @@ void MainWindow::createMenus() {
     // --- Help ---
     QMenu *help = mb->addMenu(tr("&Help"));
     addAction(help, tr("&Contents"), QKeySequence(Qt::Key_F1), [this] { helpContents(); });
-    addAction(help, tr("&About 7-Zip..."), QKeySequence(), [this] { helpAbout(); })->setObjectName("aboutAction");
+    addAction(help, tr("&About Z-ZIP..."), QKeySequence(), [this] { helpAbout(); })->setObjectName("aboutAction");
 
     // --- panel switching / address bar shortcuts (not shown in menus) ---
     auto *switchPanels = new QAction(this);
@@ -770,7 +770,7 @@ void MainWindow::fileCreateFolder() {
     if (!ok || name.isEmpty())
         return;
     if (!validLeaf(name)) {
-        QMessageBox::warning(this, tr("7-Zip"), tr("Invalid name"));
+        QMessageBox::warning(this, tr("Z-ZIP"), tr("Invalid name"));
         return;
     }
     const QString path = QDir(p->currentPath()).filePath(name);
@@ -796,7 +796,7 @@ void MainWindow::fileCreateFile() {
     if (!ok || name.isEmpty())
         return;
     if (!validLeaf(name)) {
-        QMessageBox::warning(this, tr("7-Zip"), tr("Invalid name"));
+        QMessageBox::warning(this, tr("Z-ZIP"), tr("Invalid name"));
         return;
     }
     const QString path = QDir(p->currentPath()).filePath(name);
@@ -988,17 +988,17 @@ void MainWindow::toolsOptions() {
 }
 
 void MainWindow::helpContents() {
-    const auto base=QCoreApplication::applicationDirPath()+"/../share/7zip-gui/help-";
+    const auto base=QCoreApplication::applicationDirPath()+"/../share/z-zip/help-";
     QFile f(base+Sez7::I18n::language()+".txt");
     if(!f.open(QIODevice::ReadOnly)){statusBar()->showMessage(tr("Failed"));return;}
-    QDialog dlg(this);dlg.setWindowTitle(tr("7-Zip"));dlg.resize(720,520);
+    QDialog dlg(this);dlg.setWindowTitle(tr("Z-ZIP"));dlg.resize(720,520);
     auto *layout=new QVBoxLayout(&dlg);auto *text=new QPlainTextEdit(&dlg);
     text->setReadOnly(true);text->setPlainText(QString::fromUtf8(f.readAll()));layout->addWidget(text);dlg.exec();
 }
 
 void MainWindow::helpAbout() {
     QDialog about(this);
-    about.setWindowTitle(tr("About 7-Zip File Manager"));
+    about.setWindowTitle(tr("About Z-ZIP"));
     auto *layout = new QVBoxLayout(&about);
     layout->setContentsMargins(22, 18, 22, 16);
     layout->setSpacing(12);
@@ -1008,11 +1008,11 @@ void MainWindow::helpAbout() {
     info->setTextInteractionFlags(Qt::TextBrowserInteraction);
     info->setOpenExternalLinks(true);
     const QString url = QStringLiteral("https://github.com/FASTCHIP/7zip-gui");
-    info->setText(QStringLiteral("<h3>7-Zip File Manager</h3>%1<br>%2 <b>FASTCHIP</b>"
+    info->setText(QStringLiteral("<h3>Z-ZIP</h3>%1<br>%2 <b>FASTCHIP</b>"
                                  "<p>GitHub: <a href=\"%3\">%3</a></p>"
                                  "<p>%4 · <a href=\"https://www.7-zip.org/\">26.06</a><br>Qt 5.15.18 · The Qt Company<br>Zstandard 1.6.0 · Meta<br>unRAR · Alexander Roshal<br>LZ4 · Yann Collet · Brotli · Google<br>Lzip · Antonio Diaz Diaz<br>DejaVu Fonts · Google Noto</p>")
                   .arg(tr("Version %1").arg(QStringLiteral(SEZ7_VERSION)),
-                       tr("7zip-gui author:"), url, tr("Original 7-Zip: Igor Pavlov")));
+                       tr("Z-ZIP author:"), url, tr("Original 7-Zip: Igor Pavlov")));
     layout->addWidget(info);
     auto *licenses = new QPushButton(tr("Licenses"), &about);
     layout->addWidget(licenses);
@@ -1020,7 +1020,7 @@ void MainWindow::helpAbout() {
         QDialog dlg(&about); dlg.setWindowTitle(tr("Licenses")); dlg.resize(740,520);
         auto *v = new QVBoxLayout(&dlg); auto *text = new QPlainTextEdit(&dlg);
         text->setReadOnly(true); v->addWidget(text);
-        const auto dir = QCoreApplication::applicationDirPath()+"/../share/7zip-gui/licenses/";
+        const auto dir = QCoreApplication::applicationDirPath()+"/../share/z-zip/licenses/";
         QDirIterator it(dir,QDir::Files,QDirIterator::Subdirectories);
         while(it.hasNext()){QFile f(it.next());if(f.open(QIODevice::ReadOnly))
             text->appendPlainText(f.fileName().mid(dir.size())+"\n"+QString::fromUtf8(f.readAll()));}
