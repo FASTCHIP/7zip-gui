@@ -118,9 +118,23 @@ void JobRow::cancel(){
     if(paused)togglePause();
     cancelled=true;pauseButton->setEnabled(false);cancelButton->setEnabled(false);
     stats->setText(tr("Cancelling..."));
+    // A console worker never sees WM_CLOSE, so a bare terminate() on Windows
+    // leaves the child running and the row stuck on "Cancelling...".
+    const QPointer<JobProcess> guard(process);
+    auto escalate=[guard]{
+        if(!guard.isNull()&&guard->state()!=QProcess::NotRunning)guard->kill();
+    };
+#ifdef _WIN32
+    if(process->state()==QProcess::Starting)
+        connect(process,&QProcess::started,process,escalate);
+    else
+        escalate();
+#else
     if(process->state()==QProcess::Running)process->terminate();
-    else if(process->state()==QProcess::Starting)
-        connect(process,&QProcess::started,process,&QProcess::terminate);
+    else connect(process,&QProcess::started,process,&QProcess::terminate);
+#endif
+    // Even a handled SIGTERM may be delayed by I/O: Cancel must always end.
+    QTimer::singleShot(2000,this,escalate);
 }
 void JobRow::end(bool ok){
     if(finished)return;

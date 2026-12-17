@@ -15,6 +15,20 @@
 #include <QIcon>
 #include <QTimer>
 
+#ifdef SEZ7_TEST_HOOKS
+#include "progressdlg.h"
+
+#include <QAction>
+#include <QDialog>
+#include <QElapsedTimer>
+#include <QInputDialog>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QLineEdit>
+#include <QThread>
+#include <functional>
+#endif
+
 #ifndef _WIN32
 #include <langinfo.h>
 #include <locale.h>
@@ -79,6 +93,209 @@ void relaunchForLanguage() {
     gWindow->rightPanel()->navigateTo(rightPath);
     QObject::connect(gWindow, &MainWindow::languageChanged, qApp, &relaunchForLanguage);
 }
+
+#ifdef SEZ7_TEST_HOOKS
+// GUI jobs run worker.exe asynchronously, so a hook that lists a panel right
+// after navigating sees an empty view. These helpers pump the event loop until
+// the shared operation queue drains, and drive real toolbar actions.
+
+int envInt(const char *name, int fallback) {
+    bool valid = false;
+    const int value = qEnvironmentVariable(name).toInt(&valid);
+    return valid ? value : fallback;
+}
+
+QPair<int, int> jobCounts(MainWindow *window) {
+    int active = 0, queued = 0;
+    for (auto *manager : window->findChildren<ProgressDlg *>()) {
+        active += manager->property("activeCount").toInt();
+        queued += manager->property("queuedCount").toInt();
+    }
+    return {active, queued};
+}
+
+void reportJobs(const char *tag, MainWindow *window) {
+    const auto counts = jobCounts(window);
+    QString workers;
+    for (auto *proc : window->findChildren<JobProcess *>())
+        workers += QStringLiteral("%1/%2 ").arg(proc->processId()).arg(int(proc->state()));
+    fprintf(stdout, "%s active=%d queued=%d workers=[%s]\n", tag, counts.first, counts.second,
+            qPrintable(workers.simplified()));
+}
+
+bool pumpUntil(const std::function<bool()> &done, int timeoutMs) {
+    QElapsedTimer clock;
+    clock.start();
+    for (;;) {
+        if (done())
+            return true;
+        if (clock.elapsed() >= timeoutMs)
+            return false;
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(10);
+    }
+}
+
+// The password prompt is a real modal dialog with its own event loop, so it
+// must be answered from a timer that fires inside that loop. The value is read
+// from the environment and never printed.
+class PromptAnswerer : public QObject {
+public:
+    explicit PromptAnswerer(const QByteArray &key) : m_key(key) {
+        m_timer.setInterval(120);
+        connect(&m_timer, &QTimer::timeout, this, &PromptAnswerer::poll);
+        m_timer.start();
+    }
+    int answered = 0;
+
+private:
+    void poll() {
+        if (m_key.isEmpty())
+            return;
+        QWidget *modal = QApplication::activeModalWidget();
+        if (auto *prompt = qobject_cast<QInputDialog *>(modal)) {
+            prompt->setTextValue(QString::fromUtf8(m_key));
+            prompt->accept();
+            ++answered;
+            fprintf(stdout, "prompt.answered=single n=%d\n", answered);
+            return;
+        }
+        auto *dialog = qobject_cast<QDialog *>(modal);
+        if (!dialog)
+            return;
+        // A nested chain asks one key per level (levelPassword0..N). A single
+        // SEZ7_PASSWORD fills every level; unit separators split several keys.
+        const QStringList keys = QString::fromUtf8(m_key).split(QChar(0x1f));
+        bool filled = false;
+        for (auto *edit : dialog->findChildren<QLineEdit *>()) {
+            const QString name = edit->objectName();
+            if (!name.startsWith(QLatin1String("levelPassword")))
+                continue;
+            bool valid = false;
+            const int level = name.mid(13).toInt(&valid);
+            edit->setText(keys.size() > 1 ? keys.value(valid ? level : 0) : keys.first());
+            filled = true;
+        }
+        if (!filled)
+            return;
+        dialog->accept();
+        ++answered;
+        fprintf(stdout, "prompt.answered=levels n=%d\n", answered);
+    }
+    QByteArray m_key;
+    QTimer m_timer;
+};
+
+// Every queued row must reach a final state: a dropped m_pending entry would
+// otherwise look like a successful drain.
+void reportRows(MainWindow *window) {
+    const QString queuedText = QCoreApplication::translate("JobRow", "Queued");
+    const QString cancelledText = QCoreApplication::translate("JobRow", "Cancelled");
+    int queued = 0, finished = 0, cancelled = 0;
+    for (auto *row : window->findChildren<JobRow *>()) {
+        auto *label = row->findChild<QLabel *>(QStringLiteral("jobStats"));
+        const QString text = label ? label->text() : QString();
+        if (text == queuedText) {
+            ++queued;
+        } else if (!text.isEmpty()) {
+            ++finished;
+            if (text.startsWith(cancelledText))
+                ++cancelled;
+        }
+    }
+    fprintf(stdout, "job.rows queued=%d finished=%d cancelled=%d\n", queued, finished,
+            cancelled);
+}
+
+QAction *toolAction(MainWindow *window, const char *name) {
+    return window->findChild<QAction *>(QString::fromLatin1(name));
+}
+
+void printPanel(const char *tag, Panel *panel) {
+    DirModel *model = panel->model();
+    fprintf(stdout, "%s archive=%s path=%s prefix=%s entries=%d encrypted=%d pending=%s chain=%s\n",
+            tag, qPrintable(model->archivePath()), qPrintable(panel->currentPath()),
+            qPrintable(model->prefix()), model->entryCount(),
+            panel->property("encrypted").toBool() ? 1 : 0,
+            qPrintable(panel->property("pending").toString()),
+            qPrintable(QString::fromUtf8(QJsonDocument(panel->property("chain").toJsonArray())
+                                             .toJson(QJsonDocument::Compact))));
+    for (int i = 0; i < model->entryCount(); ++i) {
+        const Entry e = model->entryAt(i);
+        // Code points prove the name survived the worker round trip as UTF-16,
+        // not as mojibake re-decoded from the console code page.
+        QString cps;
+        for (const QChar &ch : e.name)
+            cps += QString::number(ch.unicode(), 16) + QLatin1Char(' ');
+        fprintf(stdout, "  %s %s size=%lld cps=[%s]\n", e.isDir ? "[D]" : "[F]",
+                qPrintable(e.path), static_cast<long long>(e.size), qPrintable(cps.trimmed()));
+    }
+}
+
+// Drive one real operation through the toolbar and wait for the queue.
+bool runJobAction(MainWindow *window, const QString &action, int timeoutMs, int cancelAfterMs,
+                  const QString &shotWhile) {
+    QAction *test = toolAction(window, "checkArchive");
+    QAction *extract = toolAction(window, "extractHere");
+    if (!test || !extract) {
+        fprintf(stdout, "job.error=missing_action test=%d extract=%d\n", test ? 1 : 0,
+                extract ? 1 : 0);
+        return false;
+    }
+    auto busy = [window] {
+        const auto counts = jobCounts(window);
+        return counts.first > 0 || counts.second > 0;
+    };
+    if (action == "test" || action == "extract") {
+        (action == "test" ? test : extract)->trigger();
+        const bool drained = pumpUntil([&busy] { return !busy(); }, timeoutMs);
+        fprintf(stdout, "job.action=%s drained=%d\n", qPrintable(action), drained ? 1 : 0);
+        reportJobs("job.after", window);
+        return drained;
+    }
+    if (action == "queue") {
+        // One long extraction, then two Test actions that must wait in m_pending.
+        extract->trigger();
+        const bool started = pumpUntil([window] { return jobCounts(window).first > 0; }, 10000);
+        fprintf(stdout, "job.queue.primary=%d\n", started ? 1 : 0);
+        test->trigger();
+        test->trigger();
+        const bool pending = pumpUntil([window] { return jobCounts(window).second >= 2; }, 5000);
+        reportJobs("job.queue.rows", window);
+        if (!shotWhile.isEmpty())
+            for (auto *manager : window->findChildren<ProgressDlg *>())
+                if (manager->isVisible()) manager->grab().save(shotWhile);
+        fprintf(stdout, "job.queue.pending=%d\n", pending ? 1 : 0);
+        const bool drained = pumpUntil([&busy] { return !busy(); }, timeoutMs);
+        fprintf(stdout, "job.queue.drained=%d\n", drained ? 1 : 0);
+        reportJobs("job.after", window);
+        reportRows(window);
+        return drained && pending;
+    }
+    if (action == "cancel") {
+        extract->trigger();
+        const bool started = pumpUntil([window] { return jobCounts(window).first > 0; }, 10000);
+        fprintf(stdout, "job.cancel.started=%d\n", started ? 1 : 0);
+        pumpUntil([] { return false; }, qMax(50, cancelAfterMs));
+        JobRow *row = nullptr;
+        for (auto *candidate : window->findChildren<JobRow *>())
+            if (candidate->running()) { row = candidate; break; }
+        if (!row) {
+            fprintf(stdout, "job.cancel.row=0\n");
+            return false;
+        }
+        row->cancel();
+        fprintf(stdout, "job.cancel.requested=1\n");
+        const bool drained = pumpUntil([&busy] { return !busy(); }, timeoutMs);
+        fprintf(stdout, "job.cancel.drained=%d\n", drained ? 1 : 0);
+        reportJobs("job.after", window);
+        reportRows(window);
+        return drained;
+    }
+    fprintf(stdout, "job.error=unknown_action\n");
+    return false;
+}
+#endif
 
 } // namespace
 
@@ -167,17 +384,23 @@ int main(int argc, char *argv[]) {
     }
 
 #ifdef SEZ7_TEST_HOOKS
-    // CI/test hooks: SEZ7_SHOT=<png>, SEZ7_DUMP=1, SEZ7_LIST=<archive>.
+    // CI/test hooks: SEZ7_SHOT=<png>, SEZ7_DUMP=1, SEZ7_LIST=<archive>,
+    // SEZ7_NAV=<dir|archive>, SEZ7_WAIT_JOB (wait for the async worker job),
+    // SEZ7_JOB=test|extract|queue|cancel, SEZ7_PASSWORD (answered into the
+    // prompt, never printed), SEZ7_JOB_MS / SEZ7_CANCEL_AFTER_MS deadlines.
     const QString shotPath = qEnvironmentVariable("SEZ7_SHOT");
     const QString listPath = qEnvironmentVariable("SEZ7_LIST");
     const QString opPath = qEnvironmentVariable("SEZ7_OP");
     const QString navPath = qEnvironmentVariable("SEZ7_NAV");
+    const QString jobAction = qEnvironmentVariable("SEZ7_JOB");
+    const bool waitJob = qEnvironmentVariable("SEZ7_WAIT_JOB") != QLatin1String("0");
+    const int waitMs = envInt("SEZ7_JOB_MS", 20000);
     const bool autoTest = !shotPath.isEmpty() || qEnvironmentVariableIsSet("SEZ7_DUMP") ||
                           qEnvironmentVariableIsSet("SEZ7_TR") || !listPath.isEmpty() ||
-                          !opPath.isEmpty() || !navPath.isEmpty();
+                          !opPath.isEmpty() || !navPath.isEmpty() || !jobAction.isEmpty();
     if (autoTest) {
         QTimer::singleShot(
-            600, [&app, shotPath, listPath, opPath, navPath, loadedFonts]() {
+            600, [&app, shotPath, listPath, opPath, navPath, jobAction, waitJob, waitMs, loadedFonts]() {
             if (qEnvironmentVariableIsSet("SEZ7_DUMP")) {
                 fprintf(stdout, "lang=%s\n", qPrintable(Sez7::I18n::language()));
                 fprintf(stdout, "platform=%s\n", qPrintable(app.platformName()));
@@ -254,16 +477,67 @@ int main(int argc, char *argv[]) {
                     fprintf(stdout, "op=extract ok=%d err=%s\n", ok ? 1 : 0, qPrintable(err));
                 }
             }
+            Panel *left = gWindow->leftPanel();
+            PromptAnswerer prompts(qgetenv("SEZ7_PASSWORD"));
+            const QString nestedMember = qEnvironmentVariable("SEZ7_NESTED");
             if (!navPath.isEmpty()) {
-                Panel *lp = gWindow->leftPanel();
-                lp->navigateTo(navPath);
-                DirModel *m = lp->model();
+                left->navigateTo(navPath);
+                // An archive is opened by an asynchronous worker job, so the
+                // dump must wait for it; a directory navigates synchronously.
+                if (waitJob && QFileInfo(navPath).isFile() &&
+                    Sez7::SevenZZ::isArchivePath(navPath)) {
+                    QElapsedTimer clock;
+                    clock.start();
+                    bool sawJob = false;
+                    const bool settled = pumpUntil(
+                        [left, &sawJob] {
+                            const auto counts = jobCounts(gWindow);
+                            if (counts.first || counts.second) sawJob = true;
+                            return left->property("pending").toString().isEmpty() &&
+                                   counts.first == 0 && counts.second == 0;
+                        },
+                        waitMs);
+                    const bool listed =
+                        left->model()->archivePath() == QFileInfo(navPath).absoluteFilePath();
+                    fprintf(stdout,
+                            "nav.wait settled=%d listed=%d saw_job=%d entries=%d elapsed=%lld "
+                            "prompts=%d\n",
+                            settled ? 1 : 0, listed ? 1 : 0, sawJob ? 1 : 0,
+                            left->model()->entryCount(),
+                            static_cast<long long>(clock.elapsed()), prompts.answered);
+                }
+                DirModel *model = left->model();
                 fprintf(stdout, "nav=%s archive=%s entries=%d\n", qPrintable(navPath),
-                        qPrintable(m->archivePath()), m->entryCount());
-                for (int i = 0; i < m->entryCount(); ++i) {
-                    const Entry e = m->entryAt(i);
+                        qPrintable(model->archivePath()), model->entryCount());
+                for (int i = 0; i < model->entryCount(); ++i) {
+                    const Entry e = model->entryAt(i);
                     fprintf(stdout, "  %s %s\n", e.isDir ? "[D]" : "[F]", qPrintable(e.path));
                 }
+            }
+            if (!nestedMember.isEmpty()) {
+                // Enter on an archive entry opens the next chain layer through
+                // another real worker job (with its own password prompt).
+                const bool revealed = left->revealMember(nestedMember, false);
+                fprintf(stdout, "nested.reveal=%d\n", revealed ? 1 : 0);
+                left->openSelected();
+                const bool settled = pumpUntil(
+                    [left] {
+                        return left->property("pending").toString().isEmpty() &&
+                               jobCounts(gWindow).first == 0 && jobCounts(gWindow).second == 0;
+                    },
+                    waitMs);
+                fprintf(stdout, "nested.settled=%d entries=%d prompts=%d\n", settled ? 1 : 0,
+                        left->model()->entryCount(), prompts.answered);
+                printPanel("panel.nested", left);
+            }
+            if (!jobAction.isEmpty()) {
+                printPanel("panel.before", left);
+                const bool done = runJobAction(gWindow, jobAction, waitMs,
+                                               envInt("SEZ7_CANCEL_AFTER_MS", 700),
+                                               qEnvironmentVariable("SEZ7_SHOT_RUNNING"));
+                fprintf(stdout, "job.result=%s prompts=%d\n", done ? "ok" : "failed",
+                        prompts.answered);
+                printPanel("panel.after", left);
             }
             if (!shotPath.isEmpty())
                 gWindow->grab().save(shotPath);

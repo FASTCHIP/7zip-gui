@@ -91,6 +91,26 @@ bool exists(Str s) {
     QFileInfo f(s);
     return f.isSymLink() || f.exists();
 }
+// A symbolic link, a junction, a mount point or a cloud stub: an entry that
+// redirects to another object. Qt's isSymLink() misses junctions on Windows,
+// and a write through one lands outside the tree we were asked to fill, so the
+// decision is made on the entry itself (lstat: the reparse point is opened, not
+// followed).
+bool linkAt(const Str &path) {
+    SezStat st{};
+    return !sez_lstat(path.toUtf8(), &st) && S_ISLNK(st.st_mode);
+}
+#ifdef _WIN32
+// NTFS refuses some names, silently rewrites others (a trailing dot or space
+// disappears), routes CON/NUL/COM1 to devices and treats A.txt and a.txt as one
+// file. A member name is therefore checked before the first byte is written.
+bool legalWinPart(const Str &part) {
+    static const QRegularExpression invalid(
+        R"rx([<>:"/\\|?*\x00-\x1f]|[. ]$|^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\..*)?$)rx",
+        QRegularExpression::CaseInsensitiveOption);
+    return !part.isEmpty() && !invalid.match(part).hasMatch();
+}
+#endif
 struct Prop : PROPVARIANT {
     Prop() : PROPVARIANT{} {}
     // On Windows the SDK declares VariantClear(VARIANTARG *), a distinct type from
@@ -184,6 +204,27 @@ struct Entry {
     bool folder = false, link = false, encrypted = false;
     qint64 size = -1, mtime = 0;
 };
+#ifdef _WIN32
+// Case-folded identity of every member and of every implicit parent: two
+// spellings would be one file on NTFS, so the pair is refused instead of one
+// silently replacing the other. Nothing is written before this returns.
+void checkWinNames(const QVector<Entry> &entries, const QVector<UInt32> &indices) {
+    QMap<Str, Str> folded;
+    for (auto index : indices) {
+        const Str &path = entries.at(int(index)).path;
+        Str prefix;
+        for (const auto &part : path.split('/')) {
+            check(legalWinPart(part), "path");
+            if (!prefix.isEmpty()) prefix += '/';
+            prefix += part;
+            const Str key = prefix.toCaseFolded();
+            auto it = folded.find(key);
+            if (it == folded.end()) folded.insert(key, prefix);
+            else check(it.value() == prefix, "occupied");
+        }
+    }
+}
+#endif
 // Single pass through the same bounded decoder as Test. No data is written
 // to disk and neither the query nor the text leaves the worker in results.
 struct ArchiveFinder {
@@ -571,6 +612,11 @@ struct Archive {
         check(indices.size()<=count-parents.size(),"limit");
         parents.clear();
         check(missing.isEmpty(), "changed");
+#ifdef _WIN32
+        // Nothing is written before the whole selection passes the Windows
+        // name rules; base.isEmpty() means the data is only verified.
+        if (!base.isEmpty()) checkWinNames(entries, indices);
+#endif
         if (preview) {
             check(base.isEmpty() && members.size()==1 && indices.size()==1, "single");
             const auto &entry=entries.at(indices.first());
@@ -667,7 +713,9 @@ struct Publish {
     void put(Str src, Str dst) {
         check(true);
         QFileInfo f(dst);
-        if (QFileInfo(src).isDir() && !f.isSymLink() && f.isDir()) {
+        // A directory is merged into an existing directory only when the
+        // existing name is that directory itself, never a link to another one.
+        if (QFileInfo(src).isDir() && !linkAt(dst) && f.isDir()) {
             for (auto name : children(src))
                 put(src + "/" + name, dst + "/" + name);
             return;
@@ -691,7 +739,7 @@ struct Publish {
             if (choice == "replace") {
                 check(before.matches(dst), "changed");
                 f.refresh();
-                check(!inputs.contains(f.absoluteFilePath()) && !f.isSymLink() && f.isFile() && QFileInfo(src).isFile() &&
+                check(!inputs.contains(f.absoluteFilePath()) && !linkAt(dst) && f.isFile() && QFileInfo(src).isFile() &&
                           !sources.contains(f.canonicalFilePath()),
                       "replace");
                 check(sez_rename(src.toUtf8(), dst.toUtf8()) == 0);
@@ -834,7 +882,7 @@ void transfer(List paths, Str dest, Str stage, Publish &pub, bool move) {
     for (auto p : paths) {
         QFileInfo f(p);
         Str real = f.canonicalFilePath();
-        check(!f.isSymLink() && !real.isEmpty() && !names.contains(f.fileName()) && real != "/" &&
+        check(!f.isSymLink() && !linkAt(p) && !real.isEmpty() && !names.contains(f.fileName()) && real != "/" &&
                   dest != real && !dest.startsWith(real + "/") && real != dest + "/" + f.fileName(),
               "path");
         names.insert(f.fileName());
@@ -1371,7 +1419,9 @@ Obj job(Obj r) {
     Str stage, dest;
     if (op != "list" && !testing && !viewing && !searching) {
         const QFileInfo d(r["dest"].toString());
-        check(d.isAbsolute() && d.isDir() && !d.isSymLink(), "path");
+        // A link is not a destination: publishing through one would write into
+        // whatever it points at. This mirrors the POSIX isSymLink() rule.
+        check(d.isAbsolute() && d.isDir() && !d.isSymLink() && !linkAt(r["dest"].toString()), "path");
         dest = d.canonicalFilePath();
     }
     MarkedDir output((dest.isEmpty() ? temp.path() : dest) + "/.7zip-extract-XXXXXX");
@@ -1610,6 +1660,13 @@ int main(int argc, char **argv) {
     sez_prctl(PR_SET_DUMPABLE, 0);
 #endif
     signal(SIGTERM, fs7::stop);
+#ifdef _WIN32
+    // Ctrl+Break and Ctrl+C are the only cancel channels a console worker has
+    // on Windows. Without a handler the CRT terminates the process at once, so
+    // staging is left behind and the caller cannot tell cancel from a crash.
+    signal(SIGBREAK, fs7::stop);
+    signal(SIGINT, fs7::stop);
+#endif
     try {
         auto out = fs7::job(fs7::receive());
         out["done"] = true;

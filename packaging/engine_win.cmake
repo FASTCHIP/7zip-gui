@@ -53,3 +53,7 @@ add_custom_command(TARGET 7zip-gui POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SEZ7_ENGINE_DIR}/7zz.exe" "$<TARGET_FILE_DIR:7zip-gui>/7zz.exe"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SEZ7_ENGINE_DIR}/7z.dll" "$<TARGET_FILE_DIR:7zip-gui>/7z.dll"
     VERBATIM)
+
+# The external filters of the worker (brotli, lz4, lzip) are built from the same
+# pinned archives as on Linux and staged next to worker.exe and 7zip-gui.exe.
+include(packaging/windows/codecs_win.cmake)

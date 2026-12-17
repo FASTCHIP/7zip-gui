@@ -585,7 +585,7 @@ void MainWindow::createToolBar() {
     addTool(QStringLiteral("list-add"), QStyle::SP_FileIcon, tr("Add"),
             [this] { toolAdd(); });
     addTool(QStringLiteral("document-save"), QStyle::SP_DirOpenIcon, tr("Extract Here"),
-            [this] { toolExtractHere(); });
+            [this] { toolExtractHere(); })->setObjectName("extractHere");
     addTool("edit-copy", QStyle::SP_FileIcon, tr("&Copy To..."), [this]{ transfer(false); });
     addTool("go-next", QStyle::SP_ArrowRight, tr("&Move To..."), [this]{ transfer(true); });
     addTool(QStringLiteral("edit-delete"), QStyle::SP_TrashIcon, tr("Delete"),

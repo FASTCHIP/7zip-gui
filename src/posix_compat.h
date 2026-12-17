@@ -1311,6 +1311,10 @@ inline int kill(int pid, int signal) { return sez_kill(pid, signal); }
 
 #include <cerrno>
 #include <cstdarg>
+// rename() and renameat2() are declared in <stdio.h>, which none of the headers
+// above guarantee; without it the wrappers below need an earlier stdio include
+// (Qt happens to pull one in, a plain translation unit does not).
+#include <cstdio>
 
 using SezStat = struct stat;
 
