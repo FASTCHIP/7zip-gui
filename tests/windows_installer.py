@@ -1,8 +1,8 @@
 """Install the NSIS setup silently, verify the installed tree, then uninstall.
 
-Checks shortcuts, the per-user uninstall registry key, a byte-for-byte compare
-with the standalone tree and cleanup after the uninstaller. Does not leave the
-installation behind.
+Checks shortcuts, the per-user uninstall registry key, the Explorer shell
+handler registration, a byte-for-byte compare with the standalone tree and
+cleanup after the uninstaller. Does not leave the installation behind.
 """
 import argparse
 import hashlib
@@ -34,6 +34,17 @@ def reg_value(key, name=''):
         return value
 
 
+CLSID = '{6E2B7C54-3A1D-4F8B-9C21-7D5E2A9B4C10}'
+CLSID_KEY = os.path.join('Software', 'Classes', 'CLSID', CLSID)
+INPROC = os.path.join(CLSID_KEY, 'InprocServer32')
+HANDLERS = tuple(
+    os.path.join('Software', 'Classes', ctx, 'shellex', 'ContextMenuHandlers', 'Z-ZIP')
+    for ctx in ('*', 'Directory', os.path.join('Directory', 'Background'), 'Drive'))
+LEGACY = tuple(
+    os.path.join('Software', 'Classes', ctx, 'shell', 'Z-ZIP')
+    for ctx in ('*', 'Directory', os.path.join('Directory', 'Background'), 'Drive'))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--setup', type=Path, required=True)
@@ -52,8 +63,8 @@ def main():
     user = Path(os.environ['USERPROFILE'])
     desktop = user / 'Desktop' / 'Z-ZIP.lnk'
     start = Path(os.environ['APPDATA']) / 'Microsoft' / 'Windows' / 'Start Menu' / 'Programs' / 'Z-ZIP'
-    reg = r'Software\Microsoft\Windows\CurrentVersion\Uninstall\z-zip'
-    appreg = r'Software\z-zip'
+    reg = os.path.join('Software', 'Microsoft', 'Windows', 'CurrentVersion', 'Uninstall', 'z-zip')
+    appreg = os.path.join('Software', 'z-zip')
     assert not install.exists()
     assert not reg_exists(reg), 'uninstall registry key already exists'
 
@@ -61,6 +72,8 @@ def main():
         p = sp.run([str(setup), '/S', '/D=' + str(install)], capture_output=True, timeout=300)
         assert p.returncode == 0, (p.returncode, p.stdout[-300:], p.stderr[-300:])
         assert (install / 'bin' / 'z-zip.exe').is_file()
+        shell_dll = install / 'bin' / 'z-zip-shell.dll'
+        assert shell_dll.is_file(), 'shell extension DLL missing'
         assert (install / 'bin' / 'vcruntime140.dll').is_file()
         assert (install / 'bin' / 'msvcp140.dll').is_file()
         assert (install / 'bin' / 'ucrtbase.dll').is_file()
@@ -71,32 +84,14 @@ def main():
         assert (install / 'uninstall.exe').is_file()
         assert desktop.is_file() and (start / 'Z-ZIP.lnk').is_file(), 'shortcuts missing'
         assert reg_exists(reg) and reg_exists(appreg), 'uninstall registry keys missing'
-        ctx_file = r'Software\Classes\*\shell\Z-ZIP'
-        ctx_dir = r'Software\Classes\Directory\shell\Z-ZIP'
-        ctx_bg = r'Software\Classes\Directory\Background\shell\Z-ZIP'
-        ctx_drive = r'Software\Classes\Drive\shell\Z-ZIP'
-        for key in (ctx_file, ctx_dir, ctx_bg, ctx_drive):
-            assert reg_exists(key), 'context menu key missing: ' + key
-        labels = {
-            'add': ('Add to archive…', 'Добавить к архиву…'),
-            'add-7z': ('Quick compress to 7z', 'Быстро сжать в 7z'),
-            'add-zip': ('Quick compress to ZIP', 'Быстро сжать в ZIP'),
-            'add-volume': ('Split archive into volumes…', 'Создать многотомный архив…'),
-            'split': ('Split file without compression…', 'Разделить файл без сжатия…'),
-            'combine': ('Combine parts (.001)…', 'Объединить части (.001)…'),
-            'extract-here': ('Extract here', 'Распаковать здесь'),
-            'extract-folder': ('Extract to subfolder', 'Распаковать в подпапку'),
-            'extract-to': ('Extract to…', 'Распаковать в…'),
-            'test': ('Test', 'Тестировать'),
-            'open': ('Open in Z-ZIP', 'Открыть в Z-ZIP'),
-        }
-        for verb, expected_labels in labels.items():
-            command = reg_value(ctx_file + '\\shell\\' + verb + '\\command')
-            assert command.startswith('"' + str(install / 'bin' / 'z-zip.exe') + '"'), command
-            assert (' ' + verb + ' ') in command, command
-            label = reg_value(ctx_file + '\\shell\\' + verb, 'MUIVerb')
-            assert label in expected_labels, (verb, repr(label))
-        assert reg_value(ctx_bg + '\\shell\\open\\command').endswith('" open')
+        assert reg_exists(CLSID_KEY) and reg_exists(INPROC), 'shell extension CLSID missing'
+        assert reg_value(INPROC) == str(shell_dll)
+        assert reg_value(INPROC, 'ThreadingModel') == 'Apartment'
+        for handler in HANDLERS:
+            assert reg_exists(handler), 'context menu handler missing: ' + handler
+            assert reg_value(handler) == CLSID, handler
+        for legacy in LEGACY:
+            assert not reg_exists(legacy), 'legacy static menu key left: ' + legacy
 
         installed = {p.relative_to(install).as_posix(): p for p in install.rglob('*') if p.is_file()}
         expected = {p.relative_to(standalone).as_posix(): p for p in standalone.rglob('*') if p.is_file()}
@@ -150,9 +145,7 @@ def main():
     assert not install.exists(), 'uninstaller left the install directory'
     assert not desktop.exists() and not start.exists(), 'uninstaller left shortcuts'
     assert not reg_exists(reg) and not reg_exists(appreg), 'uninstaller left registry keys'
-    for key in (r'Software\Classes\*\shell\Z-ZIP', r'Software\Classes\Directory\shell\Z-ZIP',
-                r'Software\Classes\Directory\Background\shell\Z-ZIP',
-                r'Software\Classes\Drive\shell\Z-ZIP'):
+    for key in HANDLERS + (CLSID_KEY,):
         assert not reg_exists(key), 'uninstaller left context menu key: ' + key
     print('UNINSTALL PASS')
     print('WINDOWS INSTALLER OK')

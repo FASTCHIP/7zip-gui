@@ -41,7 +41,7 @@ import sys
 import tarfile
 
 # Programs and DLLs produced by the CMake build (Release).
-BINARIES = ('z-zip.exe', 'worker.exe', '7zz.exe', '7z.dll',
+BINARIES = ('z-zip.exe', 'worker.exe', '7zz.exe', '7z.dll', 'z-zip-shell.dll',
             'lz4.exe', 'brotli.exe', 'lzip.exe')
 
 # Qt runtime DLLs the application links against directly.

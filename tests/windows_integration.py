@@ -5,12 +5,15 @@ from pathlib import Path
 import subprocess as sp
 import winreg
 
-ROOTS = (r'Software\Classes\*\shell\Z-ZIP',
-         r'Software\Classes\Directory\shell\Z-ZIP',
-         r'Software\Classes\Directory\Background\shell\Z-ZIP',
-         r'Software\Classes\Drive\shell\Z-ZIP')
-VERBS = ('add', 'add-7z', 'add-zip', 'add-volume', 'split', 'combine',
-         'extract-here', 'extract-folder', 'extract-to', 'test', 'open')
+CLSID = '{6E2B7C54-3A1D-4F8B-9C21-7D5E2A9B4C10}'
+CLSID_KEY = os.path.join('Software', 'Classes', 'CLSID', CLSID)
+HANDLERS = tuple(
+    os.path.join('Software', 'Classes', ctx, 'shellex', 'ContextMenuHandlers', 'Z-ZIP')
+    for ctx in ('*', 'Directory', os.path.join('Directory', 'Background'), 'Drive'))
+LEGACY = tuple(
+    os.path.join('Software', 'Classes', ctx, 'shell', 'Z-ZIP')
+    for ctx in ('*', 'Directory', os.path.join('Directory', 'Background'), 'Drive'))
+INPROC = os.path.join(CLSID_KEY, 'InprocServer32')
 
 
 def exists(key):
@@ -54,22 +57,23 @@ def main():
         print(run('disable'))
         line = run('enable')
         assert 'ok=1 enabled=1' in line, line
-        for root in ROOTS:
-            assert exists(root), root
-            assert value(root, 'MUIVerb') == 'Z-ZIP'
-        assert value(ROOTS[0], 'Icon') == str(exe).replace('/', '\\') or \
-               value(ROOTS[0], 'Icon') == str(exe)
-        for verb in VERBS:
-            command = value(ROOTS[0] + r'\shell' + '\\' + verb + r'\command')
-            assert command.startswith('"' + str(exe) + '" ' + verb + ' '), command
-            assert value(ROOTS[0] + r'\shell' + '\\' + verb, 'MUIVerb'), verb
-        assert value(ROOTS[2] + r'\shell\open\command').endswith('" open')
+        dll = exe.parent / 'z-zip-shell.dll'
+        assert dll.is_file(), dll
+        assert exists(CLSID_KEY)
+        assert value(CLSID_KEY, '') == 'Z-ZIP Shell Extension'
+        assert value(INPROC) == str(dll)
+        assert value(INPROC, 'ThreadingModel') == 'Apartment'
+        for handler in HANDLERS:
+            assert exists(handler), handler
+            assert value(handler) == CLSID, handler
+        for legacy in LEGACY:
+            assert not exists(legacy), legacy
         print('ENABLE PASS:', line)
     finally:
         line = run('disable')
         assert 'ok=1 enabled=0' in line, line
-    for root in ROOTS:
-        assert not exists(root), 'context menu key left behind: ' + root
+    for key in HANDLERS + (CLSID_KEY,):
+        assert not exists(key), 'context menu key left behind: ' + key
     print('DISABLE PASS')
     print('WINDOWS CONTEXT MENU OK')
 

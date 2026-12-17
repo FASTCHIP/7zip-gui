@@ -127,10 +127,22 @@ char *duplicateUtf8(const QString &text){
 const char *const sz_commands[]={"add","add-7z","add-zip","add-volume","split","combine",
     "extract-here","extract-folder","extract-to","test","open",nullptr};
 
-// --- Windows Explorer context menu (per-user, classic registry verbs) ---
+// --- Windows Explorer context menu (per-user COM shell extension) ---
 namespace Sez7 {
 namespace WinIntegration {
 namespace {
+
+const wchar_t *const kShellClsid = L"{6E2B7C54-3A1D-4F8B-9C21-7D5E2A9B4C10}";
+const wchar_t *const kHandlerKeys[] = {
+    L"Software\\Classes\\*\\shellex\\ContextMenuHandlers\\Z-ZIP",
+    L"Software\\Classes\\Directory\\shellex\\ContextMenuHandlers\\Z-ZIP",
+    L"Software\\Classes\\Directory\\Background\\shellex\\ContextMenuHandlers\\Z-ZIP",
+    L"Software\\Classes\\Drive\\shellex\\ContextMenuHandlers\\Z-ZIP"};
+const wchar_t *const kLegacyRoots[] = {
+    L"Software\\Classes\\*\\shell\\Z-ZIP",
+    L"Software\\Classes\\Directory\\shell\\Z-ZIP",
+    L"Software\\Classes\\Directory\\Background\\shell\\Z-ZIP",
+    L"Software\\Classes\\Drive\\shell\\Z-ZIP"};
 
 bool regWrite(const std::wstring &path, const wchar_t *name, const QString &value) {
     HKEY key = nullptr;
@@ -150,77 +162,42 @@ bool regDeleteTree(const std::wstring &path) {
     return rc == ERROR_SUCCESS || rc == ERROR_FILE_NOT_FOUND || rc == ERROR_PATH_NOT_FOUND;
 }
 
-std::wstring rootKey(const wchar_t *root) {
-    return std::wstring(L"Software\\Classes\\") + root + L"\\shell\\Z-ZIP";
+std::wstring clsidKey() {
+    return std::wstring(L"Software\\Classes\\CLSID\\") + kShellClsid;
 }
 
-QString commandFor(const QString &exe, const char *verb, bool takeArgument) {
-    return QStringLiteral("\"%1\" %2%3").arg(exe, QString::fromLatin1(verb),
-                                              takeArgument ? QStringLiteral(" \"%1\"") : QString());
+void removeRegistration() {
+    for (const wchar_t *key : kHandlerKeys) regDeleteTree(key);
+    regDeleteTree(clsidKey());
+    for (const wchar_t *legacy : kLegacyRoots) regDeleteTree(legacy);
 }
-
-bool writeVerb(const std::wstring &root, const char *verb, const char *label,
-               const QString &command) {
-    const std::wstring key = root + L"\\shell\\" + QString::fromLatin1(verb).toStdWString();
-    bool ok = regWrite(key, L"MUIVerb", QString::fromUtf8(label));
-    ok = regWrite(key + L"\\command", nullptr, command) && ok;
-    return ok;
-}
-
-const int kFileVerbs[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
-const int kDirVerbs[] = {0, 1, 2, 3, 10};
 
 } // namespace
 
 bool explorerContextMenuEnabled() {
     HKEY key = nullptr;
-    const std::wstring path = rootKey(L"*");
-    const LONG rc = ::RegOpenKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, KEY_READ, &key);
+    const LONG rc = ::RegOpenKeyExW(HKEY_CURRENT_USER, kHandlerKeys[0], 0, KEY_READ, &key);
     if (rc != ERROR_SUCCESS) return false;
     ::RegCloseKey(key);
     return true;
 }
 
 bool setExplorerContextMenu(bool enable, const QString &exePath, bool russian) {
-    const wchar_t *roots[] = {L"*", L"Directory", L"Directory\\Background", L"Drive"};
+    Q_UNUSED(russian);
+    removeRegistration();
     bool ok = true;
-    for (const wchar_t *root : roots)
-        ok = regDeleteTree(rootKey(root)) && ok;
-    if (!enable) {
-        ::SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
-        return ok;
+    if (enable) {
+        const QString exe = QDir::toNativeSeparators(exePath);
+        const QString dll = QDir(QFileInfo(exe).absolutePath()).filePath(QStringLiteral("z-zip-shell.dll"));
+        const QString dllNative = QDir::toNativeSeparators(dll);
+        if (exe.isEmpty() || dllNative.isEmpty() || !QFileInfo::exists(dllNative)) return false;
+        const std::wstring clsid = clsidKey();
+        ok = regWrite(clsid, nullptr, QStringLiteral("Z-ZIP Shell Extension"));
+        ok = regWrite(clsid + L"\\InprocServer32", nullptr, dllNative) && ok;
+        ok = regWrite(clsid + L"\\InprocServer32", L"ThreadingModel", QStringLiteral("Apartment")) && ok;
+        for (const wchar_t *handler : kHandlerKeys)
+            ok = regWrite(handler, nullptr, QString::fromWCharArray(kShellClsid)) && ok;
     }
-    const QString exe = QDir::toNativeSeparators(exePath);
-    if (exe.isEmpty() || !QFileInfo::exists(exe)) return false;
-    const auto label = [russian](int index) {
-        return russian ? kRuTitles[index] : kEnTitles[index];
-    };
-    const auto prepareRoot = [&](const wchar_t *root) {
-        const std::wstring key = rootKey(root);
-        bool good = regWrite(key, L"MUIVerb", QStringLiteral("Z-ZIP"));
-        good = regWrite(key, L"SubCommands", QString()) && good;
-        good = regWrite(key, L"Icon", exe) && good;
-        return good;
-    };
-    const std::wstring files = rootKey(L"*");
-    ok = prepareRoot(L"*") && ok;
-    for (int index : kFileVerbs) {
-        const char *verb = sz_commands[index];
-        const QString command = commandFor(exe, verb, true);
-        ok = writeVerb(files, verb, label(index), command) && ok;
-    }
-    const std::wstring dirs = rootKey(L"Directory");
-    ok = prepareRoot(L"Directory") && ok;
-    for (int index : kDirVerbs) {
-        const char *verb = sz_commands[index];
-        ok = writeVerb(dirs, verb, label(index), commandFor(exe, verb, true)) && ok;
-    }
-    const std::wstring drive = rootKey(L"Drive");
-    ok = prepareRoot(L"Drive") && ok;
-    ok = writeVerb(drive, "open", label(10), commandFor(exe, "open", true)) && ok;
-    const std::wstring background = rootKey(L"Directory\\Background");
-    ok = prepareRoot(L"Directory\\Background") && ok;
-    ok = writeVerb(background, "open", "Z-ZIP", commandFor(exe, "open", false)) && ok;
     ::SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
     return ok;
 }

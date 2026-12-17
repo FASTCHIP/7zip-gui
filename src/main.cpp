@@ -12,6 +12,7 @@
 #endif
 
 #include <QApplication>
+#include <QElapsedTimer>
 #include <QTextCodec>
 #include <QDir>
 #include <QFont>
@@ -306,6 +307,8 @@ bool runJobAction(MainWindow *window, const QString &action, int timeoutMs, int 
 } // namespace
 
 int main(int argc, char *argv[]) {
+    QElapsedTimer startupClock;
+    startupClock.start();
     ensureUtf8Locale();
 
     // Match the system locale to the UI language so dates and plural forms
@@ -334,6 +337,7 @@ int main(int argc, char *argv[]) {
     // 8-bit codec silently erase non-ASCII path components.
     QTextCodec::setCodecForLocale(QTextCodec::codecForName("UTF-8"));
     QApplication app(argc, argv);
+    const qint64 timingApp = startupClock.elapsed();
     app.setDesktopFileName("z-zip");
     app.setApplicationName(QStringLiteral("z-zip"));
     app.setApplicationDisplayName(QStringLiteral("Z-ZIP"));
@@ -355,6 +359,7 @@ int main(int argc, char *argv[]) {
     // Bundled fonts: the app must not depend on the system font set.
     const QString fontDir = findFontDir();
     [[maybe_unused]] const int loadedFonts = fontDir.isEmpty() ? 0 : Sez7::Fonts::loadFromDirectory(fontDir);
+    const qint64 timingFonts = startupClock.elapsed();
 
     // Application font: prefer a bundled family; apply the user font size.
     QFont font(app.font());
@@ -405,11 +410,13 @@ int main(int argc, char *argv[]) {
     }
 
     gWindow = new MainWindow;
+    const qint64 timingWindow = startupClock.elapsed();
     if (cliVerb.isEmpty() || cliVerb == "open") gWindow->show();
     else app.setQuitOnLastWindowClosed(false);
+    const qint64 timingShow = startupClock.elapsed();
     QObject::connect(gWindow, &MainWindow::languageChanged, qApp, &relaunchForLanguage);
     if (!cliVerb.isEmpty()) {
-        QTimer::singleShot(50, [cliVerb, cliArgs]() { gWindow->cliRun(cliVerb, cliArgs); });
+        QTimer::singleShot(0, [cliVerb, cliArgs]() { gWindow->cliRun(cliVerb, cliArgs); });
     }
 
 #ifdef SEZ7_TEST_HOOKS
@@ -428,6 +435,8 @@ int main(int argc, char *argv[]) {
     const bool showChoices = qEnvironmentVariableIsSet("SEZ7_CHOICES");
     const QString upAction = qEnvironmentVariable("SEZ7_UP");
     const QString pickDrive = qEnvironmentVariable("SEZ7_PICK_DRIVE");
+    const bool cliWait = qEnvironmentVariableIsSet("SEZ7_CLI_WAIT");
+    const int hookDelay = envInt("SEZ7_HOOK_DELAY_MS", 600);
     const bool waitJob = qEnvironmentVariable("SEZ7_WAIT_JOB") != QLatin1String("0");
     const int waitMs = envInt("SEZ7_JOB_MS", 20000);
     const bool autoTest = !shotPath.isEmpty() || qEnvironmentVariableIsSet("SEZ7_DUMP") ||
@@ -435,11 +444,29 @@ int main(int argc, char *argv[]) {
                           !opPath.isEmpty() || !navPath.isEmpty() || !rightNav.isEmpty() ||
                           !compareMode.isEmpty() || !jobAction.isEmpty() ||
                           !integrationAction.isEmpty() || showChoices || !upAction.isEmpty() ||
-                          !pickDrive.isEmpty();
+                          !pickDrive.isEmpty() || cliWait;
     if (autoTest) {
         QTimer::singleShot(
-            600, [&app, shotPath, listPath, opPath, navPath, rightNav, compareMode, jobAction,
-                  integrationAction, showChoices, upAction, pickDrive, waitJob, waitMs, loadedFonts]() {
+            hookDelay, [&app, &startupClock, shotPath, listPath, opPath, navPath, rightNav,
+                        compareMode, jobAction, integrationAction, showChoices, upAction,
+                        pickDrive, cliWait, waitJob, waitMs, loadedFonts, timingApp,
+                        timingFonts, timingWindow, timingShow]() {
+            if (qEnvironmentVariableIsSet("SEZ7_TIMING"))
+                fprintf(stdout, "timing app_ms=%lld fonts_ms=%lld window_ms=%lld show_ms=%lld\n",
+                        static_cast<long long>(timingApp), static_cast<long long>(timingFonts),
+                        static_cast<long long>(timingWindow), static_cast<long long>(timingShow));
+            if (cliWait) {
+                Panel *leftWait = gWindow->leftPanel();
+                const bool settled = pumpUntil(
+                    [leftWait] {
+                        return leftWait->property("pending").toString().isEmpty() &&
+                               jobCounts(gWindow).first == 0 && jobCounts(gWindow).second == 0;
+                    }, waitMs);
+                fprintf(stdout, "cli.wait settled=%d archive=%s entries=%d total_ms=%lld\n",
+                        settled ? 1 : 0, qPrintable(leftWait->model()->archivePath()),
+                        leftWait->model()->entryCount(),
+                        static_cast<long long>(startupClock.elapsed()));
+            }
             if (qEnvironmentVariableIsSet("SEZ7_DUMP")) {
                 fprintf(stdout, "lang=%s\n", qPrintable(Sez7::I18n::language()));
                 fprintf(stdout, "platform=%s\n", qPrintable(app.platformName()));
