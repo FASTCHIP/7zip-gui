@@ -25,6 +25,8 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
+#include <QStatusBar>
+#include <QTableView>
 #include <QThread>
 #include <functional>
 #endif
@@ -392,15 +394,18 @@ int main(int argc, char *argv[]) {
     const QString listPath = qEnvironmentVariable("SEZ7_LIST");
     const QString opPath = qEnvironmentVariable("SEZ7_OP");
     const QString navPath = qEnvironmentVariable("SEZ7_NAV");
+    const QString rightNav = qEnvironmentVariable("SEZ7_NAV_RIGHT");
+    const QString compareMode = qEnvironmentVariable("SEZ7_COMPARE");
     const QString jobAction = qEnvironmentVariable("SEZ7_JOB");
     const bool waitJob = qEnvironmentVariable("SEZ7_WAIT_JOB") != QLatin1String("0");
     const int waitMs = envInt("SEZ7_JOB_MS", 20000);
     const bool autoTest = !shotPath.isEmpty() || qEnvironmentVariableIsSet("SEZ7_DUMP") ||
                           qEnvironmentVariableIsSet("SEZ7_TR") || !listPath.isEmpty() ||
-                          !opPath.isEmpty() || !navPath.isEmpty() || !jobAction.isEmpty();
+                          !opPath.isEmpty() || !navPath.isEmpty() || !rightNav.isEmpty() ||
+                          !compareMode.isEmpty() || !jobAction.isEmpty();
     if (autoTest) {
         QTimer::singleShot(
-            600, [&app, shotPath, listPath, opPath, navPath, jobAction, waitJob, waitMs, loadedFonts]() {
+            600, [&app, shotPath, listPath, opPath, navPath, rightNav, compareMode, jobAction, waitJob, waitMs, loadedFonts]() {
             if (qEnvironmentVariableIsSet("SEZ7_DUMP")) {
                 fprintf(stdout, "lang=%s\n", qPrintable(Sez7::I18n::language()));
                 fprintf(stdout, "platform=%s\n", qPrintable(app.platformName()));
@@ -529,6 +534,51 @@ int main(int argc, char *argv[]) {
                 fprintf(stdout, "nested.settled=%d entries=%d prompts=%d\n", settled ? 1 : 0,
                         left->model()->entryCount(), prompts.answered);
                 printPanel("panel.nested", left);
+            }
+            if (!rightNav.isEmpty()) {
+                Panel *right = gWindow->rightPanel();
+                right->navigateTo(rightNav);
+                if (waitJob) {
+                    pumpUntil([right] {
+                        return right->property("pending").toString().isEmpty() &&
+                               jobCounts(gWindow).first == 0 && jobCounts(gWindow).second == 0;
+                    }, waitMs);
+                }
+                printPanel("panel.right", right);
+            }
+            if (!compareMode.isEmpty()) {
+                // Compare folders is a real GUI action: metadata is synchronous
+                // and content comparison runs in a modal dialog with a worker-
+                // free background thread. Drive it like a user and report the
+                // resulting status message / differences table.
+                const bool tree = compareMode == QLatin1String("tree");
+                const char *actionName = tree ? "compareTree" :
+                    compareMode == QLatin1String("meta") ? "compareFolders" : "compareContents";
+                QTimer giveUp;
+                giveUp.setSingleShot(true);
+                bool timedOut = false;
+                QObject::connect(&giveUp, &QTimer::timeout, [&timedOut] {
+                    timedOut = true;
+                    if (auto *d = gWindow->findChild<QDialog *>("contentProgress"))
+                        d->reject();
+                });
+                giveUp.start(waitMs);
+                auto *act = gWindow->findChild<QAction *>(QString::fromLatin1(actionName));
+                const bool found = act != nullptr;
+                if (act)
+                    act->trigger();
+                giveUp.stop();
+                const QString message = gWindow->statusBar()
+                    ? gWindow->statusBar()->currentMessage() : QString();
+                fprintf(stdout, "compare.mode=%s action=%d timedout=%d status=%s\n",
+                        qPrintable(compareMode), found ? 1 : 0, timedOut ? 1 : 0,
+                        qPrintable(message));
+                if (auto *table = gWindow->findChild<QTableView *>("treeDifferences")) {
+                    fprintf(stdout, "compare.rows=%d\n",
+                            table->model() ? table->model()->rowCount() : -1);
+                    if (QWidget *report = table->window())
+                        report->close();
+                }
             }
             if (!jobAction.isEmpty()) {
                 printPanel("panel.before", left);

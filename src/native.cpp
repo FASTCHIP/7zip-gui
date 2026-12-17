@@ -1056,7 +1056,13 @@ void feedStream(QProcess &comp, const List &tarArgs, qint64 estimate) {
     const auto flush = [&] {
         comp.closeWriteChannel();
         QCoreApplication::processEvents();
-        check(comp.waitForFinished(-1) && comp.exitStatus() == QProcess::NormalExit && comp.exitCode() == 0,
+        // A fast codec can exit before waitForFinished() is entered; Qt then
+        // returns false because the process is already NotRunning, which is
+        // success, not a backend failure.
+        if (comp.state() != QProcess::NotRunning)
+            comp.waitForFinished(-1);
+        check(comp.state() == QProcess::NotRunning && comp.exitStatus() == QProcess::NormalExit &&
+                  comp.exitCode() == 0,
               "backend");
     };
     try {
