@@ -380,17 +380,28 @@ int main(int argc, char *argv[]) {
     // OS context-menu verbs: z-zip <verb> [paths...] (Caja extension).
     QString cliVerb;
     QStringList cliArgs;
-    if (argc > 1) {
-        // Do not operate on a different file if an invalid byte sequence
-        // would be replaced with U+FFFD during conversion.
-        for (int i=1;i<argc;++i)
-            if (QString::fromUtf8(argv[i]).toUtf8()!=QByteArray(argv[i])) return 2;
-        cliVerb = QString::fromUtf8(argv[1]);
-        if(argc==2 && QFileInfo::exists(cliVerb) && !QStringList{"open","add","add-7z","add-zip","add-volume","split","combine","test","extract-folder","extract-to","extract-here"}.contains(cliVerb)) {
+#ifdef _WIN32
+    // Native Windows arguments are UTF-16. Raw argv is in the ANSI code page,
+    // so decoding it as UTF-8 rejects every Cyrillic path and exits with 2.
+    const QStringList arguments = QCoreApplication::arguments();
+#else
+    QStringList arguments;
+    arguments.reserve(argc);
+    // Do not operate on a different file if an invalid byte sequence
+    // would be replaced with U+FFFD during conversion.
+    for (int i=0;i<argc;++i) {
+        const QString arg = QString::fromUtf8(argv[i]);
+        if (arg.toUtf8() != QByteArray(argv[i])) return 2;
+        arguments << arg;
+    }
+#endif
+    if (arguments.size() > 1) {
+        cliVerb = arguments.at(1);
+        if(arguments.size()==2 && QFileInfo::exists(cliVerb) && !QStringList{"open","add","add-7z","add-zip","add-volume","split","combine","test","extract-folder","extract-to","extract-here"}.contains(cliVerb)) {
             cliArgs << QFileInfo(cliVerb).absoluteFilePath(); cliVerb="open";
         }
-        for (int i = 2; i < argc; ++i)
-            cliArgs << QString::fromUtf8(argv[i]);
+        for (int i = 2; i < arguments.size(); ++i)
+            cliArgs << arguments.at(i);
     }
 
     gWindow = new MainWindow;
