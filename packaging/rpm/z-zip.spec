@@ -10,6 +10,8 @@ Name: z-zip
 Version: 1.2.0
 Release: 1%{?dist}
 Summary: Z-ZIP standalone archive manager for RED OS 8
+Provides: 7zip-gui = %{version}-%{release}
+Obsoletes: 7zip-gui <= %{version}
 License: GPL-3.0-or-later AND LGPL-2.1-or-later AND LGPL-3.0-only AND GPL-2.0-or-later AND BSD-3-Clause AND BSD-2-Clause AND MIT AND LicenseRef-unRAR AND OFL-1.1 AND Bitstream-Vera
 URL: https://github.com/FASTCHIP/7zip-gui
 Source0: %{name}-%{version}.tar.gz
