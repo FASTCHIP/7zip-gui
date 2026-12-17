@@ -73,8 +73,7 @@ SYSTEM_DLLS = {
     'd3dcompiler_47.dll', 'opengl32.dll', 'dwrite.dll', 'dcomp.dll',
     'wininet.dll', 'urlmon.dll', 'winhttp.dll', 'usp10.dll', 'msimg32.dll',
 }
-SYSTEM_PREFIXES = ('api-ms-win-', 'ext-ms-', 'vcruntime', 'msvcp', 'ucrtbase',
-                   'concrt', 'msvcr')
+SYSTEM_PREFIXES = ('api-ms-win-', 'ext-ms-', 'msvcr')
 
 # The reduced environment: only Windows itself is searched for DLLs.
 REDUCED_PATH = r'C:\Windows\System32;C:\Windows'
@@ -385,37 +384,68 @@ def spawn(exe, cwd, environment, payload=b'', timeout_ms=60000, watch=True, args
 # --- checks ----------------------------------------------------------------
 
 def check_layout(tree):
+    bindir = tree / 'bin'
+    share = tree / 'share' / '7zip-gui'
     missing = [name for name in PROGRAMS + QT_DLLS + PLUGINS
-               if not (tree / name).is_file()]
-    require(not missing, 'missing from the staged tree: %s' % ', '.join(missing))
-    require((tree / 'qt.conf').is_file(), 'qt.conf is missing')
+               if not (bindir / name).is_file()]
+    require(not missing, 'missing from bin/: %s' % ', '.join(missing))
+    require((bindir / 'qt.conf').is_file(), 'bin/qt.conf is missing')
     bad = [name for name in PROGRAMS + QT_DLLS + PLUGINS
-           if pe_info(tree / name)[0] != 'x86-64']
+           if pe_info(bindir / name)[0] != 'x86-64']
     require(not bad, 'not x86-64: %s' % ', '.join(bad))
-    return '%d files' % sum(1 for p in tree.rglob('*') if p.is_file())
+    crt = ('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'concrt140.dll',
+           'ucrtbase.dll', 'api-ms-win-crt-runtime-l1-1-0.dll',
+           'api-ms-win-crt-stdio-l1-1-0.dll')
+    missing_crt = [n for n in crt if not (bindir / n).is_file()]
+    require(not missing_crt, 'missing app-local VC/UCRT runtime: %s' % ', '.join(missing_crt))
+    fonts = sorted((share / 'fonts').glob('*.tt*'))
+    require(len(fonts) >= 6, 'missing staged fonts: %s' % [p.name for p in fonts])
+    for text_file, minimum in (('help-ru.txt', 2000), ('help-en.txt', 2000),
+                               ('licenses/credits.txt', 500),
+                               ('licenses/7zip/License.txt', 1000)):
+        path = share / text_file
+        require(path.is_file() and path.stat().st_size >= minimum,
+                'missing or empty share/7zip-gui/%s' % text_file)
+    for rel in ('help-ru.txt', 'help-en.txt', 'licenses/credits.txt',
+                'licenses/sources.txt', 'licenses/7zip/License.txt',
+                'licenses/zstd/LICENSE', 'licenses/lz4/COPYING',
+                'licenses/brotli/LICENSE', 'licenses/lzip/COPYING',
+                'licenses/qtbase/LICENSE.LGPL3', 'licenses/qtsvg/LICENSE.LGPL3',
+                'licenses/fonts/DejaVu-LICENSE.txt',
+                'licenses/fonts/NotoSansCJK-LICENSE.txt',
+                'licenses/fonts/NotoColorEmoji-LICENSE.txt'):
+        require((share / rel).is_file(), 'missing share/7zip-gui/%s' % rel)
+    return '%d files (bin+share+licenses+fonts)' % sum(1 for p in tree.rglob('*') if p.is_file())
 
 
 def check_imports(tree):
-    """Every image resolves its non-system imports inside the staged tree."""
-    local = {p.name.lower() for p in tree.rglob('*') if p.is_file()}
+    """Every image resolves its non-system imports inside bin/."""
+    bindir = tree / 'bin'
+    local = {p.name.lower() for p in bindir.rglob('*') if p.is_file()}
     problems, dumpbin_seen = [], 0
-    for path in list(tree.glob('*.exe')) + list(tree.glob('*.dll')) + \
-            list((tree / 'plugins').rglob('*.dll')):
+    for path in list(bindir.glob('*.exe')) + list(bindir.glob('*.dll')) + \
+            list((bindir / 'plugins').rglob('*.dll')):
         names = pe_info(path)[1]
         for name in foreign_imports(names):
             if name.lower() not in local:
                 problems.append('%s -> %s' % (path.relative_to(tree), name))
+        for name in names:
+            if name.lower().startswith('api-ms-win-crt-') and name.lower() not in local:
+                problems.append('%s -> %s (UCRT api-set)' % (path.relative_to(tree), name))
         from_dumpbin = dumpbin_dependents(path)
         if from_dumpbin:
             dumpbin_seen += 1
             for name in foreign_imports(from_dumpbin):
                 if name.lower() not in local:
                     problems.append('%s -> %s (dumpbin)' % (path.relative_to(tree), name))
+            for name in from_dumpbin:
+                if name.lower().startswith('api-ms-win-crt-') and name.lower() not in local:
+                    problems.append('%s -> %s (dumpbin UCRT)' % (path.relative_to(tree), name))
     require(not problems, 'unresolved imports: %s' % ', '.join(problems))
-    gui = [name.lower() for name in pe_info(tree / '7zip-gui.exe')[1]]
+    gui = [name.lower() for name in pe_info(tree / 'bin' / '7zip-gui.exe')[1]]
     require({'qt5core.dll', 'qt5gui.dll', 'qt5widgets.dll'} <= set(gui),
             'GUI does not import the Qt modules: %s' % gui)
-    worker = [name.lower() for name in pe_info(tree / 'worker.exe')[1]]
+    worker = [name.lower() for name in pe_info(tree / 'bin' / 'worker.exe')[1]]
     require('qt5core.dll' in worker, 'worker does not import Qt5Core.dll: %s' % worker)
     return 'dumpbin cross-check on %d images' % dumpbin_seen if dumpbin_seen \
         else 'stdlib PE reader'
@@ -426,7 +456,7 @@ def check_sdk_references(tree, qt):
     sdk = str(qt.resolve()).lower()
     needles = {sdk, sdk.replace('\\', '/')}
     hits, loader_records = [], []
-    for path in list(tree.glob('*.exe')) + list(tree.glob('*.dll')):
+    for path in list((tree / 'bin').glob('*.exe')) + list((tree / 'bin').glob('*.dll')):
         data = path.read_bytes().lower()
         found = sum(1 for needle in needles
                     for encoded in (needle.encode(), needle.encode('utf-16-le'))
@@ -447,7 +477,7 @@ def check_sdk_references(tree, qt):
     own = [name for name in hits if name.lower() in
            {p.lower() for p in PROGRAMS}]
     require(not own, 'our programs embed the Qt SDK path: %s' % ', '.join(own))
-    qt_conf = (tree / 'qt.conf').read_text(encoding='utf-8')
+    qt_conf = (tree / 'bin' / 'qt.conf').read_text(encoding='utf-8')
     require('Prefix=.' in qt_conf.replace(' ', '') or 'Prefix = .' in qt_conf,
             'qt.conf does not pin the prefix: %r' % qt_conf)
     return 'Qt DLLs keep %d assert string(s), no loader prefix' % len(hits) if hits \
@@ -474,7 +504,7 @@ def check_system_7zip(tree):
         text = str(directory).lower()
         needles.extend([text, text.replace('\\', '/')])
     hits = []
-    for path in list(tree.glob('*.exe')) + list(tree.glob('*.dll')):
+    for path in list((tree / 'bin').glob('*.exe')) + list((tree / 'bin').glob('*.dll')):
         data = path.read_bytes().lower()
         if any(needle.encode() in data or needle.encode('utf-16-le') in data
                for needle in needles):
@@ -511,12 +541,18 @@ def run_gui_offscreen(tree, root, env):
     local_env = dict(env, QT_QPA_PLATFORM='offscreen', QT_DEBUG_PLUGINS='1',
                      QT_LOGGING_TO_CONSOLE='1',
                      SEZ7_THEME='light', SEZ7_LANG='ru', SEZ7_NAV=str(docs), SEZ7_DUMP='1')
-    code, text, modules = spawn(tree / '7zip-gui.exe', tree, local_env,
+    code, text, modules = spawn(tree / 'bin' / '7zip-gui.exe', tree, local_env,
                                 timeout_ms=40000, watch=True)
     require(code == 0, 'offscreen GUI rc=%d: %s' % (code, text[-600:]))
     require('platform=offscreen' in text, 'platform hook missing: %s' % text[:300])
     require('lang=ru' in text, 'language hook missing: %s' % text[:300])
     require('Отчёт за 2026.txt' in text, 'Cyrillic entry missing from the dump')
+    require('loadedFonts=6' in text, 'bundled fonts were not loaded: %s' % text[:600])
+    font_line = next((line.split('=', 1)[1].strip() for line in text.splitlines()
+                      if line.startswith('fontDir=')), '')
+    require(font_line and Path(font_line).resolve().is_relative_to(
+        (tree / 'share' / '7zip-gui' / 'fonts').resolve()),
+        'fonts were not loaded from share/7zip-gui/fonts: %s' % font_line)
     return text, modules
 
 
@@ -540,10 +576,18 @@ def check_modules(modules, tree, label):
               if Path(p).name.lower().startswith(('qt5', 'qwindows', 'qoffscreen',
                                                   'qsvg', 'qjpeg', 'qico', 'qgif',
                                                   'qwindowsvistastyle', '7z.dll',
-                                                  'worker.exe'))]
+                                                  'worker.exe', 'vcruntime140',
+                                                  'msvcp140', 'ucrtbase'))]
     require(wanted, '%s: no Qt/engine module was captured in the live process' % label)
-    outside = [p for p in wanted if not Path(p).resolve().is_relative_to(tree.resolve())]
+    def is_os_ucrt(path):
+        p = Path(path).resolve()
+        return p.name.lower() == 'ucrtbase.dll' and p.parent == Path(os.environ.get('SystemRoot', 'C:/Windows')) / 'System32'
+    outside = [p for p in wanted
+               if not Path(p).resolve().is_relative_to(tree.resolve()) and not is_os_ucrt(p)]
     require(not outside, '%s loaded modules from outside the tree: %s' % (label, outside))
+    names = {Path(p).name.lower() for p in wanted}
+    require('vcruntime140.dll' in names and 'msvcp140.dll' in names,
+            '%s did not load the staged VC++ runtime: %s' % (label, sorted(names)))
     return '%d staged modules' % len(wanted)
 
 
@@ -554,7 +598,7 @@ def check_gui_desktop(tree, root, env):
                      QT_LOGGING_TO_CONSOLE='1',
                      SEZ7_THEME='dark', SEZ7_LANG='en', SEZ7_NAV=str(root / 'home' / 'Документы'),
                      SEZ7_SHOT=str(shot))
-    code, text, modules = spawn(tree / '7zip-gui.exe', tree, local_env,
+    code, text, modules = spawn(tree / 'bin' / '7zip-gui.exe', tree, local_env,
                                 timeout_ms=40000, watch=True)
     require(code == 0, 'desktop GUI rc=%d: %s' % (code, text[-600:]))
     require(shot.is_file(), 'no screenshot was written')
@@ -579,7 +623,7 @@ def make_worker(tree, env):
         body = json.dumps(request, ensure_ascii=False) + '\n'
         if payload_extra is not None:
             body += json.dumps(payload_extra) + '\n'
-        code, text, modules = spawn(tree / 'worker.exe', tree, env,
+        code, text, modules = spawn(tree / 'bin' / 'worker.exe', tree, env,
                                     payload=body.encode('utf-8'),
                                     timeout_ms=timeout * 1000, watch=watch)
         lines = [json.loads(line) for line in text.splitlines()
@@ -701,7 +745,7 @@ def check_search_archive(tree, root, env):
     script = Path(__file__).resolve().parent / 'search_archive.py'
     require(script.is_file(), 'missing %s' % script)
     child_env = dict(env, PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
-    result = sp.run([sys.executable, '-B', str(script), str(tree / 'worker.exe')],
+    result = sp.run([sys.executable, '-B', str(script), str(tree / 'bin' / 'worker.exe')],
                     cwd=str(root), env=child_env, capture_output=True, timeout=300)
     text = (result.stdout + result.stderr).decode('utf-8', 'replace')
     require(result.returncode == 0,
@@ -711,7 +755,7 @@ def check_search_archive(tree, root, env):
 
 def check_no_external_leftovers(tree, root):
     """Nothing may have been created outside the staged tree and the scratch dir."""
-    stray = [p for p in (tree / 'temp',) if p.exists()]
+    stray = [p for p in (tree / 'temp', tree / 'bin' / 'temp') if p.exists()]
     require(not stray, 'unexpected directories in the tree: %s' % stray)
     return 'tree untouched'
 
@@ -725,7 +769,7 @@ def check_negative_control(tree, root, env):
     bare = root / 'bare'
     bare.mkdir(exist_ok=True)
     for name in ('7zip-gui.exe', 'worker.exe'):
-        shutil.copy2(tree / name, bare / name)
+        shutil.copy2(tree / 'bin' / name, bare / name)
 
     def outcome(exe, environment, payload=b''):
         """Exit code, or the CreateProcess error when the loader refuses at once."""

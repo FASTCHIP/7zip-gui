@@ -11,4 +11,5 @@ Lzip 1.25, Antonio Diaz Diaz, GPL. https://download.savannah.gnu.org/releases/lz
 AppImage only: type2-runtime, MIT, https://github.com/AppImage/type2-runtime/commit/fedfad51acc2860b2916a1eef32ba4a500ff31ef
 Qt 5.15.18, The Qt Company and contributors. Dynamically loaded libraries from qtbase, qtsvg and qtwayland. See their license directories, including bundled third-party notices, and sources.txt for upstream commits and checksums. The source kit contains third_party/qt/*.tar.gz and packaging/qt.py. These components may be replaced by compatible builds in lib/ and plugins/. No restriction on reverse engineering for debugging such changes.
 Fonts: DejaVu, Google Noto CJK and Noto Color Emoji. See individual license directories.
+Microsoft Visual C++ 2015-2022 Runtime (vcruntime140, msvcp140, concrt140 and the Universal CRT) is redistributed app-locally with the Windows build under the Visual Studio Build Tools license; the DLL versions come from the installed MSVC redistributable and Windows SDK UCRT folders and are listed in standalone-manifest.txt.
 This is an independent project. Original work and brands remain with their respective owners.

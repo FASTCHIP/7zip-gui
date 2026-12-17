@@ -141,8 +141,8 @@ add_custom_target(codecs
     VERBATIM)
 add_dependencies(worker codecs)
 
-install(TARGETS lz4cli brotli RUNTIME DESTINATION .)
-install(PROGRAMS "${lzip_exe}" DESTINATION .)
+install(TARGETS lz4cli brotli RUNTIME DESTINATION bin)
+install(PROGRAMS "${lzip_exe}" DESTINATION bin)
 install(FILES "${SEZ7_CODECS_DIR}/lz4/lz4-1.10.0/programs/COPYING"
               "${SEZ7_CODECS_DIR}/lz4/lz4-1.10.0/lib/LICENSE"
         DESTINATION share/7zip-gui/licenses/lz4)
