@@ -64,7 +64,7 @@ def main():
     if out.exists():
         out.unlink()
     script = repo / 'packaging' / 'windows' / 'installer.nsi'
-    cmd = [str(makensis), '/V2',
+    cmd = [str(makensis), '/V2', '/INPUTCHARSET', 'UTF8',
            '/DVERSION=' + version, '/DVERSION4=' + version4,
            '/DSTAGE=' + str(standalone), '/DOUTFILE=' + str(out),
            '/DICON=' + str(icon), str(script)]

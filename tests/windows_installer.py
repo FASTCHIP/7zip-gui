@@ -77,11 +77,25 @@ def main():
         ctx_drive = r'Software\Classes\Drive\shell\Z-ZIP'
         for key in (ctx_file, ctx_dir, ctx_bg, ctx_drive):
             assert reg_exists(key), 'context menu key missing: ' + key
-        for verb in ('add', 'add-7z', 'add-zip', 'add-volume', 'split', 'combine',
-                     'extract-here', 'extract-folder', 'extract-to', 'test', 'open'):
+        labels = {
+            'add': ('Add to archive…', 'Добавить к архиву…'),
+            'add-7z': ('Quick compress to 7z', 'Быстро сжать в 7z'),
+            'add-zip': ('Quick compress to ZIP', 'Быстро сжать в ZIP'),
+            'add-volume': ('Split archive into volumes…', 'Создать многотомный архив…'),
+            'split': ('Split file without compression…', 'Разделить файл без сжатия…'),
+            'combine': ('Combine parts (.001)…', 'Объединить части (.001)…'),
+            'extract-here': ('Extract here', 'Распаковать здесь'),
+            'extract-folder': ('Extract to subfolder', 'Распаковать в подпапку'),
+            'extract-to': ('Extract to…', 'Распаковать в…'),
+            'test': ('Test', 'Тестировать'),
+            'open': ('Open in Z-ZIP', 'Открыть в Z-ZIP'),
+        }
+        for verb, expected_labels in labels.items():
             command = reg_value(ctx_file + '\\shell\\' + verb + '\\command')
             assert command.startswith('"' + str(install / 'bin' / 'z-zip.exe') + '"'), command
             assert (' ' + verb + ' ') in command, command
+            label = reg_value(ctx_file + '\\shell\\' + verb, 'MUIVerb')
+            assert label in expected_labels, (verb, repr(label))
         assert reg_value(ctx_bg + '\\shell\\open\\command').endswith('" open')
 
         installed = {p.relative_to(install).as_posix(): p for p in install.rglob('*') if p.is_file()}
