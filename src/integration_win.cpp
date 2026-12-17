@@ -1,6 +1,14 @@
 #include "mainwindow.h"
 
 #include "desktopqt.h"
+#include "settings.h"
+#include "win_integration.h"
+
+#include <QCheckBox>
+#include <QCoreApplication>
+#include <QMessageBox>
+#include <windows.h>
+#include <shlobj.h>
 
 #include <QDesktopServices>
 #include <QDialog>
@@ -119,6 +127,107 @@ char *duplicateUtf8(const QString &text){
 const char *const sz_commands[]={"add","add-7z","add-zip","add-volume","split","combine",
     "extract-here","extract-folder","extract-to","test","open",nullptr};
 
+// --- Windows Explorer context menu (per-user, classic registry verbs) ---
+namespace Sez7 {
+namespace WinIntegration {
+namespace {
+
+bool regWrite(const std::wstring &path, const wchar_t *name, const QString &value) {
+    HKEY key = nullptr;
+    LONG rc = ::RegCreateKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, nullptr, 0,
+                                KEY_WRITE | KEY_QUERY_VALUE, nullptr, &key, nullptr);
+    if (rc != ERROR_SUCCESS) return false;
+    const std::wstring text = value.toStdWString();
+    rc = ::RegSetValueExW(key, name, 0, REG_SZ,
+                          reinterpret_cast<const BYTE *>(text.c_str()),
+                          DWORD((text.size() + 1) * sizeof(wchar_t)));
+    ::RegCloseKey(key);
+    return rc == ERROR_SUCCESS;
+}
+
+bool regDeleteTree(const std::wstring &path) {
+    const LONG rc = ::RegDeleteTreeW(HKEY_CURRENT_USER, path.c_str());
+    return rc == ERROR_SUCCESS || rc == ERROR_FILE_NOT_FOUND || rc == ERROR_PATH_NOT_FOUND;
+}
+
+std::wstring rootKey(const wchar_t *root) {
+    return std::wstring(L"Software\\Classes\\") + root + L"\\shell\\Z-ZIP";
+}
+
+QString commandFor(const QString &exe, const char *verb, bool takeArgument) {
+    return QStringLiteral("\"%1\" %2%3").arg(exe, QString::fromLatin1(verb),
+                                              takeArgument ? QStringLiteral(" \"%1\"") : QString());
+}
+
+bool writeVerb(const std::wstring &root, const char *verb, const char *label,
+               const QString &command) {
+    const std::wstring key = root + L"\\shell\\" + QString::fromLatin1(verb).toStdWString();
+    bool ok = regWrite(key, L"MUIVerb", QString::fromUtf8(label));
+    ok = regWrite(key + L"\\command", nullptr, command) && ok;
+    return ok;
+}
+
+const int kFileVerbs[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+const int kDirVerbs[] = {0, 1, 2, 3, 10};
+
+} // namespace
+
+bool explorerContextMenuEnabled() {
+    HKEY key = nullptr;
+    const std::wstring path = rootKey(L"*");
+    const LONG rc = ::RegOpenKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, KEY_READ, &key);
+    if (rc != ERROR_SUCCESS) return false;
+    ::RegCloseKey(key);
+    return true;
+}
+
+bool setExplorerContextMenu(bool enable, const QString &exePath, bool russian) {
+    const wchar_t *roots[] = {L"*", L"Directory", L"Directory\\Background", L"Drive"};
+    bool ok = true;
+    for (const wchar_t *root : roots)
+        ok = regDeleteTree(rootKey(root)) && ok;
+    if (!enable) {
+        ::SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+        return ok;
+    }
+    const QString exe = QDir::toNativeSeparators(exePath);
+    if (exe.isEmpty() || !QFileInfo::exists(exe)) return false;
+    const auto label = [russian](int index) {
+        return russian ? kRuTitles[index] : kEnTitles[index];
+    };
+    const auto prepareRoot = [&](const wchar_t *root) {
+        const std::wstring key = rootKey(root);
+        bool good = regWrite(key, L"MUIVerb", QStringLiteral("Z-ZIP"));
+        good = regWrite(key, L"SubCommands", QString()) && good;
+        good = regWrite(key, L"Icon", exe) && good;
+        return good;
+    };
+    const std::wstring files = rootKey(L"*");
+    ok = prepareRoot(L"*") && ok;
+    for (int index : kFileVerbs) {
+        const char *verb = sz_commands[index];
+        const QString command = commandFor(exe, verb, true);
+        ok = writeVerb(files, verb, label(index), command) && ok;
+    }
+    const std::wstring dirs = rootKey(L"Directory");
+    ok = prepareRoot(L"Directory") && ok;
+    for (int index : kDirVerbs) {
+        const char *verb = sz_commands[index];
+        ok = writeVerb(dirs, verb, label(index), commandFor(exe, verb, true)) && ok;
+    }
+    const std::wstring drive = rootKey(L"Drive");
+    ok = prepareRoot(L"Drive") && ok;
+    ok = writeVerb(drive, "open", label(10), commandFor(exe, "open", true)) && ok;
+    const std::wstring background = rootKey(L"Directory\\Background");
+    ok = prepareRoot(L"Directory\\Background") && ok;
+    ok = writeVerb(background, "open", "Z-ZIP", commandFor(exe, "open", false)) && ok;
+    ::SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+    return ok;
+}
+
+} // namespace WinIntegration
+} // namespace Sez7
+
 const char *sz_title(int index,int russian){
     if(index<0||index>=kTitleCount)return "";
     return russian?kRuTitles[index]:kEnTitles[index];
@@ -218,22 +327,34 @@ void MainWindow::desktopIntegration(){
     text->setObjectName(QStringLiteral("integrationText"));
     text->setTextFormat(Qt::PlainText);
     text->setWordWrap(true);
-    text->setText(tr("This portable Windows build does not add context menu entries to "
-                     "Explorer and does not register file associations. System and registry "
-                     "settings are not changed."));
+    text->setText(tr("Adds a Z-ZIP submenu to the Explorer context menu for files, folders and drives. Changes apply only to the current user."));
     layout->addWidget(text);
-    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok,&dlg);
+    auto *menu=new QCheckBox(tr("Context menu in Explorer"),&dlg);
+    menu->setObjectName(QStringLiteral("explorerContextMenu"));
+    menu->setChecked(Sez7::WinIntegration::explorerContextMenuEnabled());
+    layout->addWidget(menu);
+    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel,&dlg);
     buttons->setObjectName(QStringLiteral("integrationButtons"));
-    buttons->button(QDialogButtonBox::Ok)->setText(tr("Close"));
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("Apply"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(tr("Cancel"));
     layout->addWidget(buttons);
-    connect(buttons,&QDialogButtonBox::accepted,&dlg,&QDialog::accept);
-    connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
-    // The only action offered: open the per-user Windows page for defaults.
     auto *settings=buttons->addButton(tr("File associations"),QDialogButtonBox::ActionRole);
     settings->setAutoDefault(false);
     settings->setObjectName(QStringLiteral("openDefaultApps"));
     connect(settings,&QPushButton::clicked,&dlg,[]{
         QDesktopServices::openUrl(QUrl(QStringLiteral("ms-settings:defaultapps")));
+    });
+    connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
+    connect(buttons,&QDialogButtonBox::accepted,&dlg,[&]{
+        const bool ok=Sez7::WinIntegration::setExplorerContextMenu(
+            menu->isChecked(),QCoreApplication::applicationFilePath(),
+            Sez7::Settings::instance().language()==QLatin1String("ru"));
+        if(!ok){
+            QMessageBox::warning(&dlg,tr("Desktop integration"),
+                                 tr("Could not update the Explorer context menu."));
+            return;
+        }
+        dlg.accept();
     });
     dlg.exec();
 }

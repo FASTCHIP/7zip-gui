@@ -28,6 +28,12 @@ def reg_exists(key):
         return False
 
 
+def reg_value(key, name=''):
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as handle:
+        value, _kind = winreg.QueryValueEx(handle, name)
+        return value
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--setup', type=Path, required=True)
@@ -65,6 +71,18 @@ def main():
         assert (install / 'uninstall.exe').is_file()
         assert desktop.is_file() and (start / 'Z-ZIP.lnk').is_file(), 'shortcuts missing'
         assert reg_exists(reg) and reg_exists(appreg), 'uninstall registry keys missing'
+        ctx_file = r'Software\Classes\*\shell\Z-ZIP'
+        ctx_dir = r'Software\Classes\Directory\shell\Z-ZIP'
+        ctx_bg = r'Software\Classes\Directory\Background\shell\Z-ZIP'
+        ctx_drive = r'Software\Classes\Drive\shell\Z-ZIP'
+        for key in (ctx_file, ctx_dir, ctx_bg, ctx_drive):
+            assert reg_exists(key), 'context menu key missing: ' + key
+        for verb in ('add', 'add-7z', 'add-zip', 'add-volume', 'split', 'combine',
+                     'extract-here', 'extract-folder', 'extract-to', 'test', 'open'):
+            command = reg_value(ctx_file + '\\shell\\' + verb + '\\command')
+            assert command.startswith('"' + str(install / 'bin' / 'z-zip.exe') + '"'), command
+            assert (' ' + verb + ' ') in command, command
+        assert reg_value(ctx_bg + '\\shell\\open\\command').endswith('" open')
 
         installed = {p.relative_to(install).as_posix(): p for p in install.rglob('*') if p.is_file()}
         expected = {p.relative_to(standalone).as_posix(): p for p in standalone.rglob('*') if p.is_file()}
@@ -118,6 +136,10 @@ def main():
     assert not install.exists(), 'uninstaller left the install directory'
     assert not desktop.exists() and not start.exists(), 'uninstaller left shortcuts'
     assert not reg_exists(reg) and not reg_exists(appreg), 'uninstaller left registry keys'
+    for key in (r'Software\Classes\*\shell\Z-ZIP', r'Software\Classes\Directory\shell\Z-ZIP',
+                r'Software\Classes\Directory\Background\shell\Z-ZIP',
+                r'Software\Classes\Drive\shell\Z-ZIP'):
+        assert not reg_exists(key), 'uninstaller left context menu key: ' + key
     print('UNINSTALL PASS')
     print('WINDOWS INSTALLER OK')
 

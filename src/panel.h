@@ -32,6 +32,7 @@ public:
     void goUp();
     void goBack();
     QStringList history() const { return m_history; }
+    QStringList pathChoices() const;
 
     void setViewMode(ViewMode mode);
     ViewMode viewMode() const { return m_viewMode; }
@@ -90,6 +91,7 @@ private:
     void setupUi();
     QAbstractItemView *activeView() const;
     void pushHistory(const QString &path);
+    void refreshPathChoices();
 
     DirModel *m_model = nullptr;
     QTreeView *m_tree = nullptr;

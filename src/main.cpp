@@ -7,6 +7,9 @@
 
 #include "settings.h"
 #include "theme.h"
+#ifdef _WIN32
+#include "win_integration.h"
+#endif
 
 #include <QApplication>
 #include <QTextCodec>
@@ -19,6 +22,7 @@
 #include "progressdlg.h"
 
 #include <QAction>
+#include <QComboBox>
 #include <QDialog>
 #include <QElapsedTimer>
 #include <QInputDialog>
@@ -409,15 +413,22 @@ int main(int argc, char *argv[]) {
     const QString rightNav = qEnvironmentVariable("SEZ7_NAV_RIGHT");
     const QString compareMode = qEnvironmentVariable("SEZ7_COMPARE");
     const QString jobAction = qEnvironmentVariable("SEZ7_JOB");
+    const QString integrationAction = qEnvironmentVariable("SEZ7_INTEGRATION");
+    const bool showChoices = qEnvironmentVariableIsSet("SEZ7_CHOICES");
+    const QString upAction = qEnvironmentVariable("SEZ7_UP");
+    const QString pickDrive = qEnvironmentVariable("SEZ7_PICK_DRIVE");
     const bool waitJob = qEnvironmentVariable("SEZ7_WAIT_JOB") != QLatin1String("0");
     const int waitMs = envInt("SEZ7_JOB_MS", 20000);
     const bool autoTest = !shotPath.isEmpty() || qEnvironmentVariableIsSet("SEZ7_DUMP") ||
                           qEnvironmentVariableIsSet("SEZ7_TR") || !listPath.isEmpty() ||
                           !opPath.isEmpty() || !navPath.isEmpty() || !rightNav.isEmpty() ||
-                          !compareMode.isEmpty() || !jobAction.isEmpty();
+                          !compareMode.isEmpty() || !jobAction.isEmpty() ||
+                          !integrationAction.isEmpty() || showChoices || !upAction.isEmpty() ||
+                          !pickDrive.isEmpty();
     if (autoTest) {
         QTimer::singleShot(
-            600, [&app, shotPath, listPath, opPath, navPath, rightNav, compareMode, jobAction, waitJob, waitMs, loadedFonts]() {
+            600, [&app, shotPath, listPath, opPath, navPath, rightNav, compareMode, jobAction,
+                  integrationAction, showChoices, upAction, pickDrive, waitJob, waitMs, loadedFonts]() {
             if (qEnvironmentVariableIsSet("SEZ7_DUMP")) {
                 fprintf(stdout, "lang=%s\n", qPrintable(Sez7::I18n::language()));
                 fprintf(stdout, "platform=%s\n", qPrintable(app.platformName()));
@@ -524,8 +535,9 @@ int main(int argc, char *argv[]) {
                             static_cast<long long>(clock.elapsed()), prompts.answered);
                 }
                 DirModel *model = left->model();
-                fprintf(stdout, "nav=%s archive=%s entries=%d\n", qPrintable(navPath),
-                        qPrintable(model->archivePath()), model->entryCount());
+                fprintf(stdout, "nav=%s archive=%s entries=%d path=%s\n", qPrintable(navPath),
+                        qPrintable(model->archivePath()), model->entryCount(),
+                        qPrintable(left->currentPath()));
                 for (int i = 0; i < model->entryCount(); ++i) {
                     const Entry e = model->entryAt(i);
                     fprintf(stdout, "  %s %s\n", e.isDir ? "[D]" : "[F]", qPrintable(e.path));
@@ -601,6 +613,45 @@ int main(int argc, char *argv[]) {
                         prompts.answered);
                 printPanel("panel.after", left);
             }
+            if (!upAction.isEmpty()) {
+                left->goUp();
+                fprintf(stdout, "up.path=%s entries=%d\n", qPrintable(left->currentPath()),
+                        left->model()->entryCount());
+            }
+            if (!pickDrive.isEmpty()) {
+                auto *combo = left->findChild<QComboBox *>();
+                const int index = combo ? combo->findText(pickDrive) : -1;
+                if (index >= 0)
+                    QMetaObject::invokeMethod(combo, "activated", Qt::DirectConnection,
+                                              Q_ARG(int, index));
+                fprintf(stdout, "pick=%s index=%d path=%s entries=%d\n",
+                        qPrintable(pickDrive), index, qPrintable(left->currentPath()),
+                        left->model()->entryCount());
+            }
+            if (showChoices) {
+                Panel *leftPanel = gWindow->leftPanel();
+                Panel *rightPanel = gWindow->rightPanel();
+                fprintf(stdout, "choices.left=%s\n", qPrintable(leftPanel->pathChoices().join(QLatin1Char('|'))));
+                fprintf(stdout, "choices.right=%s\n", qPrintable(rightPanel->pathChoices().join(QLatin1Char('|'))));
+            }
+#ifdef _WIN32
+            if (!integrationAction.isEmpty()) {
+                bool ok = false;
+                if (integrationAction == QLatin1String("enable"))
+                    ok = Sez7::WinIntegration::setExplorerContextMenu(
+                        true, QCoreApplication::applicationFilePath(),
+                        Sez7::Settings::instance().language() == QLatin1String("ru"));
+                else if (integrationAction == QLatin1String("disable"))
+                    ok = Sez7::WinIntegration::setExplorerContextMenu(false, QString(), false);
+                else if (integrationAction == QLatin1String("status"))
+                    ok = true;
+                fprintf(stdout, "integration.action=%s ok=%d enabled=%d\n",
+                        qPrintable(integrationAction), ok ? 1 : 0,
+                        Sez7::WinIntegration::explorerContextMenuEnabled() ? 1 : 0);
+                app.quit();
+                return;
+            }
+#endif
             if (!shotPath.isEmpty())
                 gWindow->grab().save(shotPath);
             app.quit();

@@ -21,6 +21,7 @@
 #include <QListView>
 #include <QPersistentModelIndex>
 #include <QSet>
+#include <QSignalBlocker>
 #include <QRegularExpression>
 #include <QStackedWidget>
 #include <QStyle>
@@ -28,6 +29,8 @@
 #include <QToolButton>
 #include <QTreeView>
 #include <QVBoxLayout>
+
+#include <functional>
 
 #include <algorithm>
 
@@ -77,6 +80,16 @@ void enableCopies(QAbstractItemView *view){
 }
 }
 
+class PathCombo final : public QComboBox {
+public:
+    explicit PathCombo(QWidget *parent) : QComboBox(parent) {}
+    std::function<void()> prepare;
+    void showPopup() override {
+        if (prepare) prepare();
+        QComboBox::showPopup();
+    }
+};
+
 Panel::Panel(QWidget *parent) : QWidget(parent) {
     setupUi();
 }
@@ -99,7 +112,9 @@ void Panel::setupUi() {
     m_upBtn->setAutoRaise(true);
     navRow->addWidget(m_upBtn);
 
-    m_pathEdit = new QComboBox(this);
+    auto *pathCombo = new PathCombo(this);
+    pathCombo->prepare = [this] { refreshPathChoices(); };
+    m_pathEdit = pathCombo;
     m_pathEdit->setEditable(true);
     m_pathEdit->setInsertPolicy(QComboBox::NoInsert);
     m_pathEdit->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -169,6 +184,11 @@ void Panel::setupUi() {
             &Panel::onCurrentRowChanged);
     connect(m_upBtn, &QToolButton::clicked, this, &Panel::onUpClicked);
     connect(m_pathEdit->lineEdit(), &QLineEdit::returnPressed, this, &Panel::onPathSubmitted);
+    connect(m_pathEdit, QOverload<int>::of(&QComboBox::activated), this, [this](int index) {
+        if (index < 0) return;
+        const QString chosen = m_pathEdit->itemText(index);
+        if (!chosen.isEmpty()) navigateTo(chosen);
+    });
     connect(m_watcher, &QFileSystemWatcher::directoryChanged, this, &Panel::onDirChanged);
     connect(m_model, &DirModel::totalInfo, this, [this](const QString &text) {
         m_totalInfo = text;
@@ -178,6 +198,7 @@ void Panel::setupUi() {
             [this](const QString &message) { emit statusMessage(message); });
     // Any real reload (explicit or our own) satisfies the pending change.
     connect(m_model, &QAbstractItemModel::modelReset, this, [this] { m_refreshPending = false; });
+    refreshPathChoices();
 }
 
 QAbstractItemView *Panel::activeView() const {
@@ -193,6 +214,40 @@ void Panel::focusInEvent(QFocusEvent *event) {
 void Panel::focusPathBar() {
     m_pathEdit->lineEdit()->setFocus();
     m_pathEdit->lineEdit()->selectAll();
+}
+
+QStringList Panel::pathChoices() const {
+    QStringList out;
+    if (!m_pathEdit) return out;
+    for (int i = 0; i < m_pathEdit->count(); ++i) out << m_pathEdit->itemText(i);
+    return out;
+}
+
+void Panel::refreshPathChoices() {
+    if (!m_pathEdit || !m_pathEdit->lineEdit()) return;
+    const QString current = m_pathEdit->lineEdit()->text();
+    const int cursor = m_pathEdit->lineEdit()->cursorPosition();
+    QSignalBlocker blocker(m_pathEdit);
+    QStringList choices;
+#ifdef Q_OS_WIN
+    // Drive roots are the primary switch target on Windows; history follows.
+    for (const QFileInfo &drive : QDir::drives()) {
+        QString root = QDir::toNativeSeparators(drive.absoluteFilePath());
+        while (root.size() > 3 && root.endsWith(QLatin1Char('\\'))) root.chop(1);
+        if (!root.isEmpty() && !choices.contains(root, Qt::CaseInsensitive)) choices << root;
+    }
+#else
+    choices << QStringLiteral("/");
+#endif
+    for (int i = m_history.size() - 1; i >= 0; --i) {
+        const QString path = QDir::toNativeSeparators(QDir::cleanPath(m_history.at(i)));
+        if (!path.isEmpty() && !choices.contains(path, Qt::CaseInsensitive)) choices << path;
+    }
+    m_pathEdit->clear();
+    m_pathEdit->addItems(choices);
+    m_pathEdit->setEditable(true);
+    m_pathEdit->setEditText(current);
+    m_pathEdit->lineEdit()->setCursorPosition(qBound(0, cursor, current.size()));
 }
 
 int Panel::selectDifferences(const Panel &other) {
@@ -303,12 +358,19 @@ void Panel::showArchive(const QString &archive, const QJsonArray &items, const Q
         if(!prefix.isEmpty())m_model->setPrefix(prefix);
     }
     m_pathEdit->lineEdit()->setText(archiveLabel()+(prefix.isEmpty()?QString():"/"+prefix));
+    refreshPathChoices();
 }
 
 void Panel::navigateTo(const QString &path) {
     setProperty("pending", QString());
+    QString target = path.trimmed();
+#ifdef Q_OS_WIN
+    // "D:" is a drive-relative path in Win32; in this UI it always means the root.
+    if (target.size() == 2 && target.at(0).isLetter() && target.at(1) == QLatin1Char(':'))
+        target += QLatin1Char('/');
+#endif
     // An archive file opens in archive mode.
-    const QFileInfo fi(path);
+    const QFileInfo fi(target);
     if (fi.isFile() && Sez7::SevenZZ::isArchivePath(path)) {
         const QString canonical = fi.absoluteFilePath();
         if (receivers(SIGNAL(archiveRequested(QString)))) {
@@ -323,12 +385,13 @@ void Panel::navigateTo(const QString &path) {
         m_path = QFileInfo(canonical).absolutePath();
         m_pathEdit->lineEdit()->setText(canonical);
         m_model->setArchivePath(canonical);
+        refreshPathChoices();
         return;
     }
 
-    QDir dir(path);
+    QDir dir(target);
     if (!dir.exists()) {
-        emit statusMessage(tr("Path not found: %1").arg(path));
+        emit statusMessage(tr("Path not found: %1").arg(target));
         return;
     }
     const QString canonical = dir.canonicalPath();
@@ -347,6 +410,7 @@ void Panel::navigateTo(const QString &path) {
     m_watcher->addPath(canonical);
 
     m_model->setPath(canonical);
+    refreshPathChoices();
 }
 
 void Panel::goUp() {
@@ -371,9 +435,12 @@ void Panel::goUp() {
         return;
     }
     const QString canonical = QDir(m_path).canonicalPath();
-    if (canonical.isEmpty() || canonical == QLatin1String("/"))
+    if (canonical.isEmpty() || QDir(canonical).isRoot())
         return;
-    navigateTo(QFileInfo(canonical).absolutePath());
+    const QString parent = QFileInfo(canonical).absoluteDir().absolutePath();
+    if (parent.isEmpty() || QDir::cleanPath(parent) == QDir::cleanPath(canonical))
+        return;
+    navigateTo(parent);
 }
 
 void Panel::goBack() {
