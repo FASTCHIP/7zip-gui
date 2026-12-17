@@ -198,7 +198,7 @@ Obj recoverZip(const Str &file, const Obj &r) {
               !source.isSymLink() && remember(file),
           "path");
     const auto st = inputs.value(file).value;
-    check(st.st_nlink == 1 && st.st_uid == geteuid() && !(st.st_mode & 07000) && st.st_size > 0 &&
+    check(st.st_nlink == 1 && st.st_uid == sez_geteuid() && !(st.st_mode & 07000) && st.st_size > 0 &&
               st.st_size <= maxBytes,
           "readonly");
     const Str name = r["name"].toString();
@@ -209,13 +209,13 @@ Obj recoverZip(const Str &file, const Obj &r) {
     const Str folder = dest.canonicalFilePath(), target = folder + "/" + name;
     check(!folder.isEmpty() && folder != "/", "path");
     check(target != file && !exists(target), "occupied");
-    struct stat destination{};
-    check(!::stat(folder.toUtf8(),&destination) && S_ISDIR(destination.st_mode),"path");
-    const int fd = ::open(file.toUtf8(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    SezStat destination{};
+    check(!::sez_stat(folder.toUtf8(),&destination) && S_ISDIR(destination.st_mode),"path");
+    const int fd = ::sez_open(file.toUtf8(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     check(fd >= 0, "readonly");
     QFile in;
     check(in.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle), "readonly");
-    check(!flock(fd, LOCK_SH | LOCK_NB), "changed");
+    check(!sez_flock(fd, LOCK_SH | LOCK_NB), "changed");
     verifyInputs();
     check(in.peek(4) == QByteArray("PK\003\004", 4), "format");
 
@@ -449,7 +449,7 @@ Obj recoverZip(const Str &file, const Obj &r) {
             check(e.folder == declared.contains(e.path), "verify");
         }
     }
-    check(!fchmod(out.handle(),0600) && !fsync(out.handle()), "io");
+    check(!sez_fchmod(out.handle(),0600) && !sez_fsync(out.handle()), "io");
     out.close();
     const auto checkedCopy=revision(copy);
     send({{"ready", true}});
@@ -457,17 +457,17 @@ Obj recoverZip(const Str &file, const Obj &r) {
     verifyInputs();
     check(inputs.value(file).matches(file), "changed");
     const QFileInfo again(folder);
-    struct stat current{};
+    SezStat current{};
     check(again.isDir() && !again.isSymLink() && again.canonicalFilePath()==folder &&
-          !::stat(folder.toUtf8(),&current) && current.st_ino==destination.st_ino && current.st_dev==destination.st_dev &&
+          !::sez_stat(folder.toUtf8(),&current) && current.st_ino==destination.st_ino && current.st_dev==destination.st_dev &&
           revision(copy)==checkedCopy,"changed");
     check(!exists(target), "occupied");
-    check(!::renameat2(AT_FDCWD, copy.toUtf8(), AT_FDCWD, target.toUtf8(), RENAME_NOREPLACE),
+    check(!::sez_renameat2(AT_FDCWD, copy.toUtf8(), AT_FDCWD, target.toUtf8(), RENAME_NOREPLACE),
           "occupied");
-    const int parent = ::open(folder.toUtf8(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    const int parent = ::sez_open(folder.toUtf8(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (parent >= 0) {
-        fsync(parent);
-        close(parent);
+        sez_fsync(parent);
+        sez_close(parent);
     }
     return {{"recovered", records.size()}, {"output", target}};
 }

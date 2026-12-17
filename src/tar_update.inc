@@ -252,8 +252,8 @@ Obj changeTar(const Str &file, const Obj &r) {
         check(!sources.isEmpty() && sources.size() <= 4096, "limit");
         for (auto src : sources) {
             check(!src.contains(QChar(0)) && QFileInfo(src).isAbsolute(), "path");
-            struct stat item {};
-            check(!::lstat(src.toUtf8(), &item) &&
+            SezStat item {};
+            check(!::sez_lstat(src.toUtf8(), &item) &&
                       (S_ISREG(item.st_mode) || S_ISDIR(item.st_mode)),
                   "special");
             const Str real = QFileInfo(src).canonicalFilePath();
@@ -273,18 +273,20 @@ Obj changeTar(const Str &file, const Obj &r) {
     const QFileInfo original(file);
     check(original.isAbsolute() && original.canonicalFilePath() == file && remember(file), "readonly");
     check(!r["revision"].toString().isEmpty() && revision(file) == r["revision"].toString(), "changed");
-    struct stat st {};
-    check(!::lstat(file.toUtf8(), &st) && S_ISREG(st.st_mode) && st.st_nlink == 1 &&
-              st.st_uid == geteuid() && !(st.st_mode & 07000) && st.st_size > 0 &&
+    SezStat st {};
+    check(!::sez_lstat(file.toUtf8(), &st) && S_ISREG(st.st_mode) && st.st_nlink == 1 &&
+              st.st_uid == sez_geteuid() && !(st.st_mode & 07000) && st.st_size > 0 &&
               st.st_size <= maxBytes,
           "readonly");
     QFile lock;
-    const int fd = ::open(file.toUtf8(), O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    const int fd = ::sez_open(file.toUtf8(), O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     check(fd >= 0 && lock.open(fd, QIODevice::ReadWrite, QFileDevice::AutoCloseHandle), "readonly");
-    check(!flock(fd, LOCK_EX | LOCK_NB), "changed");
+    check(!sez_flock(fd, LOCK_EX | LOCK_NB), "changed");
     verifyInputs();
     QByteArray attrs(65536, 0);
-    auto n = flistxattr(fd, attrs.data(), attrs.size());
+    // POSIX xattr/ACL inspection is not applied on Windows: sez_flistxattr() reports
+    // no attributes there, so the loop below stays empty and the Linux path is unchanged.
+    auto n = sez_flistxattr(fd, attrs.data(), attrs.size());
     check(n >= 0, "readonly");
     for (auto key : attrs.left(int(n)).split('\0'))
         check(key.isEmpty() || key == "security.selinux", "readonly");
@@ -315,7 +317,7 @@ Obj changeTar(const Str &file, const Obj &r) {
         check(left == 0 && dst.flush(), "changed");
     }
     if (codec.isEmpty())
-        check(!::rename(source.toUtf8(), work.toUtf8()), "io");
+        check(!::sez_rename(source.toUtf8(), work.toUtf8()), "io");
     else {
         const qint64 available=QStorageInfo(tmp.path()).bytesAvailable()-(64LL<<20);
         check(available>0,"limit");
@@ -346,8 +348,8 @@ Obj changeTar(const Str &file, const Obj &r) {
     }
     QFile result(candidate);
     check(result.open(QIODevice::ReadWrite), "io");
-    check(!fchown(result.handle(), st.st_uid, st.st_gid) &&
-              !fchmod(result.handle(), st.st_mode & 0777) && !fsync(result.handle()),
+    check(!sez_fchown(result.handle(), st.st_uid, st.st_gid) &&
+              !sez_fchmod(result.handle(), st.st_mode & 0777) && !sez_fsync(result.handle()),
           "io");
     result.close();
     Archive edited;
@@ -360,11 +362,16 @@ Obj changeTar(const Str &file, const Obj &r) {
     verifyInputs();
     check(inputs.value(file).matches(file), "changed");
     check(revision(file)==r["revision"].toString() && revision(candidate)==checkedCopy,"changed");
-    check(!::rename(candidate.toUtf8(), file.toUtf8()), "io");
-    const int pfd = ::open(original.absolutePath().toUtf8(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+#ifdef _WIN32
+    // Windows cannot rename over a file that still has an open handle.
+    lock.close();
+    edited.close();
+#endif
+    check(!::sez_rename(candidate.toUtf8(), file.toUtf8()), "io");
+    const int pfd = ::sez_open(original.absolutePath().toUtf8(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (pfd >= 0) {
-        fsync(pfd);
-        close(pfd);
+        sez_fsync(pfd);
+        sez_close(pfd);
     }
     return {{"items", items}, {"revision", revision(file)}, {"summary", summary}};
 }

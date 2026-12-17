@@ -29,8 +29,8 @@ Obj archiveSummary(const Archive &archive,qint64 packed,int volumes) {
 }
 
 Str revision(const Str &file) {
-    struct stat s {};
-    check(!lstat(file.toUtf8(), &s) && S_ISREG(s.st_mode), "changed");
+    SezStat s {};
+    check(!sez_lstat(file.toUtf8(), &s) && S_ISREG(s.st_mode), "changed");
     return Str("%1:%2:%3:%4:%5")
         .arg(qulonglong(s.st_dev))
         .arg(qulonglong(s.st_ino))
@@ -87,25 +87,25 @@ static Str updateParent(const Str &file,const Obj &r){
     const auto parent=QFileInfo(file).absolutePath();
     if(!r.contains("workspace"))return parent;
     const auto path=r["workspace"].toString();
-    const QFileInfo dir(path);struct stat info{};
+    const QFileInfo dir(path);SezStat info{};
     check(dir.absolutePath()==parent && dir.canonicalFilePath()==path &&
-          dir.fileName().startsWith(".7zip-session-") && !lstat(path.toUtf8(),&info) &&
-          S_ISDIR(info.st_mode) && info.st_uid==geteuid() && !(info.st_mode&0077),"readonly");
+          dir.fileName().startsWith(".7zip-session-") && !sez_lstat(path.toUtf8(),&info) &&
+          S_ISDIR(info.st_mode) && info.st_uid==sez_geteuid() && !(info.st_mode&0077),"readonly");
     return path;
 }
 
 // Enumerating a mirror source must fail closed: QDir::entryList() cannot
 // distinguish an empty folder from some read errors. Reject unrepresentable names.
 static List sourceNames(const Str &path){
-    const int fd=::open(path.toUtf8(),O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC|O_RDONLY);
+    const int fd=::sez_open(path.toUtf8(),O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC|O_RDONLY);
     check(fd>=0,"path");
-    DIR *raw=::fdopendir(fd);
-    if(!raw){::close(fd);check(false,"path");}
-    auto closeDir=[](DIR *d){::closedir(d);};
+    DIR *raw=::sez_fdopendir(fd);
+    if(!raw){::sez_close(fd);check(false,"path");}
+    auto closeDir=[](DIR *d){::sez_closedir(d);};
     std::unique_ptr<DIR,decltype(closeDir)> handle(raw,closeDir);
     List result;
     for(;;){
-        errno=0;auto *entry=::readdir(raw);
+        errno=0;auto *entry=::sez_readdir(raw);
         if(!entry){check(errno==0,"path");break;}
         const QByteArray bytes(entry->d_name);
         if(bytes=="."||bytes=="..")continue;
@@ -142,15 +142,17 @@ Obj changeArchive(const Str &file,const Obj &r,bool internal=false,bool child=fa
           "readonly");
     check(!r["revision"].toString().isEmpty() && revision(file) == r["revision"].toString(), "changed");
     const auto st = inputs.value(file).value;
-    check(st.st_nlink == 1 && st.st_uid == geteuid() && !(st.st_mode & 07000) && st.st_size <= maxBytes,
+    check(st.st_nlink == 1 && st.st_uid == sez_geteuid() && !(st.st_mode & 07000) && st.st_size <= maxBytes,
           "readonly");
     QFile lock;
-    const int fd = ::open(file.toUtf8(), O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    const int fd = ::sez_open(file.toUtf8(), O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     check(fd >= 0 && lock.open(fd, QIODevice::ReadWrite, QFileDevice::AutoCloseHandle), "readonly");
-    check(!flock(fd, LOCK_EX | LOCK_NB), "changed");
+    check(!sez_flock(fd, LOCK_EX | LOCK_NB), "changed");
     verifyInputs();
     QByteArray attrs(65536, 0);
-    auto n = flistxattr(fd, attrs.data(), attrs.size());
+    // POSIX xattr/ACL inspection is not applied on Windows: sez_flistxattr() reports
+    // no attributes there, so the loop below stays empty and the Linux path is unchanged.
+    auto n = sez_flistxattr(fd, attrs.data(), attrs.size());
     check(n >= 0, "readonly");
     for (auto key : attrs.left(int(n)).split('\0'))
         check(key.isEmpty() || key == "security.selinux",
@@ -231,13 +233,13 @@ Obj changeArchive(const Str &file,const Obj &r,bool internal=false,bool child=fa
         const auto member=members.first();
         const Str src=r["replacement"].toString();
         check(!src.isEmpty() && !src.contains(QChar(0)) && QFileInfo(src).canonicalFilePath()==src && src!=file,"path");
-        struct stat item{};
-        check(!lstat(src.toUtf8(),&item)&&S_ISREG(item.st_mode)&&item.st_uid==geteuid()&&item.st_nlink==1&&
+        SezStat item{};
+        check(!sez_lstat(src.toUtf8(),&item)&&S_ISREG(item.st_mode)&&item.st_uid==sez_geteuid()&&item.st_nlink==1&&
               item.st_size>0 && item.st_size<=maxBytes && remember(src),"special");
         ensureSpace(base,item.st_size);
         QFile input,output(base+"/"+member);
         check(QDir().mkpath(QFileInfo(output.fileName()).absolutePath()));
-        int fd=::open(src.toUtf8(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);
+        int fd=::sez_open(src.toUtf8(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK);
         check(fd>=0&&input.open(fd,QIODevice::ReadOnly,QFileDevice::AutoCloseHandle),"path");
         check(output.open(QIODevice::NewOnly|QIODevice::WriteOnly));
         qint64 left=item.st_size;QCryptographicHash digest(QCryptographicHash::Sha256);
@@ -291,13 +293,13 @@ Obj changeArchive(const Str &file,const Obj &r,bool internal=false,bool child=fa
                 check(!seen.contains(key),"occupied");seen.insert(key);check(seen.size()<=50000,"limit");
                 const bool present=expected.contains(key);
                 check(!present||merge,"occupied");
-                struct stat stat {};
-                check(!::lstat(src.toUtf8(), &stat), "path");
+                SezStat stat {};
+                check(!::sez_lstat(src.toUtf8(), &stat), "path");
                 check(src != file && src != tmp.path() && (S_ISDIR(stat.st_mode) || S_ISREG(stat.st_mode)),
                       "special");
                 check(!present || (S_ISDIR(stat.st_mode)==(expected.value(key)==directoryMark)),"occupied");
                 if (S_ISDIR(stat.st_mode)) {
-                    check(src!="/"&&!below(file, src) && ::access(src.toUtf8(), R_OK | X_OK) == 0, "path");
+                    check(src!="/"&&!below(file, src) && ::sez_access(src.toUtf8(), R_OK | X_OK) == 0, "path");
                     dirs[src] = Stamp{stat};
                     if(!present)++added;
                     reserveNode(expected,key,directoryMark,true);
@@ -315,7 +317,7 @@ Obj changeArchive(const Str &file,const Obj &r,bool internal=false,bool child=fa
                 remaining -= stat.st_size;
                 QFile in, out(base + "/" + key);
                 check(QDir().mkpath(QFileInfo(out.fileName()).absolutePath()));
-                int input = ::open(src.toUtf8(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+                int input = ::sez_open(src.toUtf8(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
                 check(input >= 0 && in.open(input, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle),
                       "path");
                 check(out.open(QIODevice::NewOnly | QIODevice::WriteOnly));
@@ -412,8 +414,9 @@ Obj changeArchive(const Str &file,const Obj &r,bool internal=false,bool child=fa
     }
     auto items = archiveItems(after);
     QFile result(copy);
-    check(result.open(QIODevice::ReadWrite) && !fchown(result.handle(), st.st_uid, st.st_gid) &&
-          !fchmod(result.handle(), st.st_mode & 0777) && !fsync(result.handle()));
+    check(result.open(QIODevice::ReadWrite) && !sez_fchown(result.handle(), st.st_uid, st.st_gid) &&
+          !sez_fchmod(result.handle(), st.st_mode & 0777) && !sez_fsync(result.handle()));
+    const qint64 resultSize = result.size();
     const auto checkedCopy=revision(copy);
     if(!internal){
         Obj notice{{"ready",true}};
@@ -427,12 +430,18 @@ Obj changeArchive(const Str &file,const Obj &r,bool internal=false,bool child=fa
     verifyInputs();checkDirs();
     if(sourceDirs)*sourceDirs=dirs;
     check(inputs.value(file).matches(file) && revision(copy)==checkedCopy,"changed");
-    check(!::rename(copy.toUtf8(), file.toUtf8()), "io");
+#ifdef _WIN32
+    // Windows cannot rename a file over one that still has an open handle.
+    result.close();
+    after.close();
+    lock.close();
+#endif
+    check(!::sez_rename(copy.toUtf8(), file.toUtf8()), "io");
     if(internal)inputs.remove(file);
-    const int parent = ::open(original.absolutePath().toUtf8(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    const int parent = ::sez_open(original.absolutePath().toUtf8(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (parent >= 0) {
-        fsync(parent);
-        close(parent);
+        sez_fsync(parent);
+        sez_close(parent);
     }
-    return {{"items", items}, {"revision", revision(file)}, {"summary",archiveSummary(after,result.size(),1)}};
+    return {{"items", items}, {"revision", revision(file)}, {"summary",archiveSummary(after,resultSize,1)}};
 }

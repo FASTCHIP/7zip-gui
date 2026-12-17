@@ -72,6 +72,17 @@ def build(dest):
             raise SystemExit(f'{bundle} failed: exit {proc.returncode}, see {log}')
         outputs.append(output)
         print('Built', product, output.stat().st_size, 'bytes', flush=True)
+    # The generated 7z.lib from the bundle has PRIVATE exports stripped; build
+    # an import library from the DLL's public export list for the worker.
+    import_lib = temp/'7z.lib'
+    lib_log = dest/'importlib.log'
+    with lib_log.open('xb') as f:
+        proc = sp.run([tools/'lib.exe', '/NOLOGO', '/def:' + str(ROOT/'packaging/windows/7z.def'),
+                       '/out:' + str(import_lib), '/machine:x64'],
+                      env=env, stdout=f, stderr=sp.STDOUT)
+    if proc.returncode or not import_lib.is_file():
+        raise SystemExit(f'import library failed: see {lib_log}')
+    outputs.append(import_lib)
     stage = dest/'testing'
     stage.mkdir()
     for output in outputs:

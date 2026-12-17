@@ -25,8 +25,8 @@ static Str workKind(const Str &base) {
 
 static Str workLockName(const Str &base) { return base + ".lock"; }
 
-static QByteArray workMarkerBody(const Str &kind, const struct stat &st) {
-    return kWorkMagic + "uid=" + QByteArray::number(qint64(geteuid())) + "\nkind=" + kind.toUtf8() +
+static QByteArray workMarkerBody(const Str &kind, const SezStat &st) {
+    return kWorkMagic + "uid=" + QByteArray::number(qint64(sez_geteuid())) + "\nkind=" + kind.toUtf8() +
            "\ninode=" + QByteArray::number(qint64(st.st_dev)) + ":" + QByteArray::number(qint64(st.st_ino)) +
            "\n";
 }
@@ -45,20 +45,20 @@ static bool writeAll(int fd, const QByteArray &data) {
 // removed, never with anything that was not ours.
 static bool cleanTree(int dfd, int depth, int *budget) {
     if (depth > 16 || --*budget < 0) return false;
-    const int scan = ::dup(dfd);
+    const int scan = sez_dup(dfd);
     if (scan < 0) return false;
-    DIR *raw = ::fdopendir(scan);
+    DIR *raw = sez_fdopendir(scan);
     if (!raw) {
-        ::close(scan);
+        sez_close(scan);
         return false;
     }
     QStringList names;
     for (;;) {
         errno = 0;
-        auto *entry = ::readdir(raw);
+        auto *entry = sez_readdir(raw);
         if (!entry) {
             const bool failed = errno != 0;
-            ::closedir(raw);
+            sez_closedir(raw);
             if (failed) return false;
             break;
         }
@@ -68,24 +68,24 @@ static bool cleanTree(int dfd, int depth, int *budget) {
         if (text.toUtf8() != name) return false; // unrepresentable name: not ours to delete
         names.append(text);
         if (names.size() > 20000) {
-            ::closedir(raw);
+            sez_closedir(raw);
             return false;
         }
     }
     for (const auto &name : names) {
         const QByteArray bytes = name.toUtf8();
-        struct stat st{};
-        if (::fstatat(dfd, bytes.constData(), &st, AT_SYMLINK_NOFOLLOW)) return false;
-        if (st.st_uid != geteuid()) return false;
+        SezStat st{};
+        if (sez_fstatat(dfd, bytes.constData(), &st, AT_SYMLINK_NOFOLLOW)) return false;
+        if (st.st_uid != sez_geteuid()) return false;
         if (S_ISDIR(st.st_mode)) {
-            const int child = ::openat(dfd, bytes.constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            const int child = sez_openat(dfd, bytes.constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
             if (child < 0) return false;
             const bool ok = cleanTree(child, depth + 1, budget);
-            ::close(child);
+            sez_close(child);
             if (!ok) return false;
-            if (::unlinkat(dfd, bytes.constData(), AT_REMOVEDIR)) return false;
+            if (sez_unlinkat(dfd, bytes.constData(), AT_REMOVEDIR)) return false;
         } else if (S_ISREG(st.st_mode)) {
-            if (::unlinkat(dfd, bytes.constData(), 0)) return false;
+            if (sez_unlinkat(dfd, bytes.constData(), 0)) return false;
         } else {
             return false;
         }
@@ -96,50 +96,50 @@ static bool cleanTree(int dfd, int depth, int *budget) {
 // One directory at a time. Returns 1 when it was removed.
 static int sweepOne(int parentfd, const Str &name) {
     const QByteArray bytes = name.toUtf8(), lock = workLockName(name).toUtf8();
-    struct stat ds{};
-    if (::fstatat(parentfd, bytes.constData(), &ds, AT_SYMLINK_NOFOLLOW)) return 0;
-    if (!S_ISDIR(ds.st_mode) || ds.st_uid != geteuid() || (ds.st_mode & 0077)) return 0;
-    const int dfd = ::openat(parentfd, bytes.constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    SezStat ds{};
+    if (sez_fstatat(parentfd, bytes.constData(), &ds, AT_SYMLINK_NOFOLLOW)) return 0;
+    if (!S_ISDIR(ds.st_mode) || ds.st_uid != sez_geteuid() || (ds.st_mode & 0077)) return 0;
+    const int dfd = sez_openat(parentfd, bytes.constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (dfd < 0) return 0;
-    struct stat now{};
-    if (::fstat(dfd, &now) || now.st_dev != ds.st_dev || now.st_ino != ds.st_ino) {
-        ::close(dfd);
+    SezStat now{};
+    if (sez_fstat(dfd, &now) || now.st_dev != ds.st_dev || now.st_ino != ds.st_ino) {
+        sez_close(dfd);
         return 0;
     }
-    const int mfd = ::openat(parentfd, lock.constData(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    const int mfd = sez_openat(parentfd, lock.constData(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (mfd < 0) {
-        ::close(dfd);
+        sez_close(dfd);
         return 0;
     }
-    struct stat ms{};
+    SezStat ms{};
     char buf[4097] = {0};
-    const ssize_t got = ::fstat(mfd, &ms) ? -1 : ::read(mfd, buf, sizeof buf - 1);
+    const ssize_t got = sez_fstat(mfd, &ms) ? -1 : ::read(mfd, buf, sizeof buf - 1);
     const Str kind = workKind(name);
-    const bool marked = got > 0 && S_ISREG(ms.st_mode) && ms.st_uid == geteuid() && (ms.st_mode & 0777) == 0600 &&
+    const bool marked = got > 0 && S_ISREG(ms.st_mode) && ms.st_uid == sez_geteuid() && (ms.st_mode & 0777) == 0600 &&
                         ms.st_size == got && !kind.isEmpty() &&
                         QByteArray(buf, int(got)) == workMarkerBody(kind, ds);
-    if (!marked || ::flock(mfd, LOCK_EX | LOCK_NB)) {
-        ::close(mfd);
-        ::close(dfd);
+    if (!marked || sez_flock(mfd, LOCK_EX | LOCK_NB)) {
+        sez_close(mfd);
+        sez_close(dfd);
         return 0;
     }
     // The path may have been replaced while the lock was being taken.
-    struct stat again{};
-    if (::fstat(dfd, &again) || again.st_dev != ds.st_dev || again.st_ino != ds.st_ino) {
-        ::close(mfd);
-        ::close(dfd);
+    SezStat again{};
+    if (sez_fstat(dfd, &again) || again.st_dev != ds.st_dev || again.st_ino != ds.st_ino) {
+        sez_close(mfd);
+        sez_close(dfd);
         return 0;
     }
     int budget = 20000;
     const bool empty = cleanTree(dfd, 0, &budget);
-    if (!empty || ::unlinkat(parentfd, lock.constData(), 0) ||
-        ::unlinkat(parentfd, bytes.constData(), AT_REMOVEDIR)) {
-        ::close(mfd);
-        ::close(dfd);
+    if (!empty || sez_unlinkat(parentfd, lock.constData(), 0) ||
+        sez_unlinkat(parentfd, bytes.constData(), AT_REMOVEDIR)) {
+        sez_close(mfd);
+        sez_close(dfd);
         return 0;
     }
-    ::close(mfd);
-    ::close(dfd);
+    sez_close(mfd);
+    sez_close(dfd);
     return 1;
 }
 
@@ -148,27 +148,27 @@ static int sweepLeftovers(const Str &parent) {
     if (parent.isEmpty()) return 0;
     const QByteArray path = QFileInfo(parent).canonicalFilePath().toUtf8();
     if (path.isEmpty()) return 0;
-    const int dirfd = ::open(path.constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    const int dirfd = sez_open(path.constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (dirfd < 0) return 0;
-    const int scan = ::dup(dirfd);
-    DIR *raw = scan < 0 ? nullptr : ::fdopendir(scan);
+    const int scan = sez_dup(dirfd);
+    DIR *raw = scan < 0 ? nullptr : sez_fdopendir(scan);
     QStringList names;
     if (raw) {
         for (;;) {
-            auto *entry = ::readdir(raw);
+            auto *entry = sez_readdir(raw);
             if (!entry) break;
             const Str text = Str::fromUtf8(QByteArray(entry->d_name));
             if (workKind(text).isEmpty()) continue;
             names.append(text);
             if (names.size() > 5000) break;
         }
-        ::closedir(raw);
+        sez_closedir(raw);
     } else if (scan >= 0) {
-        ::close(scan);
+        sez_close(scan);
     }
     int removed = 0;
     for (const auto &name : names) removed += sweepOne(dirfd, name);
-    ::close(dirfd);
+    sez_close(dirfd);
     return removed;
 }
 
@@ -178,8 +178,8 @@ static int sweepLeftovers(const Str &parent) {
 class MarkedDir {
     QTemporaryDir m_dir;
     int m_fd = -1;
-    dev_t m_dev = 0;
-    ino_t m_ino = 0;
+    unsigned long long m_dev = 0;
+    unsigned long long m_ino = 0;
 public:
     explicit MarkedDir(const Str &templ) : m_dir(templ) {
         m_dir.setAutoRemove(false);
@@ -188,9 +188,9 @@ public:
         // operation holds the lock and is therefore never touched.
         sweepLeftovers(QFileInfo(templ).absolutePath());
         const QFileInfo path(m_dir.path());
-        struct stat st{};
+        SezStat st{};
         const QByteArray bytes = path.filePath().toUtf8();
-        if (::lstat(bytes.constData(), &st) || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() ||
+        if (sez_lstat(bytes.constData(), &st) || !S_ISDIR(st.st_mode) || st.st_uid != sez_geteuid() ||
             (st.st_mode & 0077)) {
             cleanup();
             return;
@@ -200,8 +200,8 @@ public:
         const Str kind = workKind(path.fileName());
         const Str lock = QFileInfo(templ).absolutePath() + "/" + workLockName(path.fileName());
         m_lock = lock;
-        m_fd = ::open(lock.toUtf8().constData(), O_CREAT | O_EXCL | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600);
-        if (kind.isEmpty() || m_fd < 0 || ::flock(m_fd, LOCK_EX | LOCK_NB) ||
+        m_fd = sez_open(lock.toUtf8().constData(), O_CREAT | O_EXCL | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (kind.isEmpty() || m_fd < 0 || sez_flock(m_fd, LOCK_EX | LOCK_NB) ||
             !writeAll(m_fd, workMarkerBody(kind, st))) {
             cleanup();
             return;
@@ -219,28 +219,28 @@ public:
             return;
         }
         const QByteArray bytes = m_dir.path().toUtf8();
-        struct stat st{};
-        if (!::lstat(bytes.constData(), &st) && st.st_dev == m_dev && st.st_ino == m_ino &&
+        SezStat st{};
+        if (!sez_lstat(bytes.constData(), &st) && st.st_dev == m_dev && st.st_ino == m_ino &&
             S_ISDIR(st.st_mode)) {
-            const int dfd = ::open(bytes.constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            const int dfd = sez_open(bytes.constData(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
             if (dfd >= 0) {
                 int budget = 20000;
-                if (cleanTree(dfd, 0, &budget)) ::rmdir(bytes.constData());
-                ::close(dfd);
+                if (cleanTree(dfd, 0, &budget)) sez_rmdir(bytes.constData());
+                sez_close(dfd);
             }
         }
-        ::close(m_fd);
+        sez_close(m_fd);
         m_fd = -1;
-        ::unlink(m_lock.toUtf8().constData());
+        sez_unlink(m_lock.toUtf8().constData());
     }
 private:
     Str m_lock;
     void cleanup() {
         if (m_fd >= 0) {
-            ::close(m_fd);
+            sez_close(m_fd);
             m_fd = -1;
         }
-        if (!m_lock.isEmpty()) ::unlink(m_lock.toUtf8().constData());
+        if (!m_lock.isEmpty()) sez_unlink(m_lock.toUtf8().constData());
         if (m_dir.isValid()) m_dir.remove();
     }
 };

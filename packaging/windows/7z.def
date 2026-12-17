@@ -1,0 +1,7 @@
+LIBRARY 7z.dll
+EXPORTS
+    CreateObject
+    GetHasherProp
+    GetHashers
+    GetHandlerProperty2
+    GetNumberOfFormats

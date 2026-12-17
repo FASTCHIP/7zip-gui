@@ -3,15 +3,9 @@
 #include "archivemask.h"
 #include <QImageReader>
 #include <QImage>
-#include <sys/stat.h>
-#include <sys/file.h>
-#include <dirent.h>
 #include <cerrno>
-#include <sys/xattr.h>
-#include <sys/prctl.h>
-#include <fcntl.h>
-#include <unistd.h>
-#include <signal.h>
+#include <cstdlib>
+#include <csignal>
 #include <zstd.h>
 #include "Common/MyWindows.h"
 #include "Common/MyInitGuid.h"
@@ -19,6 +13,10 @@
 #include "7zip/Archive/IArchive.h"
 #include "7zip/IPassword.h"
 #include "7zip/ICoder.h"
+// POSIX surface for the worker: real POSIX on Linux, a Win32/CRT shim on Windows.
+// Included after Qt, zstd and 7-Zip headers so the Windows headers it may pull in
+// are already in place and cannot upset the Qt declarations above.
+#include "posix_compat.h"
 extern "C" HRESULT GetHashers(IHashers **);
 extern "C" HRESULT GetNumberOfFormats(UInt32 *);
 extern "C" HRESULT GetHandlerProperty2(UInt32, PROPID, PROPVARIANT *);
@@ -39,10 +37,10 @@ void check(bool ok, const char *why = "io") {
 }
 // One worker handles one request. Remember files, not just names, across GUI prompts.
 struct Stamp {
-    struct stat value{};
+    SezStat value{};
     bool matches(const Str &path) const {
-        struct stat now{};
-        return !::lstat(path.toUtf8(), &now) && value.st_dev == now.st_dev && value.st_ino == now.st_ino &&
+        SezStat now{};
+        return !sez_lstat(path.toUtf8(), &now) && value.st_dev == now.st_dev && value.st_ino == now.st_ino &&
                value.st_size == now.st_size && value.st_ctim.tv_sec == now.st_ctim.tv_sec &&
                value.st_ctim.tv_nsec == now.st_ctim.tv_nsec;
     }
@@ -51,7 +49,7 @@ static QMap<Str, Stamp> inputs;
 bool remember(const Str &path) {
     if (inputs.contains(path)) return inputs.value(path).matches(path);
     Stamp stamp;
-    if (inputs.size() >= 50000 || ::lstat(path.toUtf8(), &stamp.value) || !S_ISREG(stamp.value.st_mode))
+    if (inputs.size() >= 50000 || sez_lstat(path.toUtf8(), &stamp.value) || !S_ISREG(stamp.value.st_mode))
         return false;
     inputs.insert(path, stamp);
     return true;
@@ -95,7 +93,15 @@ bool exists(Str s) {
 }
 struct Prop : PROPVARIANT {
     Prop() : PROPVARIANT{} {}
-    ~Prop() { VariantClear(this); }
+    // On Windows the SDK declares VariantClear(VARIANTARG *), a distinct type from
+    // PROPVARIANT though with the same layout, so use the PROPVARIANT entry point.
+    ~Prop() {
+#ifdef _WIN32
+        PropVariantClear(this);
+#else
+        VariantClear(this);
+#endif
+    }
     Str text() const { return vt == VT_BSTR ? Str::fromWCharArray(bstrVal, SysStringLen(bstrVal)) : Str(); }
 };
 class Input final : public IInStream, public CMyUnknownImp {
@@ -338,14 +344,24 @@ struct Archive {
     CMyComPtr<IInArchive> a;
     QVector<Entry> entries;
     ~Archive() {
-        if (a)
+        close();
+    }
+    void close() {
+        if (a) {
             a->Close();
+            a.Release();
+        }
     }
     void open(Str file, Str pw, int count, bool tarOnly = false, bool nested = false) {
         auto *in = new Input;
         CMyComPtr<IInStream> input = in;
         in->f.setFileName(file);
+#ifdef _WIN32
+        const int inFd = ::sez_open(file.toUtf8(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+        check(inFd >= 0 && in->f.open(inFd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle));
+#else
         check(in->f.open(QIODevice::ReadOnly));
+#endif
         auto *cb = new Opening;
         cb->file = file;
         cb->pw = pw;
@@ -416,6 +432,11 @@ struct Archive {
             get(kpidMTime, mtime);
             get(kpidPosixAttrib, mode);
             e.path = path.text();
+#ifdef _WIN32
+            // 7-Zip exposes item paths with backslash separators on Windows.
+            // Archive member names and the JSON protocol always use '/'.
+            e.path.replace(QLatin1Char('\\'), QLatin1Char('/'));
+#endif
             if (e.path.isEmpty() && n == 1)
                 e.path = QFileInfo(file).completeBaseName();
             while (e.path.startsWith("./"))
@@ -583,7 +604,13 @@ struct Archive {
     }
 };
 
-Str engine() { return QCoreApplication::applicationDirPath() + "/7zz"; }
+Str engine() {
+#ifdef _WIN32
+    return QCoreApplication::applicationDirPath() + "/7zz.exe";
+#else
+    return QCoreApplication::applicationDirPath() + "/7zz";
+#endif
+}
 QByteArray run(List args, Str pw = {}, Str cwd = {}, qint64 total = -1, bool reopenProtected = false) {
     QProcess p;
     if (!cwd.isEmpty()) p.setWorkingDirectory(cwd);
@@ -647,7 +674,7 @@ struct Publish {
         }
         if (exists(dst)) {
             Stamp before;
-            check(!::lstat(dst.toUtf8(), &before.value), "changed");
+            check(!sez_lstat(dst.toUtf8(), &before.value), "changed");
             Str choice = action;
             if (choice.isEmpty()) {
                 send({{"conflict", dst}});
@@ -667,7 +694,7 @@ struct Publish {
                 check(!inputs.contains(f.absoluteFilePath()) && !f.isSymLink() && f.isFile() && QFileInfo(src).isFile() &&
                           !sources.contains(f.canonicalFilePath()),
                       "replace");
-                check(::rename(src.toUtf8(), dst.toUtf8()) == 0);
+                check(sez_rename(src.toUtf8(), dst.toUtf8()) == 0);
                 return;
             }
             check(choice == "rename", "cancel");
@@ -677,7 +704,7 @@ struct Publish {
                       (f.suffix().isEmpty() ? Str() : "." + f.suffix());
             } while (exists(dst));
         }
-        check(renameat2(AT_FDCWD, src.toUtf8(), AT_FDCWD, dst.toUtf8(), RENAME_NOREPLACE) == 0);
+        check(sez_renameat2(AT_FDCWD, src.toUtf8(), AT_FDCWD, dst.toUtf8(), RENAME_NOREPLACE) == 0);
     }
 };
 struct Meter {
@@ -705,18 +732,18 @@ void pump(QFile &from, QFile &to, qint64 &cap) {
 // this call published (inode verified), never a foreign file that appeared
 // later. The publication is a compensating rollback, not an atomic swap.
 void publishVolumes(const List &from, const List &to) {
-    struct Moved { Str path; dev_t dev; ino_t ino; };
+    struct Moved { Str path; unsigned long long dev; unsigned long long ino; };
     QVector<Moved> moved;
     for (int i = 0; i < from.size(); ++i) {
-        struct stat st{};
-        check(!::lstat(from.at(i).toUtf8(), &st) && S_ISREG(st.st_mode), "sequence");
-        if (::renameat2(AT_FDCWD, from.at(i).toUtf8(), AT_FDCWD, to.at(i).toUtf8(), RENAME_NOREPLACE)) {
+        SezStat st{};
+        check(!sez_lstat(from.at(i).toUtf8(), &st) && S_ISREG(st.st_mode), "sequence");
+        if (sez_renameat2(AT_FDCWD, from.at(i).toUtf8(), AT_FDCWD, to.at(i).toUtf8(), RENAME_NOREPLACE)) {
             const int failure = errno;
             for (int j = moved.size() - 1; j >= 0; --j) {
-                struct stat now{};
-                if (!::lstat(moved[j].path.toUtf8(), &now) && S_ISREG(now.st_mode) &&
+                SezStat now{};
+                if (!sez_lstat(moved[j].path.toUtf8(), &now) && S_ISREG(now.st_mode) &&
                     now.st_dev == moved[j].dev && now.st_ino == moved[j].ino)
-                    ::unlink(moved[j].path.toUtf8());
+                    sez_unlink(moved[j].path.toUtf8());
             }
             throw (failure == EEXIST || failure == ENOTEMPTY) ? "occupied" : "io";
         }
@@ -820,22 +847,22 @@ void transfer(List paths, Str dest, Str stage, Publish &pub, bool move) {
         Str tmp = stage + "/" + bn(p);
         int skipped = pub.skipped;
         // Atomic rename where possible. Across devices remove only verified snapshots.
-        struct stat a {
+        SezStat a {
         }, b{};
-        check(!lstat(p.toUtf8(), &a) && !stat(dest.toUtf8(), &b));
+        check(!sez_lstat(p.toUtf8(), &a) && !sez_stat(dest.toUtf8(), &b));
         if (move && a.st_dev == b.st_dev && !(QFileInfo(p).isDir() && exists(dest + "/" + bn(p)))) {
             pub.put(p, dest + "/" + bn(p));
             continue;
         }
         struct Snapshot {
             Str src;
-            struct stat st;
+            SezStat st;
         };
         QVector<Snapshot> all;
         std::function<void(Str, Str, int)> copy = [&](Str src, Str dst, int depth) {
             check(depth < 256, "limit");
-            struct stat st {};
-            check(!lstat(src.toUtf8(), &st));
+            SezStat st {};
+            check(!sez_lstat(src.toUtf8(), &st));
             if (S_ISDIR(st.st_mode)) {
                 check(QFileInfo(src).isReadable() && QDir().mkdir(dst));
                 for (auto name : children(src))
@@ -843,24 +870,24 @@ void transfer(List paths, Str dest, Str stage, Publish &pub, bool move) {
             } else {
                 check(S_ISREG(st.st_mode), "special");
                 QFile in, out(dst);
-                int fd = ::open(src.toUtf8(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+                int fd = sez_open(src.toUtf8(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
                 check(fd >= 0);
                 if (!in.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
-                    ::close(fd);
+                    sez_close(fd);
                     check(false);
                 }
                 check(out.open(QIODevice::NewOnly | QIODevice::WriteOnly));
                 qint64 cap = st.st_size;
                 pump(in, out, cap);
-                check(!cap && out.flush() && fsync(out.handle()) == 0, "changed");
-                check(!fchmod(out.handle(), st.st_mode & 0777));
+                check(!cap && out.flush() && sez_fsync(out.handle()) == 0, "changed");
+                check(!sez_fchmod(out.handle(), st.st_mode & 0777));
                 out.setFileTime(QFileInfo(src).lastModified(), QFileDevice::FileModificationTime);
             }
             all.append({src, st});
         };
         auto same = [](const Snapshot &s) {
-            struct stat x {};
-            return !lstat(s.src.toUtf8(), &x) && x.st_dev == s.st.st_dev && x.st_ino == s.st.st_ino &&
+            SezStat x {};
+            return !sez_lstat(s.src.toUtf8(), &x) && x.st_dev == s.st.st_dev && x.st_ino == s.st.st_ino &&
                    x.st_size == s.st.st_size && x.st_ctim.tv_sec == s.st.st_ctim.tv_sec &&
                    x.st_ctim.tv_nsec == s.st.st_ctim.tv_nsec;
         };
@@ -874,10 +901,10 @@ void transfer(List paths, Str dest, Str stage, Publish &pub, bool move) {
             for (auto &s : all) {
                 check(true);
                 if (S_ISDIR(s.st.st_mode))
-                    check(!::rmdir(s.src.toUtf8()));
+                    check(!sez_rmdir(s.src.toUtf8()));
                 else {
                     check(same(s), "changed");
-                    check(!::unlink(s.src.toUtf8()));
+                    check(!sez_unlink(s.src.toUtf8()));
                 }
             }
         }
@@ -1243,6 +1270,19 @@ Obj rasterPreview(const QByteArray &bytes) {
 
 Obj job(Obj r) {
     List paths = strings(r["paths"]);
+#ifdef _WIN32
+    // Accept native separators from callers while the protocol uses '/'.
+    auto winPath = [](Str p) { p.replace(QLatin1Char('\\'), QLatin1Char('/')); return p; };
+    for (auto &p : paths) p = winPath(p);
+    r["paths"] = QJsonArray::fromStringList(paths);
+    for (const char *key : {"dest", "workspace", "replacement"})
+        if (r.value(key).isString()) r[key] = winPath(r.value(key).toString());
+    if (r.value("sources").isArray()) {
+        List sources = strings(r["sources"]);
+        for (auto &p : sources) p = winPath(p);
+        r["sources"] = QJsonArray::fromStringList(sources);
+    }
+#endif
     check(!paths.isEmpty(), "path");
     Str first = paths.first(), op = r.value("op").toString(), pw = r.value("password").toString();
     check(!pw.contains('\n') && !pw.contains('\r') && !pw.contains(QChar(0)) && pw.toUtf8().size() <= 1024,
@@ -1271,8 +1311,8 @@ Obj job(Obj r) {
         check(probe.isValid(),"readonly");
         const auto mode=r.value("mode").toString();
         check(mode.isEmpty()||mode=="crash"||mode=="hold","format");
-        if(mode=="crash")::_exit(9);       // leftover with a real marker, no owner
-        if(mode=="hold")::sleep(10);       // live operation holding the marker lock
+        if(mode=="crash")std::_Exit(9);     // leftover with a real marker, no owner
+        if(mode=="hold")sez_sleep(10);      // live operation holding the marker lock
         return Obj{{"path",probe.path()},{"done",true}};
     }
 #endif
@@ -1565,8 +1605,10 @@ Obj job(Obj r) {
 int main(int argc, char **argv) {
     QTextCodec::setCodecForLocale(QTextCodec::codecForName("UTF-8"));
     QCoreApplication app(argc, argv);
-    umask(0077);
-    prctl(PR_SET_DUMPABLE, 0);
+    sez_umask(0077);
+#ifdef PR_SET_DUMPABLE
+    sez_prctl(PR_SET_DUMPABLE, 0);
+#endif
     signal(SIGTERM, fs7::stop);
     try {
         auto out = fs7::job(fs7::receive());

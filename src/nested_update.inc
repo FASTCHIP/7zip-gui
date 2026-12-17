@@ -43,8 +43,8 @@ void nestedVolumes(const Str &file) {
     for (const auto &name : children(info.absolutePath())) {
         if (name == info.fileName() || !volume.match(name).hasMatch())
             continue;
-        struct stat s {};
-        if (!::lstat((info.absolutePath() + "/" + name).toUtf8(), &s) && S_ISREG(s.st_mode))
+        SezStat s {};
+        if (!::sez_lstat((info.absolutePath() + "/" + name).toUtf8(), &s) && S_ISREG(s.st_mode))
             check(false, "readonly");
     }
 }
@@ -78,7 +78,7 @@ Obj changeNested(const Str &file, const Obj &r) {
     const Str outerRev = r["revision"].toString();
 
     const auto st = inputs.value(file).value;
-    check(st.st_nlink == 1 && st.st_uid == geteuid() && !(st.st_mode & 07000) && st.st_size <= maxBytes,
+    check(st.st_nlink == 1 && st.st_uid == sez_geteuid() && !(st.st_mode & 07000) && st.st_size <= maxBytes,
           "readonly");
     // Dispatch is coordinator-only: no internal switch may arrive from worker JSON.
     check(!r.contains("internal") && !r.contains("child") && !r.contains("replacement"), "readonly");
@@ -209,13 +209,27 @@ Obj changeNested(const Str &file, const Obj &r) {
         request["protected"] = true;
     }
     Obj edited;
+#ifdef _WIN32
+    // Windows refuses to replace the container while the read-only archive
+    // handle is open, so close it before the internal update.
+    inner.close();
+#endif
     try {
         edited = changeArchive(container, request, true, false, nullptr, false, true);
     } catch (const char *why) {
         // A generic engine failure on an encrypted layer with a supplied key is
         // only reported as a wrong key when a small protected member proves it.
+#ifdef _WIN32
+        if (qstrcmp(why, "backend") == 0 && locked.last()) {
+            Archive probe;
+            probe.open(container, innerKey, 50000);
+            if (!innerKeyWorks(probe, innerKey))
+                check(false, "password");
+        }
+#else
         if (qstrcmp(why, "backend") == 0 && locked.last() && !innerKeyWorks(inner, innerKey))
             check(false, "password");
+#endif
         throw;
     }
     const QJsonValue items = edited.value("items"), summary = edited.value("summary");

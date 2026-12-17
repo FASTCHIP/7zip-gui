@@ -23,11 +23,11 @@ Obj batchHash(const List &paths,const Str &label){
     QByteArray buffer(256<<10,0);
     for(const auto &path:paths){
         const auto expected=inputs.value(path).value;
-        int fd=::open(path.toUtf8(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+        int fd=::sez_open(path.toUtf8(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
         check(fd>=0,"path");QFile in;
-        if(!in.open(fd,QIODevice::ReadOnly,QFileDevice::AutoCloseHandle)){::close(fd);check(false);}
-        struct stat st{};
-        check(!::fstat(fd,&st)&&S_ISREG(st.st_mode)&&st.st_ino==expected.st_ino&&st.st_dev==expected.st_dev,"changed");
+        if(!in.open(fd,QIODevice::ReadOnly,QFileDevice::AutoCloseHandle)){::sez_close(fd);check(false);}
+        SezStat st{};
+        check(!::sez_fstat(fd,&st)&&S_ISREG(st.st_mode)&&st.st_ino==expected.st_ino&&st.st_dev==expected.st_dev,"changed");
         hasher->Init();qint64 left=expected.st_size;
         while(left>0){
             const auto n=in.read(buffer.data(),qMin<qint64>(buffer.size(),left));
