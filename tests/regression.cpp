@@ -1100,7 +1100,7 @@ int main(int argc, char **argv) {
             if (!dlg) return;
             auto *info = dlg->findChild<QLabel *>("aboutInfo");
             verified = info && info->openExternalLinks() &&
-                info->text().contains("href=\"https://github.com/FASTCHIP/7zip-gui\"") &&
+                info->text().contains("href=\"https://github.com/FASTCHIP/z-zip\"") &&
                 info->text().contains("<b>FASTCHIP</b>") && info->text().contains(SEZ7_VERSION) &&
                 info->text().contains(lang == "ru" ? "Автор Z-ZIP:" : "Z-ZIP author:");
             if (qEnvironmentVariableIsSet("ABOUT_SHOT_DIR"))

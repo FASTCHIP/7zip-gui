@@ -1007,7 +1007,7 @@ void MainWindow::helpAbout() {
     info->setTextFormat(Qt::RichText);
     info->setTextInteractionFlags(Qt::TextBrowserInteraction);
     info->setOpenExternalLinks(true);
-    const QString url = QStringLiteral("https://github.com/FASTCHIP/7zip-gui");
+    const QString url = QStringLiteral("https://github.com/FASTCHIP/z-zip");
     info->setText(QStringLiteral("<h3>Z-ZIP</h3>%1<br>%2 <b>FASTCHIP</b>"
                                  "<p>GitHub: <a href=\"%3\">%3</a></p>"
                                  "<p>%4 · <a href=\"https://www.7-zip.org/\">26.06</a><br>Qt 5.15.18 · The Qt Company<br>Zstandard 1.6.0 · Meta<br>unRAR · Alexander Roshal<br>LZ4 · Yann Collet · Brotli · Google<br>Lzip · Antonio Diaz Diaz<br>DejaVu Fonts · Google Noto</p>")

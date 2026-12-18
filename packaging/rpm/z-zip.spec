@@ -13,7 +13,7 @@ Summary: Z-ZIP standalone archive manager for RED OS 8
 Provides: 7zip-gui = %{version}-%{release}
 Obsoletes: 7zip-gui <= %{version}
 License: GPL-3.0-or-later AND LGPL-2.1-or-later AND LGPL-3.0-only AND GPL-2.0-or-later AND BSD-3-Clause AND BSD-2-Clause AND MIT AND LicenseRef-unRAR AND OFL-1.1 AND Bitstream-Vera
-URL: https://github.com/FASTCHIP/7zip-gui
+URL: https://github.com/FASTCHIP/z-zip
 Source0: %{name}-%{version}.tar.gz
 BuildRequires: kf5-kio-devel kf5-kcoreaddons-devel
 BuildRequires: gcc-c++ make cmake python3 binutils glib2-devel perl-core tar gzip

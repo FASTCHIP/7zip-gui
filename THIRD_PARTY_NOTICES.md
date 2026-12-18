@@ -1,4 +1,4 @@
-Z-ZIP — FASTCHIP. https://github.com/FASTCHIP/7zip-gui
+Z-ZIP — FASTCHIP. https://github.com/FASTCHIP/z-zip
 
 7-Zip 26.06, Igor Pavlov. LGPL-2.1-or-later, BSD, public-domain portions, unRAR restriction (Alexander Roshal): no development of a RAR-compatible archiver using the restricted code. See 7zip/License.txt, copying.txt and unRarLicense.txt. The installed application uses its own icon and help. Upstream reference files are excluded from release archives. https://www.7-zip.org/
 Source: https://github.com/ip7z/7zip/releases/tag/26.06 (7z2606-src.tar.xz)
