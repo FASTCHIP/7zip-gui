@@ -4,7 +4,7 @@
 
 > **Почему Z-ZIP?** Название — это отсылка к **7-Zip** с визуально похожим именем: «Z» вместо «7» и та же классическая двухпанельная компоновка. Z-ZIP — независимый проект FASTCHIP, не официальный выпуск 7-Zip и не связан с Игорем Павловым; открытый движок 7-Zip 26.06 используется по его лицензии.
 
-**[Скачать 1.2.0](https://github.com/FASTCHIP/z-zip/releases/tag/v1.2.0-z-zip)** · [Установка](#установка) · [Скриншоты](#скриншоты) · [Сборка](#сборка) · [Справка](deploy/help-ru.txt) · [English help](deploy/help-en.txt)
+**[Скачать 1.2.0](https://github.com/FASTCHIP/z-zip/releases/latest)** · [Установка](#установка) · [Скриншоты](#скриншоты) · [Сборка](#сборка) · [Справка](deploy/help-ru.txt) · [English help](deploy/help-en.txt)
 
 ![Z-ZIP 1.2.0: слева открыт архив Экспедиция.zip, справа — папка Проекты](docs/screenshots/1.2.0/light.png)
 
@@ -14,11 +14,11 @@
 
 | Файл | Когда выбрать |
 | --- | --- |
-| [RPM для РЕД ОС 8](https://github.com/FASTCHIP/z-zip/releases/download/v1.2.0-z-zip/z-zip-1.2.0-1.red80.x86_64.rpm) | Установка в систему и команды 7-Zip в контекстном меню файлового менеджера. |
-| [AppImage для Linux x86_64](https://github.com/FASTCHIP/z-zip/releases/download/v1.2.0-z-zip/z-zip-1.2.0-x86_64.AppImage) | Запуск без установки и без расширений системного меню. |
-| [Установщик Windows x64](https://github.com/FASTCHIP/z-zip/releases/download/v1.2.0-z-zip/z-zip-1.2.0-x64-setup.exe) | Установка для текущего пользователя без администратора; VC++ runtime, шрифты, справка, лицензии и подменю Z-ZIP в классическом контекстном меню Проводника внутри. В Windows 11 оно находится в «Показать дополнительные параметры». |
-| [Исходники с Qt и кодеками](https://github.com/FASTCHIP/z-zip/releases/download/v1.2.0-z-zip/z-zip-1.2.0-sources.tar.gz) | Комплект для сборки. В автоматически созданных GitHub архивах **Source code** нет исходников Qt. |
-| [SHA256SUMS](https://github.com/FASTCHIP/z-zip/releases/download/v1.2.0-z-zip/SHA256SUMS) | Контрольные суммы четырёх файлов. RPM и установщик не подписаны. |
+| [RPM для РЕД ОС 8](https://github.com/FASTCHIP/z-zip/releases/latest/download/z-zip-1.2.0-1.red80.x86_64.rpm) | Установка в систему и команды 7-Zip в контекстном меню файлового менеджера. |
+| [AppImage для Linux x86_64](https://github.com/FASTCHIP/z-zip/releases/latest/download/z-zip-1.2.0-x86_64.AppImage) | Запуск без установки и без расширений системного меню. |
+| [Установщик Windows x64](https://github.com/FASTCHIP/z-zip/releases/latest/download/z-zip-1.2.0-x64-setup.exe) | Установка для текущего пользователя без администратора; VC++ runtime, шрифты, справка, лицензии и подменю Z-ZIP в классическом контекстном меню Проводника внутри. В Windows 11 оно находится в «Показать дополнительные параметры». |
+| [Исходники с Qt и кодеками](https://github.com/FASTCHIP/z-zip/releases/latest/download/z-zip-1.2.0-sources.tar.gz) | Комплект для сборки. В автоматически созданных GitHub архивах **Source code** нет исходников Qt. |
+| [SHA256SUMS](https://github.com/FASTCHIP/z-zip/releases/latest/download/SHA256SUMS) | Контрольные суммы четырёх файлов. RPM и установщик не подписаны. |
 
 Пакеты содержат собственные 7-Zip 26.06 и Qt 5.15.18. Системный 7-Zip не заменяется. Linux-пакеты проверены на РЕД ОС 8.0.3 x86_64; для других дистрибутивов нужны совместимые системные библиотеки, Debian 12 и 13 не проверялись. Windows-версия проверена на Windows 11 x64: установщик ставит приложение в профиль пользователя без администратора, кладёт app-local VC++ runtime, шрифты, справку и лицензии, а также регистрирует нативное подменю Z-ZIP в классическом контекстном меню Проводника (в Windows 11 — через «Показать дополнительные параметры»). Автономный каталог `standalone/` (bin + share/z-zip) можно собрать из исходников; см. `docs/plans/2026-12-16-windows-x64.md`.
 
@@ -36,7 +36,7 @@
 
 ## Скриншоты
 
-Снимки сделаны в AppImage 1.2.0 на РЕД ОС 8 с демонстрационным архивом. Нажмите на изображение, чтобы открыть его в полном размере.
+Снимки сделаны в Z-ZIP 1.2.0 на РЕД ОС 8 с демонстрационным архивом. Нажмите на изображение, чтобы открыть его в полном размере.
 
 | Поиск `*.txt` во всех папках архива | Правка `План.txt` в тёмной теме |
 | :---: | :---: |
@@ -114,7 +114,7 @@ sudo dnf install ./z-zip-1.2.0-1.red80.x86_64.rpm
 
 Ответственность за проект и принимаемые решения несёт FASTCHIP. Названия продуктов и моделей принадлежат их правообладателям.
 
-[Компоненты и лицензии](THIRD_PARTY_NOTICES.md) · [Сообщить об ошибке](https://github.com/FASTCHIP/z-zip/issues) · [Изменения в 1.2.0](https://github.com/FASTCHIP/z-zip/releases/tag/v1.2.0-z-zip)
+[Компоненты и лицензии](THIRD_PARTY_NOTICES.md) · [Сообщить об ошибке](https://github.com/FASTCHIP/z-zip/issues) · [Изменения в 1.2.0](https://github.com/FASTCHIP/z-zip/releases/latest)
 
 ## Архитектура и ограничения
 
