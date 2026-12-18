@@ -783,7 +783,7 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
     const QString file = paths.at(0).toString();
     const QString title = op=="search" ? tr("Search in archive") : op=="recover" ? tr("Recover ZIP to a copy…") :
         op=="update" ? tr("Updating archive") : op=="preview" ? tr("Preview") : op=="split" ? tr("&Split file...") : op=="combine" ? tr("Com&bine files...") :
-        op=="compare" ? tr("Di&ff") : op=="add" ? tr("Creating archive") : op=="extract" ? tr("Extracting") :
+        op=="compare" ? tr("Di&ff") : op=="add" ? tr("Creating archive") : op=="iso" ? tr("Creating ISO image") : op=="extract" ? tr("Extracting") :
         op=="move" ? tr("Move To") : op=="copy" ? tr("Copy To") : op=="list" ? tr("Open") :
         op=="hash" ? tr("Checksum") : op=="benchmark" ? tr("Benchmark") : tr("Testing archive");
     const auto token=QUuid::createUuid().toString();
@@ -1039,7 +1039,7 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
                 notice(this,offset=="-1"?tr("Files are identical."):tr("First differing byte (offset): %1").arg(offset),false);
             }
             if(op=="recover")notice(this,tr("Recovered entries: %1\nNew ZIP: %2").arg(result->value("recovered").toInt()).arg(result->value("output").toString()),false);
-            if (op=="recover" || op=="split" || op=="combine" || op=="add" || op=="extract" || op=="copy" || op=="move") {
+            if (op=="recover" || op=="split" || op=="combine" || op=="add" || op=="iso" || op=="extract" || op=="copy" || op=="move") {
                 for (Panel *p : {m_left,m_right})
                     if (p->model()->archivePath().isEmpty()) p->model()->refresh();
                 const int skipped = result->value("skipped").toInt();
@@ -1331,13 +1331,14 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
     row->addWidget(new QLabel(tr("Profile:"),&box));
     row->addWidget(profiles,1);row->addWidget(saveProfile);row->addWidget(removeProfile);
     layout->addRow(row);
-    auto *name = new QLineEdit(suggest(verb=="add-zip"?"zip":"7z"),&box);
+    auto *name = new QLineEdit(suggest(verb=="add-zip"?"zip":verb=="add-iso"?"iso":"7z"),&box);
     name->selectAll();name->setObjectName("archiveName");
     layout->addRow(tr("Archive name:"),name);
     auto *format = new QComboBox(&box);
-    format->addItems({"7z","zip","tar","wim","gz","bz2","xz","zst","tar.gz","tar.bz2","tar.xz","tar.zst","lz4","br","lz","tar.lz4","tar.br","tar.lz"});
+    format->addItems({"7z","zip","tar","wim","gz","bz2","xz","zst","tar.gz","tar.bz2","tar.xz","tar.zst","lz4","br","lz","tar.lz4","tar.br","tar.lz","iso"});
     if(multi)while(format->count()>2)format->removeItem(2);
     if(verb=="add-zip")format->setCurrentText("zip");
+    if(verb=="add-iso")format->setCurrentText("iso");
     layout->addRow(tr("Format:"),format);
     auto *level = new QComboBox(&box);
     level->addItems({tr("0 — Store"),tr("1 — Fastest"),"2",tr("3 — Fast"),"4",tr("5 — Normal"),"6",tr("7 — Maximum"),"8",tr("9 — Ultra")});
@@ -1402,7 +1403,7 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
     };
     QString lastSuffix=format->currentText();
     auto update = [&]{
-        auto fmt=format->currentText(); bool seven=fmt=="7z", aes=seven||fmt=="zip";
+        auto fmt=format->currentText(); bool seven=fmt=="7z", aes=seven||fmt=="zip"; bool iso=fmt=="iso";
         bool compress=seven&&level->currentIndex();
         const bool canSfx=!multi && seven && (!compress||method->currentText()!="BZip2") && volume->value()==0;
         if(!canSfx && sfx->currentIndex()!=0){QSignalBlocker g(sfx);sfx->setCurrentIndex(0);}
@@ -1414,7 +1415,7 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
         }
         method->setEnabled(seven&&level->currentIndex());dict->setEnabled(method->isEnabled()&&method->currentText().startsWith("LZMA"));
         fast->setEnabled(dict->isEnabled());cycles->setEnabled(fast->isEnabled());finder->setEnabled(fast->isEnabled());
-        level->setEnabled(fmt!="tar"&&fmt!="wim");threads->setEnabled(level->isEnabled()&&!fmt.endsWith("zst"));
+        level->setEnabled(fmt!="tar"&&fmt!="wim"&&!iso);threads->setEnabled(level->isEnabled()&&!fmt.endsWith("zst"));
         const bool volumes=aes && !sfx->currentIndex();
         volume->setEnabled(volumes);preset->setEnabled(volumes);pw->setEnabled(aes);confirm->setEnabled(aes);
         show->setEnabled(aes);hide->setEnabled(seven&&!pw->text().isEmpty());
@@ -1423,7 +1424,7 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
         if(!seven && !pw->text().isEmpty() && fmt=="zip")hide->setToolTip(tr("ZIP encrypts data, not file names."));
         else hide->setToolTip(QString());
         auto estimate=memoryEstimate(fmt,method->currentText(),level->currentIndex(),dict->isEnabled()?dict->currentText().toInt():0,threads->value());
-        memory->setText(estimate.first<0?tr("Not available for this codec"):tr("Pack: ~%1 MiB   ·   Unpack: ~%2 MiB").arg(estimate.first).arg(estimate.second));
+        memory->setText(iso?tr("ISO 9660 + Joliet: without compression"):estimate.first<0?tr("Not available for this codec"):tr("Pack: ~%1 MiB   ·   Unpack: ~%2 MiB").arg(estimate.first).arg(estimate.second));
     };
     connect(format,&QComboBox::currentTextChanged,&box,update);
     connect(volume,QOverload<int>::of(&QSpinBox::valueChanged),&box,update);
@@ -1470,6 +1471,7 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
         removeProfile->setEnabled(profiles->currentIndex()>=4);
     };
     reload({});apply(last);
+    if(verb=="add-iso")format->setCurrentText("iso");
     connect(profiles,QOverload<int>::of(&QComboBox::currentIndexChanged),&box,[&](int i){
         removeProfile->setEnabled(i>=4);
         if(i==0)apply(last);
@@ -1512,19 +1514,20 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
     settings.setCompression(multi,current());
     QString filename = name->text().trimmed();
     if(!filename.endsWith("."+extension(),Qt::CaseInsensitive))filename+="."+extension();
-    QJsonObject req=current();req["op"]="add";req["paths"]=QJsonArray::fromStringList(paths);
+    QJsonObject req=current();req["op"]=format->currentText()=="iso"?"iso":"add";req["paths"]=QJsonArray::fromStringList(paths);
     req["dest"]=dest;req["name"]=filename;req["password"]=pw->text();
     if(!dict->isEnabled())req["dict"]=0;
     if(!method->isEnabled())req.remove("method");
     if(hide->isEnabled())req["hideNames"]=hide->isChecked();
     if(sfx->currentIndex())req["sfx"]=sfx->currentData().toString();
+    if(req["op"]=="iso"){req.remove("sfx");req.remove("hideNames");req.remove("method");}
     startJob(req,nullptr,cli);
     pw->clear(); confirm->clear();
 }
 
 void MainWindow::cliRun(const QString &verb,const QStringList &args) {
     if (verb=="open" && args.isEmpty()) return;
-    bool adding=QStringList{"add","add-7z","add-zip","add-volume"}.contains(verb);
+    bool adding=QStringList{"add","add-7z","add-zip","add-volume","add-iso"}.contains(verb);
     if (args.isEmpty() || (!adding && args.size()!=1)) { qApp->exit(2); return; }
     QStringList paths;
     for (const auto &arg : args) {

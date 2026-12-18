@@ -26,7 +26,7 @@ HMODULE g_module = nullptr;
 LONG g_locks = 0;
 
 enum class Verb {
-    None, Open, Add, Add7z, AddZip, ExtractHere, ExtractFolder, ExtractTo, Test, Combine
+    None, Open, Add, Add7z, AddZip, AddIso, ExtractHere, ExtractFolder, ExtractTo, Test, Combine
 };
 
 struct Action {
@@ -41,6 +41,7 @@ const wchar_t *verbText(Verb verb) {
     case Verb::Add: return L"add";
     case Verb::Add7z: return L"add-7z";
     case Verb::AddZip: return L"add-zip";
+    case Verb::AddIso: return L"add-iso";
     case Verb::ExtractHere: return L"extract-here";
     case Verb::ExtractFolder: return L"extract-folder";
     case Verb::ExtractTo: return L"extract-to";
@@ -353,6 +354,13 @@ private:
                                ru ? L"Распаковать в «" + name + L"/»"
                                   : L"Extract to “" + name + L"/”", false});
             actions.push_back({Verb::Test, ru ? L"Проверить архив" : L"Test archive", false});
+            actions.push_back({Verb::Add, ru ? L"Добавить к архиву…" : L"Add to archive…", true});
+            actions.push_back({Verb::Add7z,
+                               ru ? L"Сжать в «" + name + L".7z»"
+                                  : L"Compress to “" + name + L".7z”", true});
+            actions.push_back({Verb::AddZip,
+                               ru ? L"Сжать в «" + name + L".zip»"
+                                  : L"Compress to “" + name + L".zip”", true});
             actions.push_back({Verb::Open, ru ? L"Открыть в Z-ZIP" : L"Open in Z-ZIP", false});
             return actions;
         }
@@ -372,6 +380,8 @@ private:
             actions.push_back({Verb::Add7z, ru ? L"Сжать в 7z" : L"Compress to 7z", true});
             actions.push_back({Verb::AddZip, ru ? L"Сжать в ZIP" : L"Compress to ZIP", true});
         }
+        if (directory || !single)
+            actions.push_back({Verb::AddIso, ru ? L"Создать ISO-образ…" : L"Create ISO image…", true});
         if (directory) actions.push_back({Verb::Open, ru ? L"Открыть в Z-ZIP" : L"Open in Z-ZIP", false});
         return actions;
     }

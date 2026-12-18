@@ -3,8 +3,10 @@
 #include "archivemask.h"
 #include <QImageReader>
 #include <QImage>
+#include <algorithm>
 #include <cerrno>
 #include <cstdlib>
+#include <cstring>
 #include <csignal>
 #include <zstd.h>
 #include "Common/MyWindows.h"
@@ -1325,6 +1327,7 @@ Obj rasterPreview(const QByteArray &bytes) {
 #include "tar_update.inc"
 #include "nested_update.inc"
 #include "volume_sets.inc"
+#include "iso_create.inc"
 
 Obj job(Obj r) {
     List paths = strings(r["paths"]);
@@ -1442,7 +1445,18 @@ Obj job(Obj r) {
         parts(first,dest,stage,r["bytes"].toVariant().toLongLong(),op=="combine");
     } else if (op == "move" || op == "copy")
         transfer(paths, dest, stage, pub, op == "move");
-    else if (op == "add") {
+    else if (op == "iso") {
+        for (auto p : pub.sources)
+            check(p != "/" && dest != p && !dest.startsWith(p + "/"), "path");
+        const auto name = r.value("name").toString();
+        const int skippedIso = createIso(paths, stage, name);
+        auto files = children(stage);
+        for (auto f : files)
+            check(!exists(dest + "/" + f), "occupied");
+        for (auto f : files)
+            pub.put(stage + "/" + f, dest + "/" + f);
+        return {{"skipped", skippedIso}};
+    } else if (op == "add") {
         for (auto p : pub.sources)
             check(p != "/" && dest != p && !dest.startsWith(p + "/"), "path");
         const bool split=r.value("volume").toInt()>0;

@@ -200,6 +200,8 @@ void MainWindow::buildCentral() {
                     static_cast<QMenu*>(context)->addAction(QString::fromUtf8(label).replace('&',"&&"))->setData(QString::fromLatin1(verb));
                 },&menu);
             if(!size)return;
+            menu.addSeparator();
+            menu.addAction(tr("Create ISO image…"))->setData(QStringLiteral("add-iso"));
             auto *choice=menu.exec(pos);
             if(!choice||paths!=panel->selectedPaths()||panel->currentPath()!=dest)return;
             m_active=panel;
@@ -351,6 +353,12 @@ void MainWindow::createMenus() {
     addAction(file, tr("Create Folder"), QKeySequence(Qt::Key_F7), [this] { fileCreateFolder(); });
     addAction(file, tr("Create File"), QKeySequence(Qt::SHIFT + Qt::Key_F4),
               [this] { fileCreateFile(); });
+    addAction(file, tr("Create ISO image…"), {}, [this] {
+        auto *panel = activePanel();
+        if (!panel->model()->archivePath().isEmpty()) { QMessageBox::information(this, tr("Create ISO image…"), tr("Use Extract to get items out of the archive")); return; }
+        if (panel->selectedPaths().isEmpty()) { statusBar()->showMessage(tr("Select a file")); return; }
+        addFiles(panel->selectedPaths(), false, "add-iso");
+    })->setObjectName("isoAction");
     addAction(file,tr("&Link..."),{},[this]{ fileUtility("link"); })->setObjectName("linkAction");
     addAction(file,tr("Extended attributes"),{},[this]{ fileUtility("attributes"); })->setObjectName("attributesAction");
     file->addSeparator();

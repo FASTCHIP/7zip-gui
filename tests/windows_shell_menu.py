@@ -159,7 +159,10 @@ def main():
         return labels if labels else None
 
     archive_labels = labels_for(dll, vtable, [str(archive)])
-    assert len(archive_labels) == 5, archive_labels
+    assert len(archive_labels) == 8, archive_labels
+    assert any('Образец [1].7z' in label for label in archive_labels), archive_labels
+    assert any('Образец [1].zip' in label for label in archive_labels), archive_labels
+    assert any('Добавить к архиву' in label or 'Add to archive' in label for label in archive_labels), archive_labels
     extract_here = 'Распаковать здесь' if russian else 'Extract here'
     test_label = 'Проверить архив' if russian else 'Test archive'
     open_label = 'Открыть в Z-ZIP' if russian else 'Open in Z-ZIP'
@@ -176,13 +179,15 @@ def main():
     print('FILE MENU PASS:', file_labels)
 
     folder_labels = labels_for(dll, vtable, [str(folder)])
-    assert len(folder_labels) == 4, folder_labels
+    assert len(folder_labels) == 5, folder_labels
+    assert any('Создать ISO-образ' in label or 'Create ISO image' in label for label in folder_labels), folder_labels
     assert any('Папка && тест.7z' in label for label in folder_labels), folder_labels
     assert open_label in folder_labels, folder_labels
     print('FOLDER MENU PASS:', folder_labels)
 
     multi = labels_for(dll, vtable, [str(document), str(folder)])
-    assert len(multi) == 3 and not any('файл.' in label for label in multi), multi
+    assert len(multi) == 4 and not any('файл.' in label for label in multi), multi
+    assert any('Создать ISO-образ' in label or 'Create ISO image' in label for label in multi), multi
     print('MULTI MENU PASS:', multi)
 
     combine = labels_for(dll, vtable, [str(part)])

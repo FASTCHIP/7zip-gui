@@ -402,7 +402,7 @@ int main(int argc, char *argv[]) {
 #endif
     if (arguments.size() > 1) {
         cliVerb = arguments.at(1);
-        if(arguments.size()==2 && QFileInfo::exists(cliVerb) && !QStringList{"open","add","add-7z","add-zip","add-volume","split","combine","test","extract-folder","extract-to","extract-here"}.contains(cliVerb)) {
+        if(arguments.size()==2 && QFileInfo::exists(cliVerb) && !QStringList{"open","add","add-7z","add-zip","add-volume","add-iso","split","combine","test","extract-folder","extract-to","extract-here"}.contains(cliVerb)) {
             cliArgs << QFileInfo(cliVerb).absoluteFilePath(); cliVerb="open";
         }
         for (int i = 2; i < arguments.size(); ++i)

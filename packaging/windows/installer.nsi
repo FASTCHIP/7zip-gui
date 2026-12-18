@@ -58,6 +58,13 @@ Section "Z-ZIP" SecMain
   SetRegView 64
   SectionIn RO
   SetOutPath "$INSTDIR"
+  ; Explorer keeps the classic shell extension DLL mapped. Rename the old copy
+  ; so the upgrade can place the new build; Explorer picks it up on restart.
+  Delete "$INSTDIRin\z-zip-shell.dll.old"
+  ClearErrors
+  Rename "$INSTDIRin\z-zip-shell.dll" "$INSTDIRin\z-zip-shell.dll.old"
+  IfErrors 0 +2
+    Rename "$INSTDIRin\z-zip-shell.dll" "$INSTDIRin\z-zip-shell.dll.old2"
   File /r "${STAGE}\*.*"
   WriteUninstaller "$INSTDIR\uninstall.exe"
   CreateDirectory "$SMPROGRAMS\Z-ZIP"

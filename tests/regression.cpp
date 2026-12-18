@@ -950,6 +950,21 @@ int main(int argc, char **argv) {
     });
     auto *left=window.leftPanel();left->navigateTo(dir.filePath("in"));left->selectAllItems();left->focusView();app.processEvents();
     bar->actions().first()->trigger();CHECK(profileOK);
+    bool isoOK=false;
+    QTimer::singleShot(100,[&]{
+        auto *dlg=qobject_cast<QDialog*>(app.activeModalWidget());if(!dlg)return;
+        auto *fmt=dlg->findChild<QComboBox*>("archiveFormat");auto *name=dlg->findChild<QLineEdit*>("archiveName");
+        auto *level=dlg->findChild<QComboBox*>("compressionLevel");auto *pw=dlg->findChild<QLineEdit*>("archivePassword");
+        auto *vol=dlg->findChild<QSpinBox*>("volumeMiB");auto *memory=dlg->findChild<QLabel*>("compressionMemory");
+        isoOK=fmt&&name&&level&&pw&&vol&&memory&&fmt->findText("iso")>=0&&fmt->currentText()=="iso"&&
+              name->text().endsWith(".iso")&&!level->isEnabled()&&!pw->isEnabled()&&!vol->isEnabled()&&
+              memory->text().contains("ISO 9660");
+        dlg->reject();
+    });
+    auto *isoPanel=window.leftPanel();isoPanel->navigateTo(dir.filePath("in"));isoPanel->selectAllItems();
+    isoPanel->focusView();app.processEvents();
+    if(auto *isoAction=window.findChild<QAction*>("isoAction"))isoAction->trigger();
+    CHECK(isoOK);
     QSettings ini(QSettings::IniFormat,QSettings::UserScope,"z-zip","z-zip");ini.sync();
     CHECK(!read(ini.fileName()).contains("notstored-123")&&!read(ini.fileName()).contains(archive.toUtf8()));
     auto &config=Sez7::Settings::instance();
