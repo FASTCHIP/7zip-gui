@@ -1,0 +1,328 @@
+name: CI
+
+# Builds and tests Z-ZIP on Linux and Windows without secrets, signing keys,
+# installers or publishing. Qt 5.15.18 is always built from the project's pinned
+# source archives (packaging/qt.py checks their SHA-256) because CMake requires a
+# private Qt 5.15.18 SDK; the public binary Qt archives stop at 5.15.2.
+on:
+  push:
+    branches:
+      - '**'
+    tags:
+      - '**'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Fast, dependency-free check of the platform-independent C++ tests
+  # (archivemask, contentcompare, nested_keys, sfx_paths, sfx_charset).
+  linux-portable:
+    name: Linux portable C++ tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install compiler and CMake
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake
+      - name: Configure portable tests (no Qt, no engine)
+        run: cmake -S . -B portable -DSEZ7_PORTABLE_TESTS_ONLY=ON -DCMAKE_BUILD_TYPE=Release
+      - name: Build portable tests
+        run: cmake --build portable -j"$(nproc)"
+      - name: Run portable tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --test-dir portable --output-on-failure --no-tests=error
+
+  # Full Linux build: private Qt 5.15.18 from pinned sources, private 7-Zip
+  # engine, codecs, SFX stubs, GUI, worker and CTest suites (headless).
+  # packaging/bundle.py is intentionally not run: it expects RED OS 8 RPM layout
+  # (/usr/share/licenses/<fedora-package>) and a -DBUILD_TESTING=OFF build tree.
+  linux:
+    name: Linux Qt5 build and CTest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      QT_ROOT: ${{ github.workspace }}/qt-build/private
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake pkg-config perl python3 binutils tar gzip xz-utils \
+            libglib2.0-dev \
+            libx11-dev libxext-dev libxrender-dev libxfixes-dev libxi-dev libxrandr-dev libx11-xcb-dev \
+            libxcb1-dev libxcb-util-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev \
+            libxcb-render-util0-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-shm0-dev libxcb-sync-dev \
+            libxcb-xfixes0-dev libxcb-xinerama0-dev libxcb-xinput-dev libxcb-xkb-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libwayland-bin wayland-protocols \
+            libfontconfig1-dev libfreetype-dev libdbus-1-dev
+      - name: Cache pinned Qt sources and private Qt 5.15.18 SDK
+        uses: actions/cache@v4
+        with:
+          path: |
+            third_party/qt
+            qt-build/private
+          key: qt-5.15.18-linux-x64-${{ hashFiles('packaging/qt.py') }}
+      - name: Fetch and build private Qt 5.15.18 SDK (cache miss only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f third_party/qt/qtbase.tar.gz ]; then
+            python3 packaging/qt.py fetch
+          fi
+          python3 packaging/qt.py verify
+          if [ ! -f qt-build/private/lib/cmake/Qt5/Qt5Config.cmake ]; then
+            # packaging/qt.py requires a fresh work directory and writes the SDK to
+            # <work>/private; the cache restores only that self-contained prefix.
+            rm -rf qt-build
+            python3 packaging/qt.py build --work qt-build -j "$(nproc)"
+            # Keep only the installed SDK prefix; drop source/build trees to save disk.
+            find qt-build -mindepth 1 -maxdepth 1 ! -name private -exec rm -rf {} +
+          fi
+          test -f qt-build/private/lib/cmake/Qt5/Qt5Config.cmake
+      - name: Configure (Release, BUILD_TESTING=ON)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # CMakeLists.txt looks for glibconfig.h in /usr/lib64/glib-2.0/include
+          # (RED OS layout). On Ubuntu it lives under <libdir>/glib-2.0/include, so
+          # pass the real directory through the GLIB_CONFIG cache variable.
+          glib_include="$(pkg-config --variable=libdir glib-2.0)/glib-2.0/include"
+          test -f "$glib_include/glibconfig.h"
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DSEZ7_QT_ROOT="$QT_ROOT" \
+            -DBUILD_TESTING=ON \
+            -DGLIB_CONFIG="$glib_include"
+      - name: Build GUI, worker, 7-Zip engine, codecs, SFX stubs and tests
+        shell: bash
+        run: cmake --build build -j"$(nproc)"
+      # CTest runs the portable C++ tests, release_identity, regression
+      # (operations), jobs, updates, integrity, search_archive, secure_changes,
+      # recover_zip, tar_update, nested_update, compression_tools, update_modes,
+      # volume_sets, volume_publish, cleanup, tar_stream, iso_image,
+      # convert_archive, menu_logic and menus. QT_QPA_PLATFORM=offscreen makes
+      # them headless (the operations test also sets it itself).
+      # Manual suites from README (resilience.py with bwrap, large.py,
+      # rar_samples.py, dnd.py/job_control.py/external.py/office_edit.py with
+      # Xvfb/Pluma/LibreOffice, images.py with an RPM) need extra fixtures or
+      # desktop tools and are outside this workflow.
+      - name: Run CTest suites (headless Qt)
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --test-dir build --output-on-failure --no-tests=error
+
+  windows-portable:
+    name: Windows portable C++ tests
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure portable tests (no Qt, no engine)
+        shell: pwsh
+        run: |
+          cmake -S . -B portable -G "Visual Studio 17 2022" -A x64 -DSEZ7_PORTABLE_TESTS_ONLY=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build portable tests
+        shell: pwsh
+        run: |
+          cmake --build portable --config Release --parallel $env:NUMBER_OF_PROCESSORS
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run portable tests
+        shell: pwsh
+        run: |
+          ctest --test-dir portable -C Release --no-tests=error --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  # Full Windows x64 build with MSVC 2022 (Visual Studio 17 2022 generator),
+  # private Qt 5.15.18 (packaging/windows/build_qt.py), private 7-Zip engine
+  # (packaging/windows/build_engine.py) and the standalone deployment test.
+  # The build enables SEZ7_WINDOWS_TEST_HOOKS=ON, which the SEZ7_* test hooks in
+  # windows_gui_*, windows_cli_args and windows_drive_nav require.
+  windows:
+    name: Windows x64 MSVC build and tests
+    runs-on: windows-2022
+    timeout-minutes: 150
+    env:
+      # The private Qt prefix embeds its absolute build prefix in qmake; the cache
+      # key is tied to packaging/qt.py so it is restored at the same workspace path.
+      QT_ROOT: ${{ github.workspace }}\.ci-cache\qt-private
+      ENGINE_ROOT: ${{ github.workspace }}\.ci-cache\engine
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Ensure Perl (Qt syncqt) and MinGW g++ (lzip codec)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command perl -ErrorAction SilentlyContinue)) {
+            choco install strawberryperl -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Add-Content -Path $env:GITHUB_PATH -Value 'C:\Strawberry\perl\bin'
+            $env:Path = "C:\Strawberry\perl\bin;$env:Path"
+          }
+          perl -v
+
+          # codecs_win.cmake also searches C:/msys64/mingw64/bin and ucrt64;
+          # lzip is POSIX-only and is built with MinGW g++, not MSVC.
+          $candidates = @()
+          if ($env:MINGW_PREFIX) { $candidates += (Join-Path $env:MINGW_PREFIX 'bin\g++.exe') }
+          $candidates += 'C:\msys64\mingw64\bin\g++.exe', 'C:\msys64\ucrt64\bin\g++.exe'
+          $gxx = $candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $gxx) {
+            & 'C:\msys64\usr\bin\bash.exe' -lc 'pacman -Sy --noconfirm --needed mingw-w64-x86_64-gcc'
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $gxx = 'C:\msys64\mingw64\bin\g++.exe'
+          }
+          if (-not (Test-Path -LiteralPath $gxx)) { Write-Error "MinGW g++ not found: $gxx"; exit 1 }
+          & $gxx --version
+          Add-Content -Path $env:GITHUB_ENV -Value "SEZ7_MINGW_GXX=$gxx"
+      - name: Cache Qt 5.15.18 sources and private SDK
+        uses: actions/cache@v4
+        with:
+          path: |
+            third_party/qt
+            .ci-cache/qt-private
+          key: qt-5.15.18-win64-${{ hashFiles('packaging/qt.py', 'packaging/windows/build_qt.py') }}
+      - name: Build or verify private Qt 5.15.18 SDK
+        shell: pwsh
+        run: |
+          $qt = $env:QT_ROOT
+          $inputs = Join-Path $env:GITHUB_WORKSPACE 'third_party\qt'
+          if (-not (Test-Path -LiteralPath (Join-Path $qt 'bin\qmake.exe'))) {
+            python packaging/qt.py fetch
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            # packaging/windows/build_qt.py refuses existing work and prefix paths.
+            if (Test-Path -LiteralPath $qt) { Remove-Item -Recurse -Force -LiteralPath $qt }
+            $work = Join-Path $env:RUNNER_TEMP 'qt-build'
+            if (Test-Path -LiteralPath $work) { Remove-Item -Recurse -Force -LiteralPath $work }
+            python packaging/windows/build_qt.py --inputs $inputs --work $work --prefix $qt
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          python tests/windows_qt.py $qt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Cache private Windows 7-Zip engine
+        uses: actions/cache@v4
+        with:
+          path: .ci-cache/engine
+          key: engine-win64-7z2606-${{ hashFiles('packaging/engine.cmake', 'packaging/windows/build_engine.py', 'packaging/windows/7z.def') }}
+      - name: Build or verify private Windows 7-Zip engine
+        shell: pwsh
+        run: |
+          $engine = $env:ENGINE_ROOT
+          $ready = $true
+          foreach ($rel in 'bin\7zz.exe', 'bin\7z.dll', 'bin\7z.lib', 'source\CPP\7zip\Archive\IArchive.h') {
+            if (-not (Test-Path -LiteralPath (Join-Path $engine $rel))) { $ready = $false }
+          }
+          if (-not $ready) {
+            # build_engine.py requires a fresh destination directory.
+            if (Test-Path -LiteralPath $engine) { Remove-Item -Recurse -Force -LiteralPath $engine }
+            python packaging/windows/build_engine.py $engine
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            # Cache hit: re-run the engine smoke test against the restored binaries.
+            python tests/windows_engine.py (Join-Path $engine 'bin')
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Configure CMake (Release, test hooks)
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+            "-DSEZ7_QT_ROOT=$env:QT_ROOT" `
+            "-DSEZ7_ENGINE_DIR=$env:ENGINE_ROOT\bin" `
+            "-DSEZ7_MINGW_GXX=$env:SEZ7_MINGW_GXX" `
+            -DSEZ7_WINDOWS_TEST_HOOKS=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build Release (GUI, worker, shell extension, engine, codecs)
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --parallel $env:NUMBER_OF_PROCESSORS
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($name in 'z-zip.exe', 'worker.exe', 'z-zip-shell.dll', '7zz.exe', '7z.dll', 'lz4.exe', 'brotli.exe', 'lzip.exe') {
+            if (-not (Test-Path -LiteralPath (Join-Path 'build\Release' $name))) {
+              Write-Error "Missing build output: build\Release\$name"
+              exit 1
+            }
+          }
+      - name: Run windows_worker_smoke.py (archive lifecycle, updates, volumes, tar)
+        shell: pwsh
+        run: |
+          python tests/windows_worker_smoke.py build\Release\worker.exe --out "$env:RUNNER_TEMP\worker-smoke" --qt-bin "$env:QT_ROOT\bin"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run windows_worker_safety.py (long paths, case folding, reparse, cancel)
+        shell: pwsh
+        run: |
+          python tests/windows_worker_safety.py build\Release\worker.exe --out "$env:RUNNER_TEMP\worker-safety" --qt-bin "$env:QT_ROOT\bin"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run windows_codecs.py (lz4, brotli, lzip and streamed tar.*)
+        shell: pwsh
+        run: |
+          python tests/windows_codecs.py build\Release\worker.exe --qt-bin "$env:QT_ROOT\bin" --out "$env:RUNNER_TEMP\codecs"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run windows_volume_sets.py (multi-volume edit and re-split)
+        shell: pwsh
+        run: |
+          $env:Path = "$env:QT_ROOT\bin;$env:Path"
+          python tests/windows_volume_sets.py build\Release\worker.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run windows_cli_args.py (Unicode context-menu CLI verbs)
+        shell: pwsh
+        run: |
+          python tests/windows_cli_args.py --exe build\Release\z-zip.exe --qt-bin "$env:QT_ROOT\bin" --out "$env:RUNNER_TEMP\cli-args"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run windows_shell_menu.py (IContextMenu probe on z-zip-shell.dll)
+        shell: pwsh
+        run: |
+          python tests/windows_shell_menu.py --dll build\Release\z-zip-shell.dll
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run windows_gui_smoke.py (offscreen + isolated Windows desktop)
+        shell: pwsh
+        run: |
+          python tests/windows_gui_smoke.py --exe build\Release\z-zip.exe --out "$env:RUNNER_TEMP\gui-smoke" --qt-bin "$env:QT_ROOT\bin" --qt-plugins "$env:QT_ROOT\plugins"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run windows_gui_jobs.py (GUI + worker jobs, queue, cancel, nested edit)
+        shell: pwsh
+        run: |
+          python tests/windows_gui_jobs.py --exe build\Release\z-zip.exe --out "$env:RUNNER_TEMP\gui-jobs" --qt-bin "$env:QT_ROOT\bin" --qt-plugins "$env:QT_ROOT\plugins" --skip-smoke
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run windows_gui_compare.py (folder compare by metadata/content/tree)
+        shell: pwsh
+        run: |
+          python tests/windows_gui_compare.py --exe build\Release\z-zip.exe --out "$env:RUNNER_TEMP\gui-compare" --qt-bin "$env:QT_ROOT\bin" --qt-plugins "$env:QT_ROOT\plugins"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Stage standalone Windows tree (packaging/windows/deploy.py)
+        shell: pwsh
+        run: |
+          $ws = $env:GITHUB_WORKSPACE
+          $out = Join-Path $ws 'standalone'
+          if (Test-Path -LiteralPath $out) { Remove-Item -Recurse -Force -LiteralPath $out }
+          python packaging/windows/deploy.py --release build\Release --build build --qt "$env:QT_ROOT" --qt-sources "$ws\third_party\qt" --out $out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run windows_standalone.py (self-contained tree with reduced PATH)
+        shell: pwsh
+        run: |
+          $ws = $env:GITHUB_WORKSPACE
+          python tests/windows_standalone.py --standalone "$ws\standalone" --qt "$env:QT_ROOT" --out "$env:RUNNER_TEMP\standalone-test"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Not run on GitHub-hosted runners (kept as local/manual suites):
+      # - tests/windows_drive_nav.py asserts local drives D: and E: exist; the
+      #   drive layout of hosted runners is not guaranteed to have E:.
+      # - tests/windows_integration.py registers the Explorer context-menu handler
+      #   in HKCU and exercises system shell integration.
+      # - tests/windows_large_zip64.py creates a >2 GiB fixture (slow, disk-heavy).
+      # - tests/windows_installer.py needs an NSIS setup built from the standalone
+      #   tree; installer packaging is not part of this CI.
