@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(z-zip VERSION 1.4.1 LANGUAGES C CXX)
+project(z-zip VERSION 1.5.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -237,7 +237,7 @@ if(BUILD_TESTING)
     # Same suite with the >4 GiB multi-extent section enabled; needs about
     # 4.5 GiB of temporary space and a sparse-capable or fast scratch disk.
     add_test(NAME iso_big COMMAND python3 -B ${CMAKE_SOURCE_DIR}/tests/iso_image.py $<TARGET_FILE:worker>)
-    set_tests_properties(iso_big PROPERTIES ENVIRONMENT "SEZ7_ISO_BIG=1" TIMEOUT 900)
+    set_tests_properties(iso_big PROPERTIES ENVIRONMENT "SEZ7_ISO_BIG=1;SEZ7_ISO_BIG_DIR=${CMAKE_BINARY_DIR}" TIMEOUT 900)
     add_executable(menu_logic tests/menu_logic.cpp)
     target_include_directories(menu_logic PRIVATE src)
     target_link_libraries(menu_logic PRIVATE Qt5::Core sez7desktop)

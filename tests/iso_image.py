@@ -265,7 +265,7 @@ def expected_files(src, root_name):
     return result
 
 
-with tempfile.TemporaryDirectory() as tmp:
+with tempfile.TemporaryDirectory(dir=os.environ.get('SEZ7_ISO_BIG_DIR') or None) as tmp:
     root = Path(tmp)
     src = root / 'Передача'
     (src / 'Документы' / 'Подпапка').mkdir(parents=True)
@@ -534,7 +534,7 @@ with tempfile.TemporaryDirectory() as tmp:
         abs_body += bytes([0, len('share'.encode())]) + 'share'.encode()
         abs_body += bytes([0, len('документы'.encode())]) + 'документы'.encode()
         abs_body += bytes([0, len('файл.txt'.encode())]) + 'файл.txt'.encode()
-        sl_abs = b'SL' + bytes([4 + 1 + len(abs_body)]) + b'\x01' + abs_body
+        sl_abs = b'SL' + bytes([4 + len(abs_body)]) + b'\x01' + abs_body
         assert sl_abs in raw_links, 'absolute SL record missing'
         if pycdlib is not None:
             ref = pycdlib.PyCdlib()

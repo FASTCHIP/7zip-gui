@@ -1,4 +1,4 @@
-"""Isolated RPM upgrade test: old 7zip-gui (0.3.0) -> z-zip (1.4.1).
+"""Isolated RPM upgrade test: old 7zip-gui (0.3.0) -> z-zip (1.5.0).
 
 Installs the old and new RPMs into a private rpm --root directory, never the
 running system, then verifies that the upgrade removes the old 7zip-gui files
@@ -9,7 +9,7 @@ Run on the RED OS VM (root or passwordless sudo required for rpm --root):
 
     python3 tests/rpm_upgrade.py \
         --old ~/audit7.gTNkYt/rpm/RPMS/x86_64/7zip-gui-0.3.0-1.red80.x86_64.rpm \
-        --new /tmp/z-zip-1.4.1-1.red80.x86_64.rpm
+        --new /tmp/z-zip-1.5.0-1.red80.x86_64.rpm
 
 The script is Linux-only and is not registered in CTest because it needs rpm
 and root privileges.

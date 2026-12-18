@@ -7,7 +7,7 @@
 %global __requires_exclude ^(libQt5.*|7z[.]so.*)$
 %global __brp_check_rpaths %{nil}
 Name: z-zip
-Version: 1.4.1
+Version: 1.5.0
 Release: 1%{?dist}
 Summary: Z-ZIP standalone archive manager for RED OS 8
 Provides: 7zip-gui = %{version}-%{release}
@@ -48,6 +48,8 @@ python3 packaging/bundle.py release %{buildroot}
 %{_libdir}/nautilus/extensions-4/libz-zip-nautilus.so
 %{_libdir}/thunarx-3/libz-zip-thunarx.so
 %changelog
+* Fri Dec 18 2026 FASTCHIP - 1.5.0-1
+- Add UDF ISO images, >4 GiB files, symlinks and El Torito boot; encrypted/multi-volume conversion; UI profiles; CI
 * Fri Dec 18 2026 FASTCHIP - 1.4.1-1
 - Fix folder switching: Linux path selector lists mount points and adds a folder chooser
 * Fri Dec 18 2026 FASTCHIP - 1.4.0-1

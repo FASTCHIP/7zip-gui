@@ -874,7 +874,7 @@ void addNode(Node *parent, const QFileInfo &fi, const Str &p, ScanState &st) {
         parent->kids.append(child);
         QDir dir(p);
         const QFileInfoList entries =
-            dir.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden, QDir::Name | QDir::IgnoreCase);
+            dir.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System, QDir::Name | QDir::IgnoreCase);
         ++st.depth;
         for (const QFileInfo &e : entries) addNode(child, e, e.absoluteFilePath(), st);
         --st.depth;

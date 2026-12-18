@@ -1147,7 +1147,7 @@ void MainWindow::helpAbout() {
         tr("Hermes Agent — Nous Research (development, build, tests and publication under FASTCHIP supervision)"),
         tr("GPT Astra 6.3 — OpenAI Codex (gpt-6.3-astra / gpt-6.3-astra-900k): substantial development, review and verification"),
         tr("DeepSeek V4.1 Flash — Alibaba Token Plan API (main sessions of 1.0–1.2 and subagents)"),
-        tr("DeepSeek Flash — DeepSeek API (Z-ZIP 1.2.0–1.4.1 Windows integration, Explorer menu, ISO, conversion, fixes and publication)"),
+        tr("DeepSeek Flash — DeepSeek API (Z-ZIP 1.2.0–1.5.0 Windows integration, Explorer menu, ISO, conversion, UI profiles, fixes and publication)"),
         tr("Qwen 4 35B-A3B abliterated UD-Q4_K_XL — local BIGDOM/custom run (initial prototype and part of 1.1.0)"),
         tr("Hermes Agent subagents — parallel research and checks")};
     for (const QString &item : agents)

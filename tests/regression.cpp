@@ -200,6 +200,7 @@ int main(int argc, char **argv) {
         CHECK(proAction->isChecked()&&!modernAction->isChecked());
         CHECK(mainBar->iconSize().width()==18);
         CHECK(app.styleSheet().contains("qlineargradient"));
+        { QElapsedTimer settle; settle.start(); while(settle.elapsed()<1200) app.processEvents(QEventLoop::AllEvents,20); }
         bool profileDialog=false;
         QTimer::singleShot(100,[&]{
             auto *d=qobject_cast<QDialog*>(app.activeModalWidget());if(!d)return;
