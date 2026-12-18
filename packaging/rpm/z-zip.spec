@@ -7,7 +7,7 @@
 %global __requires_exclude ^(libQt5.*|7z[.]so.*)$
 %global __brp_check_rpaths %{nil}
 Name: z-zip
-Version: 1.2.0
+Version: 1.3.0
 Release: 1%{?dist}
 Summary: Z-ZIP standalone archive manager for RED OS 8
 Provides: 7zip-gui = %{version}-%{release}
@@ -48,6 +48,8 @@ python3 packaging/bundle.py release %{buildroot}
 %{_libdir}/nautilus/extensions-4/libz-zip-nautilus.so
 %{_libdir}/thunarx-3/libz-zip-thunarx.so
 %changelog
+* Fri Dec 18 2026 FASTCHIP - 1.3.0-1
+- ISO 9660/Joliet image creation; archive add/compress actions in the Explorer menu
 * Mon Dec 14 2026 FASTCHIP - 1.2.0-1
 - ZIP64 directory recovery, graphical SFX for Linux and Windows, streamed .tar.* creation, measured compatibility and performance
 * Mon Dec 14 2026 FASTCHIP - 1.2.0-0.1.dev
