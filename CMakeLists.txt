@@ -234,6 +234,10 @@ if(BUILD_TESTING)
         add_test(NAME ${suite} COMMAND python3 -B ${CMAKE_SOURCE_DIR}/tests/${suite}.py $<TARGET_FILE:worker>)
         set_tests_properties(${suite} PROPERTIES TIMEOUT 150)
     endforeach()
+    # Same suite with the >4 GiB multi-extent section enabled; needs about
+    # 4.5 GiB of temporary space and a sparse-capable or fast scratch disk.
+    add_test(NAME iso_big COMMAND python3 -B ${CMAKE_SOURCE_DIR}/tests/iso_image.py $<TARGET_FILE:worker>)
+    set_tests_properties(iso_big PROPERTIES ENVIRONMENT "SEZ7_ISO_BIG=1" TIMEOUT 900)
     add_executable(menu_logic tests/menu_logic.cpp)
     target_include_directories(menu_logic PRIVATE src)
     target_link_libraries(menu_logic PRIVATE Qt5::Core sez7desktop)

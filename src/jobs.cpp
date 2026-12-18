@@ -1350,6 +1350,28 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
     if(verb=="add-iso")format->setCurrentText("iso");
     if(verb=="convert")format->setCurrentText(convertTarget);
     layout->addRow(tr("Format:"),format);
+    auto *isoMode=new QComboBox(&box);isoMode->setObjectName("isoFilesystem");
+    isoMode->addItem(tr("ISO 9660 + Joliet + Rock Ridge + UDF"));
+    isoMode->addItem(tr("ISO 9660 + Joliet + Rock Ridge"));
+    isoMode->addItem(tr("UDF only (1.02)"));
+    isoMode->setToolTip(tr("UDF 1.02 with Rock Ridge carries files larger than 4 GiB; hybrid images are read through UDF by Windows and 7-Zip."));
+    layout->addRow(tr("ISO file system:"),isoMode);
+    auto *isoBoot=new QLineEdit(&box);isoBoot->setObjectName("isoBootImage");
+    isoBoot->setPlaceholderText(tr("No boot image"));
+    isoBoot->setToolTip(tr("Optional El Torito no-emulation boot image (for example isolinux.bin or an EFI boot image)."));
+    auto *isoBootRow=new QHBoxLayout;
+    isoBootRow->addWidget(isoBoot,1);
+    auto *isoBootBrowse=new QPushButton(tr("Browse…"),&box);isoBootBrowse->setObjectName("isoBootBrowse");isoBootBrowse->setAutoDefault(false);
+    isoBootRow->addWidget(isoBootBrowse);
+    layout->addRow(tr("Boot image:"),isoBootRow);
+    auto *isoPlatform=new QComboBox(&box);isoPlatform->setObjectName("isoBootPlatform");
+    isoPlatform->addItem(tr("BIOS (x86)"),QStringLiteral("bios"));
+    isoPlatform->addItem(tr("EFI (x64)"),QStringLiteral("efi"));
+    layout->addRow(tr("Boot platform:"),isoPlatform);
+    connect(isoBootBrowse,&QPushButton::clicked,&box,[&]{
+        const QString file=QFileDialog::getOpenFileName(&box,tr("Boot image"),isoBoot->text());
+        if(!file.isEmpty())isoBoot->setText(file);
+    });
     QLineEdit *sourcePw=nullptr;
     if(verb=="convert"){
         auto *convertNote=new QLabel(tr("Unpacks the source archive into a private folder and packs its contents into the selected format. Encrypted and multi-volume sources are supported; the source stays unchanged."),&box);
@@ -1435,6 +1457,8 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
         method->setEnabled(seven&&level->currentIndex());dict->setEnabled(method->isEnabled()&&method->currentText().startsWith("LZMA"));
         fast->setEnabled(dict->isEnabled());cycles->setEnabled(fast->isEnabled());finder->setEnabled(fast->isEnabled());
         level->setEnabled(fmt!="tar"&&fmt!="wim"&&!iso);threads->setEnabled(level->isEnabled()&&!fmt.endsWith("zst"));
+        const bool isoIso=iso&&isoMode->currentIndex()!=2;
+        isoMode->setEnabled(iso);isoBoot->setEnabled(isoIso);isoBootBrowse->setEnabled(isoIso);isoPlatform->setEnabled(isoIso);
         const bool volumes=aes && !sfx->currentIndex();
         const bool volumeEditable=volumes && !conv;
         if(!volumeEditable && volume->value()!=0){QSignalBlocker block(volume);volume->setValue(0);}
@@ -1445,7 +1469,7 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
         if(!seven && !pw->text().isEmpty() && fmt=="zip")hide->setToolTip(tr("ZIP encrypts data, not file names."));
         else hide->setToolTip(QString());
         auto estimate=memoryEstimate(fmt,method->currentText(),level->currentIndex(),dict->isEnabled()?dict->currentText().toInt():0,threads->value());
-        memory->setText(iso?tr("ISO 9660 + Joliet: without compression"):estimate.first<0?tr("Not available for this codec"):tr("Pack: ~%1 MiB   ·   Unpack: ~%2 MiB").arg(estimate.first).arg(estimate.second));
+        memory->setText(iso?(isoMode->currentIndex()==2?tr("UDF 1.02: without compression"):tr("ISO 9660 + Joliet + UDF: without compression")):estimate.first<0?tr("Not available for this codec"):tr("Pack: ~%1 MiB   ·   Unpack: ~%2 MiB").arg(estimate.first).arg(estimate.second));
     };
     connect(format,&QComboBox::currentTextChanged,&box,update);
     connect(volume,QOverload<int>::of(&QSpinBox::valueChanged),&box,update);
@@ -1454,7 +1478,8 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
     connect(pw,&QLineEdit::textChanged,&box,update);
     connect(sfx,QOverload<int>::of(&QComboBox::currentIndexChanged),&box,update);
     connect(method,&QComboBox::currentTextChanged,&box,update);
-    connect(level,QOverload<int>::of(&QComboBox::currentIndexChanged),&box,update);update();
+    connect(level,QOverload<int>::of(&QComboBox::currentIndexChanged),&box,update);
+    connect(isoMode,QOverload<int>::of(&QComboBox::currentIndexChanged),&box,update);update();
     format->setObjectName("archiveFormat");level->setObjectName("compressionLevel");
     auto current=[&]{return QJsonObject{{"format",format->currentText()},{"level",level->currentIndex()},
         {"method",method->currentText()},{"dict",dict->currentText().toInt()},{"threads",threads->value()},
@@ -1543,7 +1568,13 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
     if(!method->isEnabled())req.remove("method");
     if(hide->isEnabled())req["hideNames"]=hide->isChecked();
     if(sfx->currentIndex())req["sfx"]=sfx->currentData().toString();
-    if(req["op"]=="iso"){req.remove("sfx");req.remove("hideNames");req.remove("method");}
+    if(req["op"]=="iso"){
+        req.remove("sfx");req.remove("hideNames");req.remove("method");
+        const int mode=isoMode->currentIndex();
+        req["iso9660"]=mode!=2;req["udf"]=mode!=1;
+        const QString boot=isoBoot->text().trimmed();
+        if(!boot.isEmpty()){req["boot"]=boot;if(isoPlatform->currentIndex()==1)req["bootPlatform"]="efi";}
+    }
     if(req["op"]=="convert"){req.remove("sfx");req["volume"]=0;}
     startJob(req,nullptr,cli);
     pw->clear(); confirm->clear(); if(sourcePw)sourcePw->clear();

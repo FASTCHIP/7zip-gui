@@ -1455,7 +1455,31 @@ Obj job(Obj r) {
         for (auto p : pub.sources)
             check(p != "/" && dest != p && !dest.startsWith(p + "/"), "path");
         const auto name = r.value("name").toString();
-        const int skippedIso = createIso(paths, stage, name);
+        IsoWriteOptions isoOpts;
+        if (r.contains("iso9660")) {
+            check(r["iso9660"].isBool(), "format");
+            isoOpts.iso9660 = r["iso9660"].toBool();
+        }
+        if (r.contains("udf")) {
+            check(r["udf"].isBool(), "format");
+            isoOpts.udf = r["udf"].toBool();
+        }
+        check(isoOpts.iso9660 || isoOpts.udf, "format");
+        if (r.contains("boot")) {
+            check(r["boot"].isString() && isoOpts.iso9660, "path");
+            const Str boot = r["boot"].toString();
+            const QFileInfo bf(boot);
+            check(bf.isAbsolute() && bf.isFile() && !bf.isSymLink() && !linkAt(boot) && bf.size() > 0 &&
+                  bf.size() <= 65535LL * 512, "path");
+            check(remember(boot), "path");
+            isoOpts.bootPath = boot;
+            const Str platform = r.value("bootPlatform").toString();
+            check(platform.isEmpty() || platform == "bios" || platform == "efi", "format");
+            isoOpts.bootEfi = platform == "efi";
+        } else {
+            check(!r.contains("bootPlatform"), "format");
+        }
+        const int skippedIso = createIso(paths, stage, name, isoOpts);
         auto files = children(stage);
         for (auto f : files)
             check(!exists(dest + "/" + f), "occupied");

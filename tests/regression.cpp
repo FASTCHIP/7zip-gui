@@ -1048,9 +1048,18 @@ int main(int argc, char **argv) {
         auto *fmt=dlg->findChild<QComboBox*>("archiveFormat");auto *name=dlg->findChild<QLineEdit*>("archiveName");
         auto *level=dlg->findChild<QComboBox*>("compressionLevel");auto *pw=dlg->findChild<QLineEdit*>("archivePassword");
         auto *vol=dlg->findChild<QSpinBox*>("volumeMiB");auto *memory=dlg->findChild<QLabel*>("compressionMemory");
-        isoOK=fmt&&name&&level&&pw&&vol&&memory&&fmt->findText("iso")>=0&&fmt->currentText()=="iso"&&
+        auto *isoFs=dlg->findChild<QComboBox*>("isoFilesystem");auto *isoBoot=dlg->findChild<QLineEdit*>("isoBootImage");
+        auto *isoPlatform=dlg->findChild<QComboBox*>("isoBootPlatform");
+        isoOK=fmt&&name&&level&&pw&&vol&&memory&&isoFs&&isoBoot&&isoPlatform&&fmt->findText("iso")>=0&&fmt->currentText()=="iso"&&
               name->text().endsWith(".iso")&&!level->isEnabled()&&!pw->isEnabled()&&!vol->isEnabled()&&
-              memory->text().contains("ISO 9660");
+              memory->text().contains("ISO 9660")&&isoFs->count()==3&&isoFs->isEnabled()&&isoBoot->isEnabled()&&isoPlatform->isEnabled();
+        if(isoOK){
+            isoFs->setCurrentIndex(2);
+            isoOK=memory->text().contains("UDF")&&!isoBoot->isEnabled()&&!isoPlatform->isEnabled()&&isoFs->isEnabled();
+            isoFs->setCurrentIndex(1);
+            isoOK=isoOK&&memory->text().contains("ISO 9660")&&isoBoot->isEnabled();
+            isoFs->setCurrentIndex(0);
+        }
         dlg->reject();
     });
     auto *isoPanel=window.leftPanel();isoPanel->navigateTo(dir.filePath("in"));isoPanel->selectAllItems();
