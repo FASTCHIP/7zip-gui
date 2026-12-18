@@ -147,9 +147,11 @@ Z7_COM7F_IMF(Input::Seek(Int64 n, UInt32 origin, UInt64 *pos)) {
     return S_OK;
 }
 static bool passwordRequested = false;
+static bool passwordTried = false;
 struct Secret {
     Str pw;
     HRESULT provide(BSTR *value) {
+        passwordTried = true;
         if (pw.isEmpty()) {
             passwordRequested = true;
             return E_ABORT;
@@ -1348,6 +1350,10 @@ Obj job(Obj r) {
     Str first = paths.first(), op = r.value("op").toString(), pw = r.value("password").toString();
     check(!pw.contains('\n') && !pw.contains('\r') && !pw.contains(QChar(0)) && pw.toUtf8().size() <= 1024,
           "password");
+    const Str sourcePw = r.value("sourcePassword").toString();
+    if(op=="convert")
+        check(!sourcePw.contains('\n') && !sourcePw.contains('\r') && !sourcePw.contains(QChar(0)) &&
+              sourcePw.toUtf8().size() <= 1024, "password");
     Publish pub;
     pub.action = r["policy"].toString();
     for (auto p : paths) {
@@ -1458,12 +1464,10 @@ Obj job(Obj r) {
         return {{"skipped", skippedIso}};
     } else if (op == "convert") {
         check(paths.size() == 1 && !r.contains("chain") && QFileInfo(first).isFile(), "single");
-        check(!numberedArchive(first) && !first.endsWith(".001", Qt::CaseInsensitive), "volume");
         check(r.value("volume").toInt() == 0, "volume");
         const QFileInfo srcInfo(first);
         check(!srcInfo.isSymLink() && srcInfo.isFile(), "path");
         check(!r.value("name").toString().isEmpty(), "format");
-        check(remember(first), "path");
         const auto setting=[&](const char *key,int fallback,int low,int high){
             if(!r.contains(key))return fallback;
             const int v=r.value(key).toInt(-1);
@@ -1475,23 +1479,62 @@ Obj job(Obj r) {
         const qint64 reserve=qint64(setting("reserveMiB",64,64,4096))<<20;
         const qint64 cap=qMin(ceiling,QStorageInfo(stage).bytesAvailable()-reserve);
         check(cap>0,"limit");
+        const bool numberedSource=numberedArchive(first);
+        NumberedSet sourceVolumes;
+        Str sourcePath=first;
+        if(numberedSource){
+            sourceVolumes=NumberedSet::scan(first,true);
+            for(const auto &path:sourceVolumes.files)
+                pub.sources.insert(QFileInfo(path).canonicalFilePath());
+            const Str combined=temp.filePath(bn(first.chopped(4)));
+            sourceVolumes.join(combined,qMin(ceiling,QStorageInfo(temp.path()).bytesAvailable()-reserve));
+            sourcePath=combined;
+        } else if(first.endsWith(".001",Qt::CaseInsensitive)){
+            const Str prefix=first.chopped(3);
+            const Str joined=temp.filePath(bn(first.chopped(4)));
+            QFile out(joined);
+            check(out.open(QIODevice::NewOnly|QIODevice::WriteOnly));
+            qint64 left=qMin(ceiling,QStorageInfo(temp.path()).bytesAvailable()-reserve);
+            for(int i=1;i<=50000;i++){
+                const Str file=prefix+Str("%1").arg(i,3,10,QChar('0'));
+                if(!exists(file))break;
+                check(remember(file),"path");
+                QFileInfo part(file);
+                check(!part.isSymLink() && part.isFile(),"path");
+                QFile in(file);
+                check(in.open(QIODevice::ReadOnly));
+                pub.sources.insert(part.canonicalFilePath());
+                pump(in,out,left);
+            }
+            check(out.flush());
+            out.close();
+            sourcePath=joined;
+        } else {
+            check(remember(first),"path");
+        }
+        const auto sourceError=[&](const char *why){
+            if(passwordTried && QByteArray(why)=="backend")check(false,"password");
+        };
         std::unique_ptr<Archive> source;
         try {
             source=std::make_unique<Archive>();
-            source->open(first,"",count,false,false);
+            source->open(sourcePath,sourcePw,count,false,false);
         } catch (const char *why) {
-            if(passwordRequested)check(false,"encrypted");
+            sourceError(why);
             throw;
         }
-        check(!passwordRequested,"encrypted");
-        for(const auto &e:source->entries){
-            check(!e.encrypted,"encrypted");
-            check(!e.link,"special");
-        }
+        if(numberedSource)sourceVolumes.verifyContainer(*source);
+        for(const auto &e:source->entries)check(!e.link,"special");
         const Str work=stage+"/content";
         check(QDir().mkdir(work),"path");
-        source->unpack("",work,{},cap,count);
+        try {
+            source->unpack(sourcePw,work,{},cap,count);
+        } catch (const char *why) {
+            sourceError(why);
+            throw;
+        }
         source.reset();
+        if(numberedSource)sourceVolumes.unchanged();else verifyInputs();
         List contents;
         for(const auto &name:children(work))contents.append(work+"/"+name);
         check(!contents.isEmpty(),"empty");
@@ -1501,7 +1544,7 @@ Obj job(Obj r) {
         check(!files.isEmpty(),"verify");
         for(auto f:files)check(!exists(dest+"/"+f),"occupied");
         for(auto f:files)pub.put(stage+"/"+f,dest+"/"+f);
-        verifyInputs();
+        if(numberedSource)sourceVolumes.unchanged();else verifyInputs();
         return {{"skipped",pub.skipped}};
     } else if (op == "add") {
         for (auto p : pub.sources)

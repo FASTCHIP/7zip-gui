@@ -1065,8 +1065,21 @@ int main(int argc, char **argv) {
         auto *fmt=dlg->findChild<QComboBox*>("archiveFormat");auto *name=dlg->findChild<QLineEdit*>("archiveName");
         auto *level=dlg->findChild<QComboBox*>("compressionLevel");auto *vol=dlg->findChild<QSpinBox*>("volumeMiB");
         auto *sfx=dlg->findChild<QComboBox*>("sfxTarget");
-        convertOK=fmt&&name&&level&&vol&&sfx&&fmt->findText("iso")<0&&fmt->currentText()=="7z"&&
-                  name->text().endsWith(".7z")&&level->isEnabled()&&!vol->isEnabled()&&!sfx->isEnabled();
+        auto *pw=dlg->findChild<QLineEdit*>("archivePassword");
+        auto *sourcePw=dlg->findChild<QLineEdit*>("sourcePassword");
+        auto *show=dlg->findChild<QCheckBox*>("showPassword");
+        convertOK=fmt&&name&&level&&vol&&sfx&&pw&&sourcePw&&show&&fmt->findText("iso")<0&&fmt->currentText()=="7z"&&
+                  name->text().endsWith(".7z")&&level->isEnabled()&&!vol->isEnabled()&&!sfx->isEnabled()&&
+                  sourcePw->echoMode()==QLineEdit::Password&&sourcePw->isEnabled()&&
+                  pw->echoMode()==QLineEdit::Password&&show->isEnabled();
+        sourcePw->setText("source-secret-123");pw->setText("target-secret-456");
+        show->setChecked(true);
+        convertOK = convertOK && sourcePw->echoMode()==QLineEdit::Normal &&
+                    pw->echoMode()==QLineEdit::Normal &&
+                    sourcePw->text()=="source-secret-123" && pw->text()=="target-secret-456";
+        show->setChecked(false);
+        convertOK = convertOK && sourcePw->echoMode()==QLineEdit::Password &&
+                    sourcePw->text()=="source-secret-123";
         dlg->reject();
     });
     auto *convertPanel=window.leftPanel();convertPanel->navigateTo(dir.filePath("in"));

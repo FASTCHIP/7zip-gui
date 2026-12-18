@@ -889,7 +889,7 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
     bool tried = !req.value("password").toString().isEmpty();
     for(const auto &key:req.value("passwords").toArray())tried=tried||!key.toString().isEmpty();
     QByteArray payload = line(req);
-    req.remove("password");req.remove("newPassword");req.remove("passwords");
+    req.remove("password");req.remove("newPassword");req.remove("passwords");req.remove("sourcePassword");
     auto finish = [=](int code) {
         if (proc->property("finishedOnce").toBool()) return;
         proc->setProperty("finishedOnce",true);
@@ -951,8 +951,7 @@ void MainWindow::startJob(QJsonObject req, Panel *target, bool cli,JobRow *queue
                 {"replace",tr("Cannot replace a directory, link or source file.")},
                 {"changed",tr("Source changed during operation.")},
                 {"size",tr("Unpacked size mismatch.")}, {"encryption",tr("Encryption verification failed.")},
-                {"encrypted",tr("Encrypted source archives are not supported for conversion. Decrypt it first.")},
-                {"volume",tr("Multi-volume archives and split destinations are not supported for conversion.")},
+                {"volume",tr("Split output is not supported for conversion.")},
                 {"empty",tr("The archive is empty.")}
             };
             auto *parent=QApplication::activeModalWidget();
@@ -1351,9 +1350,14 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
     if(verb=="add-iso")format->setCurrentText("iso");
     if(verb=="convert")format->setCurrentText(convertTarget);
     layout->addRow(tr("Format:"),format);
+    QLineEdit *sourcePw=nullptr;
     if(verb=="convert"){
-        auto *convertNote=new QLabel(tr("Unpacks the source archive into a private folder and packs its contents into the selected format. The source must be single-volume and unencrypted; it stays unchanged."),&box);
+        auto *convertNote=new QLabel(tr("Unpacks the source archive into a private folder and packs its contents into the selected format. Encrypted and multi-volume sources are supported; the source stays unchanged."),&box);
         convertNote->setWordWrap(true);layout->addRow(convertNote);
+        sourcePw=new QLineEdit(&box);
+        sourcePw->setEchoMode(QLineEdit::Password);sourcePw->setMaxLength(240);
+        sourcePw->setObjectName("sourcePassword");
+        layout->addRow(tr("Source password (if encrypted):"),sourcePw);
     }
     auto *level = new QComboBox(&box);
     level->addItems({tr("0 — Store"),tr("1 — Fastest"),"2",tr("3 — Fast"),"4",tr("5 — Normal"),"6",tr("7 — Maximum"),"8",tr("9 — Ultra")});
@@ -1408,7 +1412,7 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
     auto *show=new QCheckBox(tr("Show password"),&box);show->setObjectName("showPassword");
     auto *privacy=new QHBoxLayout;privacy->addWidget(hide);privacy->addStretch(1);privacy->addWidget(show);layout->addRow(privacy);
     connect(show,&QCheckBox::toggled,&box,[=](bool visible){
-        for(auto *field:{pw,confirm})field->setEchoMode(visible?QLineEdit::Normal:QLineEdit::Password);
+        for(auto *field:{pw,confirm,sourcePw})if(field)field->setEchoMode(visible?QLineEdit::Normal:QLineEdit::Password);
     });
     auto extension=[&](){
         const auto kind=sfx->currentData().toString();
@@ -1435,7 +1439,7 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
         const bool volumeEditable=volumes && !conv;
         if(!volumeEditable && volume->value()!=0){QSignalBlocker block(volume);volume->setValue(0);}
         volume->setEnabled(volumeEditable);preset->setEnabled(volumeEditable);pw->setEnabled(aes);confirm->setEnabled(aes);
-        show->setEnabled(aes);hide->setEnabled(seven&&!pw->text().isEmpty());
+        show->setEnabled(aes||conv);hide->setEnabled(seven&&!pw->text().isEmpty());
         if(!seven||pw->text().isEmpty())hide->setChecked(true);
         if(!aes){show->setChecked(false);pw->clear();confirm->clear();volume->setValue(0);}
         if(!seven && !pw->text().isEmpty() && fmt=="zip")hide->setToolTip(tr("ZIP encrypts data, not file names."));
@@ -1534,6 +1538,7 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
     if(!filename.endsWith("."+extension(),Qt::CaseInsensitive))filename+="."+extension();
     QJsonObject req=current();req["op"]=format->currentText()=="iso"?"iso":verb=="convert"?"convert":"add";req["paths"]=QJsonArray::fromStringList(paths);
     req["dest"]=dest;req["name"]=filename;req["password"]=pw->text();
+    if(verb=="convert" && sourcePw && !sourcePw->text().isEmpty())req["sourcePassword"]=sourcePw->text();
     if(!dict->isEnabled())req["dict"]=0;
     if(!method->isEnabled())req.remove("method");
     if(hide->isEnabled())req["hideNames"]=hide->isChecked();
@@ -1541,7 +1546,7 @@ void MainWindow::addFiles(const QStringList &paths,bool cli,const QString &verb)
     if(req["op"]=="iso"){req.remove("sfx");req.remove("hideNames");req.remove("method");}
     if(req["op"]=="convert"){req.remove("sfx");req["volume"]=0;}
     startJob(req,nullptr,cli);
-    pw->clear(); confirm->clear();
+    pw->clear(); confirm->clear(); if(sourcePw)sourcePw->clear();
 }
 
 void MainWindow::cliRun(const QString &verb,const QStringList &args) {
