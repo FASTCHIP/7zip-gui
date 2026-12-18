@@ -9,6 +9,7 @@
 #include <QUrl>
 #include <QComboBox>
 #include <QDir>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QFocusEvent>
@@ -24,6 +25,7 @@
 #include <QSignalBlocker>
 #include <QRegularExpression>
 #include <QStackedWidget>
+#include <QStorageInfo>
 #include <QStyle>
 #include <QTimer>
 #include <QToolButton>
@@ -119,6 +121,22 @@ void Panel::setupUi() {
     m_pathEdit->setInsertPolicy(QComboBox::NoInsert);
     m_pathEdit->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     navRow->addWidget(m_pathEdit, 1);
+    m_browseBtn = new QToolButton(this);
+    m_browseBtn->setObjectName(QStringLiteral("browseFolder"));
+    QIcon openIcon = QIcon::fromTheme(QStringLiteral("document-open"));
+    if (openIcon.isNull()) openIcon = QIcon::fromTheme(QStringLiteral("folder-open"));
+    if (openIcon.isNull()) openIcon = style()->standardIcon(QStyle::SP_DirOpenIcon);
+    m_browseBtn->setIcon(openIcon);
+    m_browseBtn->setToolTip(tr("Choose folder…"));
+    m_browseBtn->setAutoRaise(true);
+    navRow->addWidget(m_browseBtn);
+    connect(m_browseBtn, &QToolButton::clicked, this, [this] {
+        const QString start = m_path.isEmpty() ? QDir::homePath() : m_path;
+        const QString dir = QFileDialog::getExistingDirectory(
+            this, tr("Choose folder…"), start,
+            QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks);
+        if (!dir.isEmpty()) navigateTo(dir);
+    });
 
     layout->addLayout(navRow);
 
@@ -238,6 +256,31 @@ void Panel::refreshPathChoices() {
     }
 #else
     choices << QStringLiteral("/");
+    // On Linux the path selector is the drive/volume switcher: list real
+    // mounted filesystems, then the home folder and common mount points.
+    static const QSet<QString> virtualFs = {
+        QStringLiteral("proc"), QStringLiteral("sysfs"), QStringLiteral("devtmpfs"),
+        QStringLiteral("devpts"), QStringLiteral("tmpfs"), QStringLiteral("cgroup"),
+        QStringLiteral("cgroup2"), QStringLiteral("ramfs"), QStringLiteral("securityfs"),
+        QStringLiteral("debugfs"), QStringLiteral("tracefs"), QStringLiteral("pstore"),
+        QStringLiteral("autofs"), QStringLiteral("mqueue"), QStringLiteral("hugetlbfs"),
+        QStringLiteral("fusectl"), QStringLiteral("bpf"), QStringLiteral("configfs"),
+        QStringLiteral("efivarfs"), QStringLiteral("selinuxfs"), QStringLiteral("overlay")
+    };
+    QStringList mounts;
+    for (const QStorageInfo &vol : QStorageInfo::mountedVolumes()) {
+        if (!vol.isValid() || !vol.isReady() || virtualFs.contains(vol.fileSystemType())) continue;
+        const QString root = QDir::cleanPath(vol.rootPath());
+        if (!root.startsWith(QLatin1Char('/')) || root.isEmpty()) continue;
+        if (root == QLatin1String("/") || choices.contains(root) || mounts.contains(root)) continue;
+        mounts << root;
+    }
+    std::sort(mounts.begin(), mounts.end());
+    choices << mounts;
+    const QString home = QDir::cleanPath(QDir::homePath());
+    if (!home.isEmpty() && !choices.contains(home)) choices << home;
+    for (const QString &dir : {QStringLiteral("/mnt"), QStringLiteral("/media")})
+        if (QDir(dir).exists() && !choices.contains(dir)) choices << dir;
 #endif
     for (int i = m_history.size() - 1; i >= 0; --i) {
         const QString path = QDir::toNativeSeparators(QDir::cleanPath(m_history.at(i)));

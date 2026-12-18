@@ -99,6 +99,7 @@ private:
     QStackedWidget *m_stack = nullptr;
     QComboBox *m_pathEdit = nullptr;
     QToolButton *m_upBtn = nullptr;
+    QToolButton *m_browseBtn = nullptr;
     QFileSystemWatcher *m_watcher = nullptr;
     QTimer *m_refreshTimer = nullptr;
 

@@ -2,7 +2,7 @@
 
 Usage:
     python packaging/windows/build_installer.py --standalone <tree> --out <setup.exe>
-        [--nsis <makensis.exe>] [--version 1.4.0] [--icon deploy/archive.ico]
+        [--nsis <makensis.exe>] [--version 1.4.1] [--icon deploy/archive.ico]
 
 NSIS 3 is a build-time tool only (portable nsis-3.10.zip is enough); nothing is
 installed into the system.

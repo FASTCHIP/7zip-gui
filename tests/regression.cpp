@@ -29,6 +29,7 @@
 #include <QTimer>
 #include "mainwindow.h"
 #include <QAction>
+#include <QToolButton>
 #include <cstdio>
 #include "backend.h"
 #include "filemodel.h"
@@ -949,6 +950,8 @@ int main(int argc, char **argv) {
         dlg->reject();
     });
     auto *left=window.leftPanel();left->navigateTo(dir.filePath("in"));left->selectAllItems();left->focusView();app.processEvents();
+    CHECK(window.findChild<QToolButton*>("browseFolder")!=nullptr);
+    CHECK(left->pathChoices().contains(QDir::cleanPath(QDir::homePath())));
     bar->actions().first()->trigger();CHECK(profileOK);
     bool isoOK=false;
     QTimer::singleShot(100,[&]{

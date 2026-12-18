@@ -1,6 +1,6 @@
 Z-ZIP File Manager
 
-F9 toggles the second panel. Tab switches panels. Enter opens an item, Backspace goes up. Ctrl+PgDn opens as archive. Shift+Enter opens folders and archives in a separate window.
+The path selector lists mount points, the home folder and history; the folder button next to it opens a folder chooser. F9 toggles the second panel. Tab switches panels. Enter opens an item, Backspace goes up. Ctrl+PgDn opens as archive. Shift+Enter opens folders and archives in a separate window.
 
 Inside an archive use Enter or F3 on one file for a read-only preview without launching another program. Limit: 1 MiB per file. UTF-8 is plain text; binary data is hexadecimal (first 64 KiB).
 
