@@ -39,6 +39,8 @@ with tempfile.TemporaryDirectory() as tmp:
         time.sleep(0.02)
     assert held is not None,'hold probe did not create a directory'
     assert lockpath(held).is_file()
+    assert stat.S_IMODE(os.lstat(held).st_mode)==0o700,'staging dir is not private 0700: %o'%stat.S_IMODE(os.lstat(held).st_mode)
+    assert stat.S_IMODE(os.lstat(lockpath(held)).st_mode)==0o600,'staging lock is not private 0600: %o'%stat.S_IMODE(os.lstat(lockpath(held)).st_mode)
     assert cleanup(base)==0,'a live operation was swept'
     assert held.is_dir() and lockpath(held).is_file()
     live.kill();live.wait(timeout=10)
@@ -55,6 +57,7 @@ with tempfile.TemporaryDirectory() as tmp:
     unmarked=make('.7zip-recover-CCCCCC',body=False);(unmarked/'x').write_bytes(b'x')
     wrong_kind=make('.7zip-change-DDDDDD',body=magic+b'uid='+str(os.geteuid()).encode()+b'\nkind=layer\ninode=1:1\n')
     public=make('.7zip-change-EEEEEE',mode=0o755)
+    mode077=make('.7zip-change-LLLLLL',mode=0o077)
     session=make('.7zip-session-FFFFFF')
     link=base/'.7zip-volumes-GGGGGG';link.symlink_to(outside,target_is_directory=True)
     fileish=base/'.7zip-prep-HHHHHH';fileish.write_bytes(b'not a directory')
@@ -66,10 +69,12 @@ with tempfile.TemporaryDirectory() as tmp:
     assert cleanup(base)==0,'an unprovable directory was removed'
     assert (outside/'keep.txt').read_bytes()==b'outside data' and link.is_symlink()
     assert (plain/'own.txt').read_bytes()==b'plain'
-    for d in (wrong_uid,unmarked,wrong_kind,public,session,replaced,symlinked,fifo):
+    for d in (wrong_uid,unmarked,wrong_kind,public,mode077,session,replaced,symlinked,fifo):
         assert d.is_dir(),d
-    for d in (wrong_uid,wrong_kind,public,session,replaced,symlinked,fifo):
+    for d in (wrong_uid,wrong_kind,public,mode077,session,replaced,symlinked,fifo):
         assert lockpath(d).is_file(),d
+    assert stat.S_IMODE(os.lstat(mode077).st_mode)==0o077,'mode 0077 fixture changed'
+    assert stat.S_IMODE(os.lstat(public).st_mode)==0o755,'mode 0755 fixture changed'
     assert (symlinked/'escape').is_symlink()
     assert stat.S_ISFIFO(os.lstat(fifo/'pipe').st_mode)
     assert fileish.read_bytes()==b'not a directory'

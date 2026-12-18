@@ -96,7 +96,7 @@ def remove_any(path):
         return
     reparse = getattr(info, 'st_reparse_tag', 0)
     if stat.S_ISLNK(info.st_mode) or reparse:
-        os.rmdir(target) if stat.S_ISDIR(info.st_mode) or reparse else os.unlink(target)
+        os.rmdir(target) if stat.S_ISDIR(info.st_mode) else os.unlink(target)
         return
     if not stat.S_ISDIR(info.st_mode):
         os.unlink(target)
@@ -113,6 +113,12 @@ class Result:
     def add(self, section, name, ok, detail=''):
         self.rows.append({'section': section, 'check': name, 'pass': bool(ok), 'detail': detail})
         print('%-4s [%s] %s%s' % ('PASS' if ok else 'FAIL', section, name, (' — ' + detail) if detail else ''))
+        sys.stdout.flush()
+
+    def skip(self, section, name, reason):
+        self.rows.append({'section': section, 'check': name, 'pass': True,
+                          'skipped': True, 'detail': reason})
+        print('SKIP [%s] %s — %s' % (section, name, reason))
         sys.stdout.flush()
 
     def failed(self):
@@ -220,6 +226,26 @@ def is_junction(path):
         return False
     tag = getattr(info, 'st_reparse_tag', 0)
     return tag == 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT
+
+
+def is_file_symlink(path):
+    try:
+        info = os.lstat(xl(path))
+    except FileNotFoundError:
+        return False
+    return stat.S_ISLNK(info.st_mode) or getattr(info, 'st_reparse_tag', 0) == 0xA000000C
+
+
+def file_symlink(link, target):
+    """Creates a real file symlink; returns False only when Windows denies the
+    SeCreateSymbolicLinkPrivilege (WinError 1314). Other failures raise."""
+    try:
+        os.symlink(norm(xl(target)), norm(xl(link)))
+    except OSError as error:
+        if getattr(error, 'winerror', None) == 1314:
+            return False
+        raise
+    return is_file_symlink(link)
 
 
 class Safety:
@@ -490,6 +516,89 @@ class Safety:
         self.result.add(section, 'dest-junction отклонён, цель цела', True,
                         'error=%s' % (lines[-1].get('error') if lines else None))
 
+        # 4b. Real file symlinks (not directory junctions), when the host
+        # allows creating them (Developer Mode or SeCreateSymbolicLinkPrivilege).
+        link_parent = os.path.join(base, 'linkparent')
+        makedirs(link_parent)
+        write(os.path.join(link_parent, 'own.txt'), 'OWN-LINK')
+        target_file = os.path.join(base, 'target-file.txt')
+        write(target_file, 'SECRET-FILE-SYMLINK')
+        target_file_before = sha(target_file)
+        link = os.path.join(link_parent, 'link.txt')
+        if not file_symlink(link, target_file):
+            self.result.skip(section, 'файловая symlink-ссылка',
+                             'Windows denied SeCreateSymbolicLinkPrivilege (WinError 1314); '
+                             'Developer Mode or an elevated account is required')
+        else:
+            need(is_file_symlink(link), 'file symlink was not created')
+            # add: the link is stored as a single entry and its target is not
+            # read into the archive under another member.
+            self.w.call({'op': 'add', 'paths': [link_parent], 'dest': base, 'name': 'flink.7z'})
+            members = [item['path'] for item in self.w.call(
+                {'op': 'list', 'paths': [os.path.join(base, 'flink.7z')]})['items']]
+            need('linkparent/own.txt' in members, 'ordinary file missing: %r' % members)
+            need('linkparent/link.txt' in members, 'file symlink member missing: %r' % members)
+            need(not any(m.startswith('linkparent/link.txt/') for m in members),
+                 'add followed the file symlink: %r' % members)
+            need(sha(target_file) == target_file_before, 'add changed the symlink target')
+            self.result.add(section, 'add хранит файловую symlink-ссылку одной записью', True,
+                            'members=%r' % members)
+
+            # copy: both the link itself and its parent tree are refused, and
+            # the target is never read or modified.
+            link_copy = os.path.join(base, 'linkcopy')
+            makedirs(link_copy)
+            rc, lines = self.w.request({'op': 'copy', 'paths': [link], 'dest': link_copy,
+                                        'policy': 'skip'})
+            need(rc != 0, 'copy of a file symlink succeeded')
+            need(entries(link_copy) == [], 'copy wrote something: %r' % entries(link_copy))
+            rc, lines = self.w.request({'op': 'copy', 'paths': [link_parent], 'dest': link_copy,
+                                        'policy': 'skip'})
+            need(rc != 0, 'copy of a tree containing a file symlink succeeded')
+            need(entries(link_copy) == [], 'copy wrote something for a tree: %r' % entries(link_copy))
+            need(sha(target_file) == target_file_before, 'copy modified the symlink target')
+            need(not self.no_staging(link_copy), 'staging left after a refused symlink copy')
+            self.result.add(section, 'copy отклоняет файловую symlink-ссылку и её каталог', True,
+                            'error=%s' % (lines[-1].get('error') if lines else None))
+
+            # extract with policy=replace over an existing file symlink: the
+            # destination link must not redirect the write to its target.
+            link_dest = os.path.join(base, 'linkdest')
+            makedirs(link_dest)
+            dest_link = os.path.join(link_dest, 'link.txt')
+            need(file_symlink(dest_link, target_file), 'mklink file symlink failed (linkdest)')
+            zip_with(os.path.join(base, 'overlink.zip'), [('link.txt', 'FROMARCHIVE')])
+            rc, lines = self.w.request({'op': 'extract', 'paths': [os.path.join(base, 'overlink.zip')],
+                                        'dest': link_dest, 'policy': 'replace'})
+            need(rc != 0, 'extract replaced a file symlink')
+            need(sha(target_file) == target_file_before, 'extract wrote through a file symlink')
+            need(is_file_symlink(dest_link), 'the destination symlink was replaced')
+            need(entries(link_dest) == ['link.txt'], 'unexpected files in dest: %r' % entries(link_dest))
+            need(not self.no_staging(link_dest), 'staging left in dest after refusal')
+            self.result.add(section, 'extract не пишет через файловую symlink (policy=replace)', True,
+                            'error=%s' % (lines[-1].get('error') if lines else None))
+
+            # cleanup: a marked staging directory holding a file symlink must
+            # not be swept through the link; after removal it is ours.
+            clean_base = self.fresh('reparse', 'linkclean')
+            rc, lines = self.w.request({'op': 'workdir-probe', 'paths': [clean_base],
+                                        'mode': 'crash'})
+            need(rc == 9, 'crash probe exited with %r' % rc)
+            marked_names = [n for n in self.no_staging(clean_base) if not n.endswith('.lock')]
+            need(len(marked_names) == 1, 'crash probe left %r' % self.no_staging(clean_base))
+            marked_link = os.path.join(clean_base, marked_names[0], 'escape.txt')
+            need(file_symlink(marked_link, target_file), 'file symlink failed (staging)')
+            removed = self.w.call({'op': 'cleanup', 'paths': [clean_base]})['removed']
+            need(removed == 0, 'cleanup removed a marked directory holding a file symlink')
+            need(sha(target_file) == target_file_before, 'cleanup changed the symlink target')
+            need(is_file_symlink(marked_link), 'the file symlink was replaced')
+            os.unlink(xl(marked_link))
+            removed = self.w.call({'op': 'cleanup', 'paths': [clean_base]})['removed']
+            need(removed == 1, 'cleanup removed %r after the file symlink was gone' % removed)
+            need(sha(target_file) == target_file_before, 'cleanup damaged foreign data')
+            self.result.add(section, 'cleanup не идёт через файловую symlink в staging', True,
+                            'removed=0 с symlink, 1 после удаления')
+
     # ------------------------------------------------------- 5 cancellation
     def cancellation(self):
         section = '5 отмена'
@@ -722,7 +831,9 @@ def main():
     report = os.path.join(root, 'safety-report.json')
     write(report, json.dumps({'worker': worker, 'checks': result.rows}, ensure_ascii=False, indent=2))
     failed = result.failed()
-    print('\n%d checks, %d passed, %d failed' % (len(result.rows), len(result.rows) - len(failed), len(failed)))
+    skipped = [r for r in result.rows if r.get('skipped')]
+    print('\n%d checks, %d passed, %d skipped, %d failed' %
+          (len(result.rows), len(result.rows) - len(failed) - len(skipped), len(skipped), len(failed)))
     print('report: %s' % report)
     if failed:
         for row in failed:

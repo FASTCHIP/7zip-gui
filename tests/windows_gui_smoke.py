@@ -6,11 +6,14 @@ and plugins directories. All sample files and screenshots stay in --out.
 import argparse
 import ctypes as ct
 from ctypes import wintypes as wt
+import io
 import os
 from pathlib import Path
+import shutil
 import struct
 import subprocess as sp
 import sys
+import zipfile
 
 user32 = ct.WinDLL('user32', use_last_error=True)
 kernel32 = ct.WinDLL('kernel32', use_last_error=True)
@@ -48,6 +51,14 @@ kernel32.CloseHandle.argtypes = [wt.HANDLE]
 def require(ok, message):
     if not ok:
         raise SystemExit(message)
+
+
+def xl(path):
+    """Extended-length form of a Windows path for fixtures past MAX_PATH."""
+    text = os.path.abspath(str(path))
+    if text.startswith('\\\\?\\'):
+        return text
+    return '\\\\?\\' + text.replace('/', '\\')
 
 
 def png_size(path):
@@ -109,6 +120,28 @@ def main():
     (docs / 'Отчёты').mkdir(parents=True)
     (docs / 'Отчёт за 2026.txt').write_text('Тест кириллицы\n', encoding='utf-8')
     (docs / 'Отчёты' / 'план.txt').write_text('x', encoding='utf-8')
+    # A real .docx inside a ZIP for the no-LibreOffice scenario: opening the
+    # archive must list its office member without launching an office suite.
+    docx_bytes = io.BytesIO()
+    with zipfile.ZipFile(docx_bytes, 'w') as archive:
+        archive.writestr('[Content_Types].xml',
+                         '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+        archive.writestr('word/document.xml',
+                         '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Тест</w:t></w:r></w:p></w:body></w:document>')
+    office_zip = docs / 'офис.zip'
+    with zipfile.ZipFile(office_zip, 'w') as archive:
+        archive.writestr('документ.docx', docx_bytes.getvalue())
+    # A directory deeper than MAX_PATH with a Cyrillic/spaced name.
+    long_dir = str(docs / 'длинный путь')
+    depth = 0
+    while len(long_dir) < 270:
+        long_dir = os.path.join(long_dir, 'каталог с пробелом %02d' % depth)
+        depth += 1
+    os.makedirs(xl(long_dir), exist_ok=True)
+    long_file = 'длинный файл.txt'
+    with open(xl(os.path.join(long_dir, long_file)), 'w', encoding='utf-8') as handle:
+        handle.write('длинный путь')
+    require(len(long_dir) > 260, 'long path fixture is only %d chars' % len(long_dir))
     base = dict(os.environ, PATH=str(args.qt_bin.resolve()) + os.pathsep + os.environ['PATH'],
                 QT_PLUGIN_PATH=str(args.qt_plugins.resolve()),
                 APPDATA=str(root / 'appdata'), LOCALAPPDATA=str(root / 'localappdata'),
@@ -137,6 +170,31 @@ def main():
         size = png_size(root / f'win-{theme}-{lang}.png')
         require(size[0] >= 900 and size[1] >= 600, f'Unexpected screenshot size: {size}')
         print('isolated desktop', theme, lang, 'PASS', size)
+
+    # Long paths in the real GUI: SEZ7_NAV must list the entry beyond MAX_PATH.
+    env = dict(base, QT_QPA_PLATFORM='offscreen', SEZ7_THEME='light', SEZ7_LANG='ru',
+               SEZ7_NAV=long_dir, SEZ7_DUMP='1')
+    env.pop('SEZ7_SHOT', None)
+    proc = sp.run([str(exe)], cwd=str(exe.parent), env=env, capture_output=True, timeout=30)
+    text = (proc.stdout + proc.stderr).decode('utf-8', 'replace')
+    require(proc.returncode == 0, f'long path rc={proc.returncode}: {text[:400]}')
+    require(long_file in text, f'long path entry missing from GUI dump: {text[-800:]}')
+    require('entries=1' in text, f'long path did not settle with one entry: {text[-800:]}')
+    print('long path', len(long_dir), 'chars PASS')
+
+    # No-LibreOffice scenario: a ZIP holding a .docx opens as an ordinary
+    # archive and its members are listed even when libreoffice/soffice are absent.
+    office_tools = [name for name in ('libreoffice', 'soffice') if shutil.which(name)]
+    env = dict(base, QT_QPA_PLATFORM='offscreen', SEZ7_THEME='light', SEZ7_LANG='ru',
+               SEZ7_NAV=str(office_zip), SEZ7_DUMP='1', SEZ7_WAIT_JOB='1')
+    env.pop('SEZ7_SHOT', None)
+    proc = sp.run([str(exe)], cwd=str(exe.parent), env=env, capture_output=True, timeout=30)
+    text = (proc.stdout + proc.stderr).decode('utf-8', 'replace')
+    require(proc.returncode == 0, f'no-LibreOffice docx rc={proc.returncode}: {text[:400]}')
+    require('документ.docx' in text,
+            f'docx member missing without LibreOffice: {text[-800:]}')
+    require('listed=1' in text, f'docx archive did not open: {text[-800:]}')
+    print('no-LibreOffice docx PASS (office tools on PATH: %r)' % (office_tools or 'none'))
     print('WINDOWS GUI SMOKE OK')
 
 
