@@ -469,6 +469,11 @@ int main(int argc, char *argv[]) {
             }
             if (qEnvironmentVariableIsSet("SEZ7_DUMP")) {
                 fprintf(stdout, "lang=%s\n", qPrintable(Sez7::I18n::language()));
+                fprintf(stdout, "uiProfile=%s\n",
+                        qPrintable(Sez7::Settings::uiProfileKey(Sez7::Theme::activeProfile())));
+                fprintf(stdout, "uiProfileSetting=%s\n",
+                        qPrintable(Sez7::Settings::uiProfileKey(
+                            Sez7::Settings::instance().uiProfile())));
                 fprintf(stdout, "platform=%s\n", qPrintable(app.platformName()));
                 fprintf(stdout, "fontDir=%s\nloadedFonts=%d\nappFont=%s\nbundledFamilies=%s\n",
                         qPrintable(findFontDir()), loadedFonts,

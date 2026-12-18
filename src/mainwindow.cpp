@@ -53,6 +53,7 @@ using Sez7::Settings;
 using Sez7::SevenZZ;
 using Sez7::Theme;
 using Sez7::ThemeMode;
+using Sez7::UiProfile;
 
 namespace {
 QIcon themedIcon(const QString &name, QStyle::StandardPixmap fallback) {
@@ -60,6 +61,44 @@ QIcon themedIcon(const QString &name, QStyle::StandardPixmap fallback) {
     if (icon.isNull())
         icon = qApp->style()->standardIcon(fallback);
     return icon;
+}
+QString profileLabel(UiProfile profile) {
+    switch (profile) {
+    case UiProfile::Modern:
+        return QCoreApplication::translate("MainWindow", "Modern");
+    case UiProfile::Professional:
+        return QCoreApplication::translate("MainWindow", "Professional");
+    case UiProfile::Classic:
+    default:
+        return QCoreApplication::translate("MainWindow", "Classic");
+    }
+}
+QString profileDescription(UiProfile profile) {
+    switch (profile) {
+    case UiProfile::Modern:
+        return QCoreApplication::translate(
+            "MainWindow",
+            "Modern look with soft surfaces, rounded controls and roomier spacing.");
+    case UiProfile::Professional:
+        return QCoreApplication::translate(
+            "MainWindow",
+            "Professional look with dense data grids and a restrained blue accent.");
+    case UiProfile::Classic:
+    default:
+        return QCoreApplication::translate(
+            "MainWindow", "Classic look with the PTSR palette and compact spacing.");
+    }
+}
+QString profileActionName(UiProfile profile) {
+    switch (profile) {
+    case UiProfile::Modern:
+        return QStringLiteral("uiProfileModern");
+    case UiProfile::Professional:
+        return QStringLiteral("uiProfileProfessional");
+    case UiProfile::Classic:
+    default:
+        return QStringLiteral("uiProfileClassic");
+    }
 }
 } // namespace
 
@@ -471,6 +510,27 @@ void MainWindow::createMenus() {
     m_buttonMenu=toolbars->addMenu(tr("Visible buttons"));
     view->addSeparator();
 
+    QMenu *profileMenu = view->addMenu(tr("Interface profile"));
+    profileMenu->setObjectName(QStringLiteral("uiProfileMenu"));
+    auto *profileGroup = new QActionGroup(this);
+    for (const UiProfile profile :
+         {UiProfile::Classic, UiProfile::Modern, UiProfile::Professional}) {
+        QAction *action = profileMenu->addAction(profileLabel(profile));
+        action->setObjectName(profileActionName(profile));
+        action->setData(static_cast<int>(profile));
+        action->setCheckable(true);
+        action->setChecked(Settings::instance().uiProfile() == profile);
+        action->setToolTip(profileDescription(profile));
+        profileGroup->addAction(action);
+        connect(action, &QAction::triggered, this,
+                [this, profile] { applyUiProfile(profile); });
+    }
+    profileMenu->addSeparator();
+    QAction *profileNote =
+        profileMenu->addAction(tr("Changes the interface immediately and is remembered."));
+    profileNote->setEnabled(false);
+    view->addSeparator();
+
     addAction(view, tr("Open Root Folder"), QKeySequence(Qt::Key_Backslash),
               [this] { viewOpenRoot(); });
     addAction(view, tr("Up One Level"), QKeySequence(Qt::Key_Backspace),
@@ -643,12 +703,25 @@ void MainWindow::createToolBar() {
 }
 void MainWindow::applyToolbar(){
     auto &s=Settings::instance();
-    int size=s.toolbar("barLarge",false)?32:20;
+    const int profileSize=Theme::toolbarIconSize(s.uiProfile());
+    int size=s.toolbar("barLarge",false)?32:profileSize;
     for(auto *bar:{m_toolBar,m_archiveBar})if(bar){
         bar->setVisible(s.toolbar(bar==m_toolBar?"barStandard":"barArchive",bar==m_toolBar));
         bar->setIconSize(QSize(size,size));
         bar->setToolButtonStyle(s.toolbar("barText",true)?Qt::ToolButtonTextUnderIcon:Qt::ToolButtonIconOnly);
     }
+}
+void MainWindow::applyUiProfile(UiProfile profile){
+    Settings &settings=Settings::instance();
+    const bool changed=settings.uiProfile()!=profile;
+    settings.setUiProfile(profile);
+    Theme::apply(Theme::resolveDark(settings.themeMode()),profile);
+    applyToolbar();
+    for(const UiProfile candidate:{UiProfile::Classic,UiProfile::Modern,UiProfile::Professional})
+        if(auto *action=findChild<QAction*>(profileActionName(candidate)))
+            action->setChecked(candidate==profile);
+    if(changed)
+        statusBar()->showMessage(tr("Interface profile: %1").arg(profileLabel(profile)));
 }
 
 // ---------------------------------------------------------------------------
@@ -920,6 +993,19 @@ void MainWindow::toolsOptions() {
     auto *appearance = new QGroupBox(tr("Appearance"), &dialog);
     auto *form = new QFormLayout(appearance);
 
+    auto *profileCombo = new QComboBox(appearance);
+    profileCombo->setObjectName(QStringLiteral("uiProfileCombo"));
+    for (const UiProfile profile :
+         {UiProfile::Classic, UiProfile::Modern, UiProfile::Professional}) {
+        profileCombo->addItem(profileLabel(profile), static_cast<int>(profile));
+        profileCombo->setItemData(profileCombo->count() - 1, profileDescription(profile),
+                                  Qt::ToolTipRole);
+    }
+    profileCombo->setCurrentIndex(
+        qMax(0, profileCombo->findData(static_cast<int>(Settings::instance().uiProfile()))));
+    profileCombo->setToolTip(tr("Changes the interface immediately and is remembered."));
+    form->addRow(tr("Interface profile:"), profileCombo);
+
     auto *themeCombo = new QComboBox(appearance);
     themeCombo->addItems({tr("Follow system"), tr("Light"), tr("Dark")});
     themeCombo->setCurrentIndex(static_cast<int>(Settings::instance().themeMode()));
@@ -972,13 +1058,18 @@ void MainWindow::toolsOptions() {
     Settings &settings = Settings::instance();
     const int oldScale = settings.uiScalePercent();
     settings.setThemeMode(static_cast<ThemeMode>(themeCombo->currentIndex()));
+    settings.setUiProfile(static_cast<UiProfile>(profileCombo->currentData().toInt()));
     settings.setUiScalePercent(scaleCombo->currentData().toInt());
     settings.setFontSizePt(fontSpin->value());
     settings.setShowHiddenFiles(hiddenCheck->isChecked());
     settings.setLimits(limitGiB->value(),limitCount->value(),reserve->value());
 
     // Apply live.
-    Theme::apply(Theme::resolveDark(settings.themeMode()));
+    Theme::apply(Theme::resolveDark(settings.themeMode()), settings.uiProfile());
+    applyToolbar();
+    for(const UiProfile candidate:{UiProfile::Classic,UiProfile::Modern,UiProfile::Professional})
+        if(auto *action=findChild<QAction*>(profileActionName(candidate)))
+            action->setChecked(candidate==settings.uiProfile());
     if (settings.fontSizePt() > 0) {
         QFont font(qApp->font());
         font.setPointSizeF(double(settings.fontSizePt()));

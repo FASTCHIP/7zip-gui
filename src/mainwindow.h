@@ -7,6 +7,8 @@
 #include <QMainWindow>
 #include <QSplitter>
 
+#include "settings.h"
+
 class QActionGroup;
 class QFileInfo;
 class QMenu;
@@ -46,6 +48,7 @@ private:
     void createMenus();
     void createToolBar();
     void applyToolbar();
+    void applyUiProfile(Sez7::UiProfile profile);
     void createStatusBar();
 
     Panel *activePanel() const;

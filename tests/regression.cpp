@@ -14,6 +14,7 @@
 #include <QLineEdit>
 #include <QDialogButtonBox>
 #include <QSettings>
+#include <QPalette>
 #include <QPushButton>
 #include <QMimeData>
 #include <QDropEvent>
@@ -36,6 +37,7 @@
 #include "fileops.h"
 #include "panel.h"
 #include "settings.h"
+#include "theme.h"
 #include <QApplication>
 #include <QTemporaryDir>
 #include <QTextCursor>
@@ -152,6 +154,93 @@ int main(int argc, char **argv) {
     limitsSettings.setLimits(500,-1,0);
     CHECK(limitsSettings.limits()["allowGiB"].toInt()==16 && limitsSettings.limits()["allowEntries"].toInt()==50000 && limitsSettings.limits()["reserveMiB"].toInt()==64);
     limitsSettings.setLimits(16,50000,64);
+
+    // --- UI profiles: menu selector, options dialog, persistence, restart ---
+    {
+        auto &profileSettings=Sez7::Settings::instance();
+        const auto previousTheme=profileSettings.themeMode();
+        profileSettings.setThemeMode(Sez7::ThemeMode::Light);
+        Sez7::Theme::apply(false,Sez7::UiProfile::Classic);
+        CHECK(profileSettings.uiProfile()==Sez7::UiProfile::Classic);
+        auto *classicAction=window.findChild<QAction*>("uiProfileClassic");
+        auto *modernAction=window.findChild<QAction*>("uiProfileModern");
+        auto *proAction=window.findChild<QAction*>("uiProfileProfessional");
+        CHECK(classicAction&&modernAction&&proAction);
+        CHECK(classicAction->isChecked());
+        CHECK(classicAction->toolTip().contains("PTSR"));
+        CHECK(modernAction->text()==QStringLiteral("Современный"));
+        CHECK(proAction->text()==QStringLiteral("Профессиональный"));
+        const QString classicCss=app.styleSheet();
+        const QString classicBg=app.palette().color(QPalette::Window).name();
+        auto *mainBar=window.findChild<QToolBar*>("mainToolBar");CHECK(mainBar);
+        CHECK(mainBar->iconSize().width()==20);
+        modernAction->trigger();
+        CHECK(profileSettings.uiProfile()==Sez7::UiProfile::Modern);
+        CHECK(Sez7::Theme::activeProfile()==Sez7::UiProfile::Modern);
+        CHECK(modernAction->isChecked()&&!classicAction->isChecked());
+        CHECK(app.styleSheet()!=classicCss && app.palette().color(QPalette::Window).name()!=classicBg);
+        CHECK(app.styleSheet().contains("border-radius: 8px"));
+        CHECK(mainBar->iconSize().width()==24);
+        {
+            QSettings persisted(QSettings::IniFormat,QSettings::UserScope,"z-zip","z-zip");
+            persisted.sync();
+            CHECK(persisted.value("ui/profile").toString()=="modern");
+        }
+        // Startup applies the persisted profile without a dialog.
+        Sez7::Theme::apply(false);
+        CHECK(Sez7::Theme::activeProfile()==Sez7::UiProfile::Modern);
+        {
+            MainWindow restarted;
+            CHECK(restarted.findChild<QAction*>("uiProfileModern")->isChecked());
+            CHECK(restarted.findChild<QToolBar*>("mainToolBar")->iconSize().width()==24);
+        }
+        proAction->trigger();
+        CHECK(profileSettings.uiProfile()==Sez7::UiProfile::Professional);
+        CHECK(Sez7::Theme::activeProfile()==Sez7::UiProfile::Professional);
+        CHECK(proAction->isChecked()&&!modernAction->isChecked());
+        CHECK(mainBar->iconSize().width()==18);
+        CHECK(app.styleSheet().contains("qlineargradient"));
+        bool profileDialog=false;
+        QTimer::singleShot(100,[&]{
+            auto *d=qobject_cast<QDialog*>(app.activeModalWidget());if(!d)return;
+            auto *combo=d->findChild<QComboBox*>("uiProfileCombo");
+            if(!combo){d->reject();return;}
+            const int classic=combo->findData(int(Sez7::UiProfile::Classic));
+            const int modern=combo->findData(int(Sez7::UiProfile::Modern));
+            profileDialog=combo->count()==3 && classic>=0 && modern>=0 &&
+                combo->currentData().toInt()==int(Sez7::UiProfile::Professional) &&
+                combo->itemText(classic)==QStringLiteral("Классический") &&
+                combo->itemText(modern)==QStringLiteral("Современный") &&
+                !combo->itemData(classic,Qt::ToolTipRole).toString().isEmpty() &&
+                !combo->toolTip().isEmpty();
+            combo->setCurrentIndex(classic);
+            d->accept();
+        });
+        opt->trigger();
+        CHECK(profileDialog);
+        CHECK(profileSettings.uiProfile()==Sez7::UiProfile::Classic);
+        CHECK(Sez7::Theme::activeProfile()==Sez7::UiProfile::Classic);
+        CHECK(classicAction->isChecked()&&!proAction->isChecked());
+        CHECK(mainBar->iconSize().width()==20);
+        CHECK(app.styleSheet()==classicCss);
+        {
+            QSettings persisted(QSettings::IniFormat,QSettings::UserScope,"z-zip","z-zip");
+            persisted.sync();
+            CHECK(persisted.value("ui/profile").toString()=="classic");
+        }
+        // English labels are the tr() sources.
+        qputenv("SEZ7_LANG","en");Sez7::I18n::install();
+        {
+            MainWindow english;
+            auto *enModern=english.findChild<QAction*>("uiProfileModern");
+            auto *enClassic=english.findChild<QAction*>("uiProfileClassic");
+            CHECK(enModern&&enClassic&&enModern->text()==QStringLiteral("Modern")&&
+                  enClassic->text()==QStringLiteral("Classic"));
+        }
+        qputenv("SEZ7_LANG","ru");Sez7::I18n::install();
+        profileSettings.setThemeMode(previousTheme);
+        Sez7::Theme::apply(Sez7::Theme::resolveDark(previousTheme),Sez7::UiProfile::Classic);
+    }
     wait.restart();while(wait.elapsed()<250)app.processEvents(QEventLoop::AllEvents,20);
     auto *integration=window.findChild<QAction*>("desktopIntegration");CHECK(integration);
     bool preferences=false;

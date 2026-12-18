@@ -7,6 +7,7 @@
 namespace Sez7 {
 
 enum class ThemeMode { FollowSystem = 0, Light = 1, Dark = 2 };
+enum class UiProfile { Classic = 0, Modern = 1, Professional = 2 };
 
 // Persistent application settings (INI, ~/.config/z-zip/z-zip.conf).
 // Replaces the original's registry key Software\7-Zip\FM.
@@ -16,6 +17,11 @@ public:
 
     ThemeMode themeMode() const;
     void setThemeMode(ThemeMode mode);
+
+    UiProfile uiProfile() const; // "ui/profile": classic (default), modern, professional
+    void setUiProfile(UiProfile profile);
+    static QString uiProfileKey(UiProfile profile);
+    static UiProfile uiProfileFromKey(const QString &key);
 
     int uiScalePercent() const; // 80..200; 100 = system default
     void setUiScalePercent(int percent);

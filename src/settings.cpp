@@ -88,6 +88,36 @@ void Settings::setThemeMode(ThemeMode mode) {
     cs().setValue(QStringLiteral("appearance/theme"), static_cast<int>(mode));
 }
 
+QString Settings::uiProfileKey(UiProfile profile) {
+    switch (profile) {
+    case UiProfile::Modern:
+        return QStringLiteral("modern");
+    case UiProfile::Professional:
+        return QStringLiteral("professional");
+    case UiProfile::Classic:
+    default:
+        return QStringLiteral("classic");
+    }
+}
+
+UiProfile Settings::uiProfileFromKey(const QString &key) {
+    const QString normalized = key.trimmed().toLower();
+    if (normalized == QLatin1String("modern"))
+        return UiProfile::Modern;
+    if (normalized == QLatin1String("professional"))
+        return UiProfile::Professional;
+    return UiProfile::Classic;
+}
+
+UiProfile Settings::uiProfile() const {
+    return uiProfileFromKey(cs().value(QStringLiteral("ui/profile"), QStringLiteral("classic")).toString());
+}
+
+void Settings::setUiProfile(UiProfile profile) {
+    cs().setValue(QStringLiteral("ui/profile"), uiProfileKey(profile));
+    cs().sync();
+}
+
 int Settings::uiScalePercent() const {
     return qBound(50, cs().value(QStringLiteral("appearance/scalePercent"), 100).toInt(), 300);
 }
