@@ -106,6 +106,7 @@ sudo dnf install ./z-zip-1.2.0-1.red80.x86_64.rpm
 ### ИИ-агенты и модели
 
 - **Hermes Agent** ([Nous Research](https://nousresearch.com/)) — автономный ИИ-агент, который вёл разработку, сборку, тестирование и публикацию под управлением и приёмкой FASTCHIP.
+- **GPT Astra 6.3** (OpenAI Codex; `gpt-6.3-astra` / `gpt-6.3-astra-900k`) — значительная часть разработки, ревью, отладки и проверок проекта.
 - **DeepSeek V4.1 Flash** (Alibaba Token Plan API) — основная модель сессий версий 1.0–1.2; также использовалась в субагентах Hermes Agent.
 - **DeepSeek Flash** (DeepSeek API) — модель этапа Z-ZIP 1.2.0: Windows-интеграция, контекстное меню Проводника, исправления и публикация.
 - **Qwen 4 35B-A3B abliterated UD-Q4_K_XL** (локальный запуск на BIGDOM / custom) — начальный прототип и часть работ версии 1.1.0.

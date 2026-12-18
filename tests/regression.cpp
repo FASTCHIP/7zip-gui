@@ -1109,7 +1109,8 @@ int main(int argc, char **argv) {
                 info->text().contains("DejaVu") && info->text().contains("Noto") &&
                 info->text().contains("NSIS 3.10") &&
                 info->text().contains(lang == "ru" ? "ИИ-агенты и модели:" : "AI agents and models:") &&
-                info->text().contains("Hermes Agent") && info->text().contains("DeepSeek V4.1 Flash") &&
+                info->text().contains("Hermes Agent") && info->text().contains("GPT Astra 6.3") &&
+                info->text().contains("DeepSeek V4.1 Flash") &&
                 info->text().contains("DeepSeek Flash") && info->text().contains("Qwen 4");
             if (qEnvironmentVariableIsSet("ABOUT_SHOT_DIR"))
                 dlg->grab().save(qEnvironmentVariable("ABOUT_SHOT_DIR") + "/about-" + lang + ".png");
