@@ -19,12 +19,12 @@ int main(int argc,char **argv){
     const auto folder=base.filePath("Мои файлы");
     const auto file=folder+"/пример.v2.txt",zip=folder+"/пример.zip",part=folder+"/abc.7z.001",hidden=folder+"/.profile";
     for(auto path:{file,zip,part,hidden}){QFile f(path);REQUIRE(f.open(QIODevice::NewOnly|QIODevice::WriteOnly));}
-    auto f=actions({file});REQUIRE(f.size()==5 && !f.contains("test")&&f["add-zip"].contains("пример.v2.zip"));
-    auto z=actions({zip});REQUIRE(z.size()==10 && z["add-zip"].contains("пример (2).zip") && z["extract-folder"].contains("пример/"));
+    auto f=actions({file});REQUIRE(f.size()==6 && !f.contains("test")&&f.contains("add-iso")&&f["add-zip"].contains("пример.v2.zip"));
+    auto z=actions({zip});REQUIRE(z.size()==12 && z.contains("convert")&&z.contains("add-iso")&&z["add-zip"].contains("пример (2).zip") && z["extract-folder"].contains("пример/"));
     REQUIRE(actions({part}).contains("combine")&&!actions({file}).contains("combine"));
     REQUIRE(actions({folder})["add-7z"].contains("Мои файлы.7z"));
     REQUIRE(actions({hidden})["add-zip"].contains(".profile.zip"));
-    auto multi=actions({zip,file});REQUIRE(multi.size()==4&&multi["add-zip"].contains("Мои файлы.zip"));
+    auto multi=actions({zip,file});REQUIRE(multi.size()==5&&multi.contains("add-iso")&&multi["add-zip"].contains("Мои файлы.zip"));
     REQUIRE(actions({file,"relative"}).isEmpty());REQUIRE(actions({}).isEmpty());
     auto prefs=[&](QByteArray text){QFile conf(base.filePath("z-zip/menu.ini"));return conf.open(QIODevice::WriteOnly)&&conf.write(text)==text.size();};
     REQUIRE(prefs("[Menu]\nadd-zip=false\ndynamic=false\n"));

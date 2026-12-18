@@ -1456,6 +1456,53 @@ Obj job(Obj r) {
         for (auto f : files)
             pub.put(stage + "/" + f, dest + "/" + f);
         return {{"skipped", skippedIso}};
+    } else if (op == "convert") {
+        check(paths.size() == 1 && !r.contains("chain") && QFileInfo(first).isFile(), "single");
+        check(!numberedArchive(first) && !first.endsWith(".001", Qt::CaseInsensitive), "volume");
+        check(r.value("volume").toInt() == 0, "volume");
+        const QFileInfo srcInfo(first);
+        check(!srcInfo.isSymLink() && srcInfo.isFile(), "path");
+        check(!r.value("name").toString().isEmpty(), "format");
+        check(remember(first), "path");
+        const auto setting=[&](const char *key,int fallback,int low,int high){
+            if(!r.contains(key))return fallback;
+            const int v=r.value(key).toInt(-1);
+            check(v>=low&&v<=high,"limit");return v;
+        };
+        const int maxEntries=setting("allowEntries",50000,1000,200000);
+        const int count=qMin(maxEntries,setting("count",maxEntries,1,200000));
+        const qint64 ceiling=qint64(setting("allowGiB",16,1,256))<<30;
+        const qint64 reserve=qint64(setting("reserveMiB",64,64,4096))<<20;
+        const qint64 cap=qMin(ceiling,QStorageInfo(stage).bytesAvailable()-reserve);
+        check(cap>0,"limit");
+        std::unique_ptr<Archive> source;
+        try {
+            source=std::make_unique<Archive>();
+            source->open(first,"",count,false,false);
+        } catch (const char *why) {
+            if(passwordRequested)check(false,"encrypted");
+            throw;
+        }
+        check(!passwordRequested,"encrypted");
+        for(const auto &e:source->entries){
+            check(!e.encrypted,"encrypted");
+            check(!e.link,"special");
+        }
+        const Str work=stage+"/content";
+        check(QDir().mkdir(work),"path");
+        source->unpack("",work,{},cap,count);
+        source.reset();
+        List contents;
+        for(const auto &name:children(work))contents.append(work+"/"+name);
+        check(!contents.isEmpty(),"empty");
+        create(r,contents,stage,pw);
+        QDir(work).removeRecursively();
+        const auto files=children(stage);
+        check(!files.isEmpty(),"verify");
+        for(auto f:files)check(!exists(dest+"/"+f),"occupied");
+        for(auto f:files)pub.put(stage+"/"+f,dest+"/"+f);
+        verifyInputs();
+        return {{"skipped",pub.skipped}};
     } else if (op == "add") {
         for (auto p : pub.sources)
             check(p != "/" && dest != p && !dest.startsWith(p + "/"), "path");

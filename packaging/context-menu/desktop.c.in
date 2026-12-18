@@ -2,9 +2,9 @@
 #include <glib.h>
 #include <string.h>
 
-const char *const sz_commands[]={"add","add-7z","add-zip","add-volume","split","combine","extract-here","extract-folder","extract-to","test","open",NULL};
-static const char *const en[]={"Add to archive…","Quick compress to 7z","Quick compress to ZIP","Split archive into volumes…","Split file without compression…","Combine parts (.001)…","Extract here","Extract to subfolder","Extract to…","Test","Open in Z-ZIP"};
-static const char *const ru[]={"Добавить к архиву…","Быстро сжать в 7z","Быстро сжать в ZIP","Создать многотомный архив…","Разделить файл без сжатия…","Объединить части (.001)…","Распаковать здесь","Распаковать в подпапку","Распаковать в…","Тестировать","Открыть в Z-ZIP"};
+const char *const sz_commands[]={"add","add-7z","add-zip","add-volume","add-iso","split","combine","convert","extract-here","extract-folder","extract-to","test","open",NULL};
+static const char *const en[]={"Add to archive…","Quick compress to 7z","Quick compress to ZIP","Split archive into volumes…","Create ISO image…","Split file without compression…","Combine parts (.001)…","Convert archive…","Extract here","Extract to subfolder","Extract to…","Test","Open in Z-ZIP"};
+static const char *const ru[]={"Добавить к архиву…","Быстро сжать в 7z","Быстро сжать в ZIP","Создать многотомный архив…","Создать ISO-образ…","Разделить файл без сжатия…","Объединить части (.001)…","Конвертировать архив…","Распаковать здесь","Распаковать в подпапку","Распаковать в…","Тестировать","Открыть в Z-ZIP"};
 const char *sz_title(int i,int russian){ return russian?ru[i]:en[i]; }
 void sz_free(char *s){ g_free(s); }
 static gboolean valid(const char *s){return s&&*s&&!strchr(s,'/')&&strcmp(s,".")&&strcmp(s,"..");}
@@ -62,17 +62,27 @@ unsigned sz_actions(const char *const *paths,unsigned n,const char *dest,int rus
     g_free(token);g_free(ext);
     unsigned shown=0;
     for(int i=0;sz_commands[i];++i){
-        if(!enabled(cfg,sz_commands[i])||(i>=6&&!archive)||(i==4&&!regular)||
-           (i==5&&(!regular||!g_str_has_suffix(paths[0],".001"))))continue;
+        const char *verb=sz_commands[i];
+        if(!enabled(cfg,verb))continue;
+        const gboolean addGroup=!strcmp(verb,"add")||!strcmp(verb,"add-7z")||!strcmp(verb,"add-zip")||
+                                !strcmp(verb,"add-volume")||!strcmp(verb,"add-iso");
+        if(!addGroup){
+            if(!strcmp(verb,"split")){if(!regular)continue;}
+            else if(!strcmp(verb,"combine")){if(!regular||!g_str_has_suffix(paths[0],".001"))continue;}
+            else if(!strcmp(verb,"convert")){if(!archive||g_str_has_suffix(paths[0],".001"))continue;}
+            else if(!archive)continue;
+        }
         gchar *label=NULL;
-        if(dynamic&&(i==1||i==2||i==7)){
-            gchar *name=i==7?sz_folder(paths[0]):sz_suggest(paths,n,parent,i==1?"7z":"zip");
+        if(dynamic&&(!strcmp(verb,"add-7z")||!strcmp(verb,"add-zip")||!strcmp(verb,"extract-folder"))){
+            const gboolean quick7z=!strcmp(verb,"add-7z"), quickZip=!strcmp(verb,"add-zip");
+            gchar *name=!strcmp(verb,"extract-folder")?sz_folder(paths[0]):
+                        sz_suggest(paths,n,parent,quick7z?"7z":"zip");
             gchar *visible=display(name);
-            label=g_strdup_printf(i==7?(russian?"Распаковать в «%s/»":"Extract to “%s/”"):
+            label=g_strdup_printf(!strcmp(verb,"extract-folder")?(russian?"Распаковать в «%s/»":"Extract to “%s/”"):
                                   (russian?"Сжать в «%s»":"Compress to “%s”"),visible);
             g_free(visible);g_free(name);
         }
-        emit_item(sz_commands[i],label?label:sz_title(i,russian),ctx);
+        emit_item(verb,label?label:sz_title(i,russian),ctx);
         g_free(label);++shown;
     }
     g_free(parent);g_key_file_unref(cfg);return shown;

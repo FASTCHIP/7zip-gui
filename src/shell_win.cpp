@@ -26,7 +26,7 @@ HMODULE g_module = nullptr;
 LONG g_locks = 0;
 
 enum class Verb {
-    None, Open, Add, Add7z, AddZip, AddIso, ExtractHere, ExtractFolder, ExtractTo, Test, Combine
+    None, Open, Add, Add7z, AddZip, AddIso, Convert, ExtractHere, ExtractFolder, ExtractTo, Test, Combine
 };
 
 struct Action {
@@ -42,6 +42,7 @@ const wchar_t *verbText(Verb verb) {
     case Verb::Add7z: return L"add-7z";
     case Verb::AddZip: return L"add-zip";
     case Verb::AddIso: return L"add-iso";
+    case Verb::Convert: return L"convert";
     case Verb::ExtractHere: return L"extract-here";
     case Verb::ExtractFolder: return L"extract-folder";
     case Verb::ExtractTo: return L"extract-to";
@@ -361,6 +362,7 @@ private:
             actions.push_back({Verb::AddZip,
                                ru ? L"Сжать в «" + name + L".zip»"
                                   : L"Compress to “" + name + L".zip”", true});
+            actions.push_back({Verb::Convert, ru ? L"Конвертировать архив…" : L"Convert archive…", true});
             actions.push_back({Verb::Open, ru ? L"Открыть в Z-ZIP" : L"Open in Z-ZIP", false});
             return actions;
         }

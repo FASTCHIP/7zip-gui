@@ -159,7 +159,8 @@ def main():
         return labels if labels else None
 
     archive_labels = labels_for(dll, vtable, [str(archive)])
-    assert len(archive_labels) == 8, archive_labels
+    assert len(archive_labels) == 9, archive_labels
+    assert any('Конвертировать архив' in label or 'Convert archive' in label for label in archive_labels), archive_labels
     assert any('Образец [1].7z' in label for label in archive_labels), archive_labels
     assert any('Образец [1].zip' in label for label in archive_labels), archive_labels
     assert any('Добавить к архиву' in label or 'Add to archive' in label for label in archive_labels), archive_labels

@@ -36,13 +36,13 @@ namespace {
 // Same labels as packaging/context-menu/desktop.c.in, matching sz_commands.
 const char *const kEnTitles[]={
     "Add to archive…","Quick compress to 7z","Quick compress to ZIP",
-    "Split archive into volumes…","Split file without compression…",
-    "Combine parts (.001)…","Extract here","Extract to subfolder",
+    "Split archive into volumes…","Create ISO image…","Split file without compression…",
+    "Combine parts (.001)…","Convert archive…","Extract here","Extract to subfolder",
     "Extract to…","Test","Open in Z-ZIP"};
 const char *const kRuTitles[]={
     "Добавить к архиву…","Быстро сжать в 7z","Быстро сжать в ZIP",
-    "Создать многотомный архив…","Разделить файл без сжатия…",
-    "Объединить части (.001)…","Распаковать здесь","Распаковать в подпапку",
+    "Создать многотомный архив…","Создать ISO-образ…","Разделить файл без сжатия…",
+    "Объединить части (.001)…","Конвертировать архив…","Распаковать здесь","Распаковать в подпапку",
     "Распаковать в…","Тестировать","Открыть в Z-ZIP"};
 constexpr int kTitleCount=int(sizeof(kEnTitles)/sizeof(kEnTitles[0]));
 
@@ -124,7 +124,7 @@ char *duplicateUtf8(const QString &text){
 
 } // namespace
 
-const char *const sz_commands[]={"add","add-7z","add-zip","add-volume","split","combine",
+const char *const sz_commands[]={"add","add-7z","add-zip","add-volume","add-iso","split","combine","convert",
     "extract-here","extract-folder","extract-to","test","open",nullptr};
 
 // --- Windows Explorer context menu (per-user COM shell extension) ---
@@ -270,21 +270,31 @@ unsigned sz_actions(const char *const *paths,unsigned n,const char *dest,int rus
     unsigned shown=0;
     for(int i=0;sz_commands[i];++i){
         const char *verb=sz_commands[i];
-        if(!enabled(verb)||(i>=6&&!archive)||(i==4&&!regular)||
-           (i==5&&(!regular||!first.endsWith(QStringLiteral(".001")))))continue;
+        if(!enabled(verb))continue;
+        const bool addGroup=std::strcmp(verb,"add")==0||std::strcmp(verb,"add-7z")==0||
+                            std::strcmp(verb,"add-zip")==0||std::strcmp(verb,"add-volume")==0||
+                            std::strcmp(verb,"add-iso")==0;
+        if(!addGroup){
+            if(std::strcmp(verb,"split")==0){if(!regular)continue;}
+            else if(std::strcmp(verb,"combine")==0){if(!regular||!first.endsWith(QStringLiteral(".001")))continue;}
+            else if(std::strcmp(verb,"convert")==0){if(!archive||first.endsWith(QStringLiteral(".001")))continue;}
+            else if(!archive)continue;
+        }
         QByteArray label;
-        if(dynamicNames&&(i==1||i==2||i==7)){
+        const bool quick7z=std::strcmp(verb,"add-7z")==0, quickZip=std::strcmp(verb,"add-zip")==0;
+        const bool extractFolder=std::strcmp(verb,"extract-folder")==0;
+        if(dynamicNames&&(quick7z||quickZip||extractFolder)){
             QString name;
-            if(i==7){
+            if(extractFolder){
                 name=folderStem(first);
             }else{
-                char *suggested=sz_suggest(paths,n,parent.toUtf8().constData(),i==1?"7z":"zip");
+                char *suggested=sz_suggest(paths,n,parent.toUtf8().constData(),quick7z?"7z":"zip");
                 name=QString::fromUtf8(suggested?suggested:"");
                 sz_free(suggested);
             }
             const QString pattern=russian
-                ?(i==7?QStringLiteral("Распаковать в «%1/»"):QStringLiteral("Сжать в «%1»"))
-                :(i==7?QStringLiteral("Extract to “%1/”"):QStringLiteral("Compress to “%1”"));
+                ?(extractFolder?QStringLiteral("Распаковать в «%1/»"):QStringLiteral("Сжать в «%1»"))
+                :(extractFolder?QStringLiteral("Extract to “%1/”"):QStringLiteral("Compress to “%1”"));
             label=pattern.arg(displayLabel(name)).toUtf8();
         }
         emit_item(verb,label.isEmpty()?sz_title(i,russian):label.constData(),ctx);

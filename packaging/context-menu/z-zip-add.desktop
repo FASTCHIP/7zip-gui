@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Service
 MimeType=all/all;all/allfiles;inode/directory;
-Actions=add;add-7z;add-zip;add-volume;
+Actions=add;add-7z;add-zip;add-volume;add-iso;
 Icon=z-zip
 X-KDE-Submenu=Z-ZIP
 X-KDE-Priority=TopLevel
@@ -30,3 +30,9 @@ Name=Split archive into volumes…
 Name[ru]=Создать многотомный архив…
 Icon=z-zip
 Exec=/usr/bin/z-zip add-volume %F
+
+[Desktop Action add-iso]
+Name=Create ISO image…
+Name[ru]=Создать ISO-образ…
+Icon=z-zip
+Exec=/usr/bin/z-zip add-iso %F

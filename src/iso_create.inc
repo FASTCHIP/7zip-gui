@@ -11,6 +11,8 @@ struct Node {
     bool dir = false;
     qint64 size = 0;
     QDateTime mtime;
+    quint32 mode = 0;
+    quint32 uid = 0, gid = 0;
     Node *parent = nullptr;
     QVector<Node *> kids;
     Str isoIdent;    // primary identifier (dirs; files include ;1)
@@ -23,6 +25,23 @@ struct Node {
     quint32 fileLba = 0;
     ~Node() { qDeleteAll(kids); }
 };
+
+void flagStat(Node *node) {
+#ifdef _WIN32
+    node->mode = node->dir ? (S_IFDIR | 0755) : (S_IFREG | 0644);
+    node->uid = 0;
+    node->gid = 0;
+#else
+    SezStat st{};
+    if (!::sez_lstat(node->path.toUtf8().constData(), &st)) {
+        node->mode = st.st_mode;
+        node->uid = quint32(st.st_uid);
+        node->gid = quint32(st.st_gid);
+    } else {
+        node->mode = node->dir ? (S_IFDIR | 0755) : (S_IFREG | 0644);
+    }
+#endif
+}
 
 struct Sink {
     QFile file;
@@ -229,6 +248,7 @@ void scanDirectory(Node *node, int depth, int &skipped, int &count, qint64 &tota
             child->dir = true;
             child->mtime = fi.lastModified();
             child->parent = node;
+            flagStat(child);
             node->kids.append(child);
             scanDirectory(child, depth + 1, skipped, count, totalSize);
         } else if (fi.isFile()) {
@@ -240,6 +260,7 @@ void scanDirectory(Node *node, int depth, int &skipped, int &count, qint64 &tota
             child->size = fi.size();
             child->mtime = fi.lastModified();
             child->parent = node;
+            flagStat(child);
             node->kids.append(child);
             check(totalSize <= INT64_MAX - child->size, "limit");
             totalSize += child->size;
@@ -270,11 +291,108 @@ void assignNames(Node *dir) {
         if (kid->dir) assignNames(kid);
 }
 
+quint32 recordBase(int nameLen) { return quint32((33 + nameLen + 1) & ~1); }
+
+QByteArray both32(quint32 v) {
+    QByteArray b(8, '\0');
+    le32(b, 0, v);
+    be32(b, 4, v);
+    return b;
+}
+
+QByteArray suspEntry(const char sig0, const char sig1, const QByteArray &body) {
+    check(body.size() <= 251, "limit");
+    QByteArray out;
+    out.append(sig0);
+    out.append(sig1);
+    out.append(char(4 + body.size()));
+    out.append(char(1));
+    out.append(body);
+    return out;
+}
+
+QByteArray rrPx(const Node *n) {
+    QByteArray body;
+    const quint32 mode = n->mode ? n->mode : (n->dir ? (S_IFDIR | 0755) : (S_IFREG | 0644));
+    body += both32(mode);
+    body += both32(n->dir ? 2 : 1);
+    body += both32(n->uid);
+    body += both32(n->gid);
+    return suspEntry('P', 'X', body);
+}
+
+QByteArray rrTf(const Node *n) {
+    QByteArray body;
+    body.append(char(0x02)); // modify timestamp
+    QByteArray date(7, '\0');
+    shortDate(date, n->mtime, 0);
+    body += date;
+    return suspEntry('T', 'F', body);
+}
+
+// Root-dot CE entry points at one continuation sector holding the RRIP ER.
+quint32 gRrCeLba = 0;
+QByteArray gRrErData;
+
+// SUSP/Rock Ridge system-use area for one directory record.
+// kind: 0 = child (PX+TF+NM), 1 = "." (PX+TF; SP+CE on the root dot), 2 = ".." (PX+TF).
+QByteArray rockRidge(const Node *node, int kind, bool rootDot, int primaryNameLen) {
+    const int maxRr = 255 - int(recordBase(primaryNameLen));
+    check(maxRr > 0, "limit");
+    QByteArray rr;
+    if (rootDot) {
+        // SP: SUSP indicator with check bytes 0xBE 0xEF.
+        rr.append('S');
+        rr.append('P');
+        rr.append(char(7));
+        rr.append(char(1));
+        rr.append(char(0xBE));
+        rr.append(char(0xEF));
+        rr.append(char(0)); // length of skipped bytes
+    }
+    rr += rrPx(node);
+    rr += rrTf(node);
+    if (rootDot && !gRrErData.isEmpty()) {
+        QByteArray ce;
+        ce += both32(gRrCeLba);
+        ce += both32(0);
+        ce += both32(quint32(gRrErData.size()));
+        rr += suspEntry('C', 'E', ce);
+    }
+    if (kind == 0) {
+        QString name = node->name;
+        auto nmBody = [](const QString &text) {
+            QByteArray body;
+            body.append(char(0)); // no continuation flags
+            body.append(text.toUtf8());
+            return body;
+        };
+        QByteArray body = nmBody(name);
+        while (rr.size() + 4 + body.size() > maxRr && name.size() > 1) {
+            name.chop(1);
+            body = nmBody(name);
+        }
+        if (rr.size() + 4 + body.size() <= maxRr) rr += suspEntry('N', 'M', body);
+    }
+    check(rr.size() <= maxRr, "limit");
+    return rr;
+}
+
+quint32 recordTotal(int nameLen, int rrSize) {
+    quint32 n = recordBase(nameLen) + quint32(rrSize);
+    if (n & 1) ++n;
+    check(n <= 255, "limit");
+    return n;
+}
+
 quint32 dirSize(Node *dir, bool joliet) {
-    quint64 n = recordLen(1) * 2; // "." and ".."
+    quint64 n = 0;
+    const Node *parent = dir->parent ? dir->parent : dir;
+    n += recordTotal(1, joliet ? 0 : rockRidge(dir, 1, dir->parent == nullptr, 1).size());
+    n += recordTotal(1, joliet ? 0 : rockRidge(parent, 2, false, 1).size());
     for (Node *kid : dir->kids) {
-        const int len = joliet ? jolietBytes(kid->jolietIdent).size() : kid->isoIdent.toLatin1().size();
-        n += recordLen(len);
+        const int nameLen = joliet ? jolietBytes(kid->jolietIdent).size() : kid->isoIdent.toLatin1().size();
+        n += recordTotal(nameLen, joliet ? 0 : rockRidge(kid, 0, false, nameLen).size());
     }
     check(n <= 0xFFFFFFFFULL, "limit");
     return quint32(n);
@@ -283,8 +401,11 @@ quint32 dirSize(Node *dir, bool joliet) {
 QByteArray buildDirData(Node *dir, bool joliet) {
     QByteArray out;
     auto addRecord = [&](const QByteArray &name, quint32 extent, quint32 size, quint8 flags,
-                         const QDateTime &mtime) {
-        const quint32 len = recordLen(name.size());
+                         const QDateTime &mtime, const QByteArray &rr) {
+        const quint32 base = recordBase(name.size());
+        quint32 len = base + quint32(rr.size());
+        if (len & 1) ++len;
+        check(len <= 255, "limit");
         const int start = out.size();
         out.resize(start + int(len));
         char *p = out.data() + start;
@@ -300,21 +421,25 @@ QByteArray buildDirData(Node *dir, bool joliet) {
         be16(out, start + 30, 1);
         p[32] = char(name.size());
         memcpy(p + 33, name.constData(), size_t(name.size()));
+        if (!rr.isEmpty()) memcpy(p + base, rr.constData(), size_t(rr.size()));
     };
     const quint32 ownExtent = joliet ? dir->jolietLba : dir->primaryLba;
     const quint32 ownSize = joliet ? dir->jolietDirSize : dir->primaryDirSize;
-    addRecord(QByteArray(1, '\0'), ownExtent, ownSize, 2, dir->mtime);
+    addRecord(QByteArray(1, '\0'), ownExtent, ownSize, 2, dir->mtime,
+              joliet ? QByteArray() : rockRidge(dir, 1, dir->parent == nullptr, 1));
     Node *parent = dir->parent ? dir->parent : dir;
     const quint32 parentExtent = joliet ? parent->jolietLba : parent->primaryLba;
     const quint32 parentSize = joliet ? parent->jolietDirSize : parent->primaryDirSize;
-    addRecord(QByteArray(1, '\x01'), parentExtent, parentSize, 2, parent->mtime);
+    addRecord(QByteArray(1, '\x01'), parentExtent, parentSize, 2, parent->mtime,
+              joliet ? QByteArray() : rockRidge(parent, 2, false, 1));
     for (Node *kid : dir->kids) {
         const QByteArray name = joliet ? jolietBytes(kid->jolietIdent) : kid->isoIdent.toLatin1();
+        const QByteArray rr = joliet ? QByteArray() : rockRidge(kid, 0, false, name.size());
         if (kid->dir) {
             addRecord(name, joliet ? kid->jolietLba : kid->primaryLba,
-                      joliet ? kid->jolietDirSize : kid->primaryDirSize, 2, kid->mtime);
+                      joliet ? kid->jolietDirSize : kid->primaryDirSize, 2, kid->mtime, rr);
         } else {
-            addRecord(name, kid->fileLba, quint32(kid->size), 0, kid->mtime);
+            addRecord(name, kid->fileLba, quint32(kid->size), 0, kid->mtime, rr);
         }
     }
     return out;
@@ -424,6 +549,22 @@ int createIso(const List &paths, const Str &stage, const Str &name) {
     root->name = QString();
     root->path = QString();
     root->mtime = QFileInfo(paths.first()).lastModified();
+    root->mode = S_IFDIR | 0755;
+    {
+        const QByteArray id("RRIP_1991A");
+        const QByteArray des("THE ROCK RIDGE INTERCHANGE PROTOCOL PROVIDES SUPPORT FOR POSIX FILE SYSTEM SEMANTICS");
+        const QByteArray src("PLEASE CONTACT DISC PUBLISHER FOR SPECIFICATION SOURCE.  SEE PUBLISHER IDENTIFIER IN PRIMARY VOLUME DESCRIPTOR FOR CONTACT INFORMATION.");
+        QByteArray body;
+        body.append(char(id.size()));
+        body.append(char(des.size()));
+        body.append(char(src.size()));
+        body.append(char(1));
+        body += id;
+        body += des;
+        body += src;
+        gRrErData = suspEntry('E', 'R', body);
+        gRrCeLba = 0;
+    }
     int skipped = 0;
     int count = 0;
     qint64 totalFileBytes = 0;
@@ -438,6 +579,7 @@ int createIso(const List &paths, const Str &stage, const Str &name) {
                 n->dir = true;
                 n->mtime = fi.lastModified();
                 n->parent = root;
+                flagStat(n);
                 root->kids.append(n);
             } else if (fi.isFile()) {
                 check(fi.size() >= 0 && fi.size() <= 0xFFFFFFFFLL - 2048 && totalFileBytes <= INT64_MAX - fi.size(), "limit");
@@ -448,6 +590,7 @@ int createIso(const List &paths, const Str &stage, const Str &name) {
                 n->size = fi.size();
                 n->mtime = fi.lastModified();
                 n->parent = root;
+                flagStat(n);
                 root->kids.append(n);
                 totalFileBytes += fi.size();
             } else {
@@ -492,6 +635,8 @@ int createIso(const List &paths, const Str &stage, const Str &name) {
             d->jolietLba = next;
             next += sectorsFor(d->jolietDirSize);
         }
+        gRrCeLba = next;
+        next += 1;
         QVector<Node *> files;
         for (Node *d : dirs) {
             for (Node *kid : d->kids) {
@@ -538,6 +683,7 @@ int createIso(const List &paths, const Str &stage, const Str &name) {
         writePadded(pathTable(dirs, true, true, root));
         for (Node *d : dirs) writePadded(buildDirData(d, false));
         for (Node *d : dirs) writePadded(buildDirData(d, true));
+        writePadded(gRrErData);
         qint64 doneBytes = 0;
         int lastPct = -1;
         for (Node *f : files) {

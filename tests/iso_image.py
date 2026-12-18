@@ -49,7 +49,9 @@ with tempfile.TemporaryDirectory() as tmp:
     assert svd[:7] == b'\x02CD001\x01', svd[:16]
     assert b'%/@' in svd[88:100] and b'%/E' in svd[88:100], svd[88:100]
     assert term[0] == 255 and term[1:6] == b'CD001', term[:8]
-
+    raw = iso.read_bytes()
+    assert b'SP' + bytes([7, 1, 0xbe, 0xef, 0]) in raw, 'root SUSP SP missing'
+    assert b'RRIP_1991A' in raw and b'PX' in raw and b'TF' in raw and b'NM' in raw, 'Rock Ridge records missing'
     items = invoke({'op': 'list', 'paths': [str(iso)]})['items']
     paths = {item['path']: item for item in items}
     expected = {

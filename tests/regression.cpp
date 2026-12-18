@@ -965,6 +965,25 @@ int main(int argc, char **argv) {
     isoPanel->focusView();app.processEvents();
     if(auto *isoAction=window.findChild<QAction*>("isoAction"))isoAction->trigger();
     CHECK(isoOK);
+    const QString convertSource=dir.filePath("in/convert-src.zip");
+    { QFile f(convertSource); CHECK(f.open(QIODevice::WriteOnly)); const QByteArray emptyZip("PK",4); CHECK(f.write(emptyZip)==4); }
+    bool convertOK=false;
+    QTimer::singleShot(100,[&]{
+        auto *dlg=qobject_cast<QDialog*>(app.activeModalWidget());if(!dlg)return;
+        auto *fmt=dlg->findChild<QComboBox*>("archiveFormat");auto *name=dlg->findChild<QLineEdit*>("archiveName");
+        auto *level=dlg->findChild<QComboBox*>("compressionLevel");auto *vol=dlg->findChild<QSpinBox*>("volumeMiB");
+        auto *sfx=dlg->findChild<QComboBox*>("sfxTarget");
+        convertOK=fmt&&name&&level&&vol&&sfx&&fmt->findText("iso")<0&&fmt->currentText()=="7z"&&
+                  name->text().endsWith(".7z")&&level->isEnabled()&&!vol->isEnabled()&&!sfx->isEnabled();
+        dlg->reject();
+    });
+    auto *convertPanel=window.leftPanel();convertPanel->navigateTo(dir.filePath("in"));
+    convertPanel->deselectAllItems();convertPanel->markMatching(true,false,"convert-src.zip");
+    convertPanel->focusView();app.processEvents();
+    CHECK(convertPanel->selectedPaths().size()==1);
+    if(auto *convertAction=window.findChild<QAction*>("convertAction"))convertAction->trigger();
+    CHECK(convertOK);
+    CHECK(QFile::remove(convertSource));
     QSettings ini(QSettings::IniFormat,QSettings::UserScope,"z-zip","z-zip");ini.sync();
     CHECK(!read(ini.fileName()).contains("notstored-123")&&!read(ini.fileName()).contains(archive.toUtf8()));
     auto &config=Sez7::Settings::instance();

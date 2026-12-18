@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Service
 MimeType=application/x-7z-compressed;application/zip;application/vnd.rar;application/x-rar;application/x-tar;application/gzip;application/x-compressed-tar;application/x-bzip;application/x-bzip-compressed-tar;application/x-xz;application/x-xz-compressed-tar;application/zstd;application/x-zstd-compressed-tar;application/x-lzma;application/x-cpio;application/x-iso9660-image;application/vnd.ms-cab-compressed;application/x-rpm;application/vnd.debian.binary-package;application/x-lz4;application/x-lzip;application/x-lz4-compressed-tar;application/x-lzip-compressed-tar;application/x-brotli;application/x-arj;application/x-lha;application/x-ms-wim;application/x-apple-diskimage;application/x-xar;application/x-msi;application/x-virtualbox-vdi;application/x-vhd-disk;application/x-qemu-disk;
-Actions=extract-here;extract-folder;extract-to;test;open;
+Actions=extract-here;extract-folder;extract-to;test;add;add-7z;add-zip;add-volume;split;convert;open;
 Icon=z-zip
 X-KDE-Submenu=Z-ZIP
 X-KDE-Priority=TopLevel
@@ -31,6 +31,42 @@ Name=Test
 Name[ru]=Тестировать
 Icon=z-zip
 Exec=/usr/bin/z-zip test %F
+
+[Desktop Action add]
+Name=Add to archive…
+Name[ru]=Добавить к архиву…
+Icon=z-zip
+Exec=/usr/bin/z-zip add %F
+
+[Desktop Action add-7z]
+Name=Quick compress to 7z
+Name[ru]=Быстро сжать в 7z
+Icon=z-zip
+Exec=/usr/bin/z-zip add-7z %F
+
+[Desktop Action add-zip]
+Name=Quick compress to ZIP
+Name[ru]=Быстро сжать в ZIP
+Icon=z-zip
+Exec=/usr/bin/z-zip add-zip %F
+
+[Desktop Action add-volume]
+Name=Split archive into volumes…
+Name[ru]=Создать многотомный архив…
+Icon=z-zip
+Exec=/usr/bin/z-zip add-volume %F
+
+[Desktop Action split]
+Name=Split file without compression…
+Name[ru]=Разделить файл без сжатия…
+Icon=z-zip
+Exec=/usr/bin/z-zip split %F
+
+[Desktop Action convert]
+Name=Convert archive…
+Name[ru]=Конвертировать архив…
+Icon=z-zip
+Exec=/usr/bin/z-zip convert %F
 
 [Desktop Action open]
 Name=Open in Z-ZIP
