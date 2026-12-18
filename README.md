@@ -2,6 +2,8 @@
 
 Откройте архив в одной панели, а папку на диске — в другой. Найдите нужный файл, просмотрите его или извлеките клавишей **F5**. Текст в ZIP и 7z можно исправить прямо в архиве, не распаковывая всю папку вручную.
 
+> **Почему Z-ZIP?** Название — это отсылка к **7-Zip** с визуально похожим именем: «Z» вместо «7» и та же классическая двухпанельная компоновка. Z-ZIP — независимый проект FASTCHIP, не официальный выпуск 7-Zip и не связан с Игорем Павловым; открытый движок 7-Zip 26.06 используется по его лицензии.
+
 **[Скачать 1.2.0](https://github.com/FASTCHIP/z-zip/releases/tag/v1.2.0-z-zip)** · [Установка](#установка) · [Скриншоты](#скриншоты) · [Сборка](#сборка) · [Справка](deploy/help-ru.txt) · [English help](deploy/help-en.txt)
 
 ![Z-ZIP 1.2.0: слева открыт архив Экспедиция.zip, справа — папка Проекты](docs/screenshots/1.2.0/light.png)
@@ -79,7 +81,37 @@ sudo dnf install ./z-zip-1.2.0-1.red80.x86_64.rpm
 
 ## О проекте
 
-**Z-ZIP** — независимый проект [FASTCHIP](https://github.com/FASTCHIP) на C++17 и Qt Widgets. За основу интерфейса взят классический 7-Zip File Manager. Автор оригинального [7-Zip](https://www.7-zip.org/) — Игорь Павлов. Это не официальный выпуск 7-Zip.
+**Z-ZIP** — независимый проект [FASTCHIP](https://github.com/FASTCHIP) на C++17 и Qt Widgets. Название Z-ZIP — визуальная отсылка к 7-Zip с похожим именем; за основу интерфейса взят классический 7-Zip File Manager. Это не официальный выпуск 7-Zip и не проект Игоря Павлова. Автор Z-ZIP — FASTCHIP; разработка, сборка, тесты и публикация ведутся с помощью ИИ-агентов под управлением и приёмкой FASTCHIP.
+
+### Авторы и продукты, на которые опирается проект
+
+| Продукт | Автор / проект | Роль в Z-ZIP |
+| --- | --- | --- |
+| **7-Zip 26.06** (`7z.dll`, `7zz`, `7z.so`, SFX) | Игорь Павлов (Igor Pavlov) | Движок архивов, списки, извлечение, проверка, хеши, самораспаковщики; классический File Manager — ориентир интерфейса. Лицензия LGPL-2.1-or-later / BSD / public domain. |
+| **unRAR restriction** | Александр Рошаль (Alexander Roshal) | Ограничение лицензии 7-Zip для RAR-совместимого кода; в Z-ZIP RAR доступен только для чтения. |
+| **Qt 5.15.18** (`qtbase`, `qtsvg`, `qtwayland`) | The Qt Company и участники Qt | Графический интерфейс и платформенные модули; динамические библиотеки. |
+| **Zstandard 1.6.0** | Meta, Yann Collet и участники | Форматы `.zst` и `.tar.zst`. |
+| **Brotli 1.2.0** | Google | Форматы `.br` и `.tar.br`. |
+| **LZ4 1.10.0** | Yann Collet | Форматы `.lz4` и `.tar.lz4`. |
+| **Lzip 1.25** | Antonio Diaz Diaz | Форматы `.lz` и `.tar.lz`. |
+| **AppImage type2-runtime** | Проект AppImage | Загрузчик AppImage (только в AppImage-пакете). |
+| **DejaVu Fonts** | Проект DejaVu | Шрифты интерфейса. |
+| **Google Noto** (`Noto Sans CJK`, `Noto Color Emoji`) | Google | Шрифты CJK и эмодзи. |
+| **Microsoft Visual C++ 2015–2022 Runtime / UCRT** | Microsoft | App-local runtime в Windows-поставке. |
+| **NSIS 3.10** | Сообщество NSIS | Сборка установщика Windows (лицензия zlib/libpng). |
+| **Интеграции файловых менеджеров** | Caja (MATE), Nemo (Linux Mint), Nautilus (GNOME), Thunar (Xfce), Dolphin/KIO (KDE) | Расширения контекстного меню и ассоциации в Linux; используют API этих продуктов и не входят в поставку. |
+
+При сборке также используются CMake, Python, MSVC, GCC/G++, MinGW-w64, RPM и NSIS. Полные тексты лицензий и примечания — в [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) и в каталоге `share/z-zip/licenses/` поставки.
+
+### ИИ-агенты и модели
+
+- **Hermes Agent** ([Nous Research](https://nousresearch.com/)) — автономный ИИ-агент, который вёл разработку, сборку, тестирование и публикацию под управлением и приёмкой FASTCHIP.
+- **DeepSeek V4.1 Flash** (Alibaba Token Plan API) — основная модель сессий версий 1.0–1.2; также использовалась в субагентах Hermes Agent.
+- **DeepSeek Flash** (DeepSeek API) — модель этапа Z-ZIP 1.2.0: Windows-интеграция, контекстное меню Проводника, исправления и публикация.
+- **Qwen 4 35B-A3B abliterated UD-Q4_K_XL** (локальный запуск на BIGDOM / custom) — начальный прототип и часть работ версии 1.1.0.
+- **Субагенты Hermes Agent** — параллельные исследования и проверки (DeepSeek V4.1 Flash и Qwen 4).
+
+Ответственность за проект и принимаемые решения несёт FASTCHIP. Названия продуктов и моделей принадлежат их правообладателям.
 
 [Компоненты и лицензии](THIRD_PARTY_NOTICES.md) · [Сообщить об ошибке](https://github.com/FASTCHIP/z-zip/issues) · [Изменения в 1.2.0](https://github.com/FASTCHIP/z-zip/releases/tag/v1.2.0-z-zip)
 

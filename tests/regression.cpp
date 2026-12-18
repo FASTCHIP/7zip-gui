@@ -1102,7 +1102,15 @@ int main(int argc, char **argv) {
             verified = info && info->openExternalLinks() &&
                 info->text().contains("href=\"https://github.com/FASTCHIP/z-zip\"") &&
                 info->text().contains("<b>FASTCHIP</b>") && info->text().contains(SEZ7_VERSION) &&
-                info->text().contains(lang == "ru" ? "Автор Z-ZIP:" : "Z-ZIP author:");
+                info->text().contains(lang == "ru" ? "Автор Z-ZIP:" : "Z-ZIP author:") &&
+                info->text().contains("7-Zip 26.06") && info->text().contains("Qt 5.15.18") &&
+                info->text().contains("Zstandard 1.6.0") && info->text().contains("Brotli 1.2.0") &&
+                info->text().contains("LZ4 1.10.0") && info->text().contains("Lzip 1.25") &&
+                info->text().contains("DejaVu") && info->text().contains("Noto") &&
+                info->text().contains("NSIS 3.10") &&
+                info->text().contains(lang == "ru" ? "ИИ-агенты и модели:" : "AI agents and models:") &&
+                info->text().contains("Hermes Agent") && info->text().contains("DeepSeek V4.1 Flash") &&
+                info->text().contains("DeepSeek Flash") && info->text().contains("Qwen 4");
             if (qEnvironmentVariableIsSet("ABOUT_SHOT_DIR"))
                 dlg->grab().save(qEnvironmentVariable("ABOUT_SHOT_DIR") + "/about-" + lang + ".png");
             dlg->accept();

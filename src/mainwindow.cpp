@@ -38,6 +38,7 @@
 #include <QPushButton>
 #include <QDirIterator>
 #include <QProcess>
+#include <QScrollArea>
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStandardPaths>
@@ -999,6 +1000,7 @@ void MainWindow::helpContents() {
 void MainWindow::helpAbout() {
     QDialog about(this);
     about.setWindowTitle(tr("About Z-ZIP"));
+    about.resize(760, 540);
     auto *layout = new QVBoxLayout(&about);
     layout->setContentsMargins(22, 18, 22, 16);
     layout->setSpacing(12);
@@ -1007,13 +1009,52 @@ void MainWindow::helpAbout() {
     info->setTextFormat(Qt::RichText);
     info->setTextInteractionFlags(Qt::TextBrowserInteraction);
     info->setOpenExternalLinks(true);
+    info->setWordWrap(true);
+    info->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     const QString url = QStringLiteral("https://github.com/FASTCHIP/z-zip");
-    info->setText(QStringLiteral("<h3>Z-ZIP</h3>%1<br>%2 <b>FASTCHIP</b>"
-                                 "<p>GitHub: <a href=\"%3\">%3</a></p>"
-                                 "<p>%4 · <a href=\"https://www.7-zip.org/\">26.06</a><br>Qt 5.15.18 · The Qt Company<br>Zstandard 1.6.0 · Meta<br>unRAR · Alexander Roshal<br>LZ4 · Yann Collet · Brotli · Google<br>Lzip · Antonio Diaz Diaz<br>DejaVu Fonts · Google Noto</p>")
-                  .arg(tr("Version %1").arg(QStringLiteral(SEZ7_VERSION)),
-                       tr("Z-ZIP author:"), url, tr("Original 7-Zip: Igor Pavlov")));
-    layout->addWidget(info);
+    QString html = QStringLiteral("<h3>Z-ZIP</h3>");
+    html += tr("Version %1").arg(QStringLiteral(SEZ7_VERSION)) + QStringLiteral("<br>") +
+            tr("Z-ZIP author:") + QStringLiteral(" <b>FASTCHIP</b>");
+    html += QStringLiteral("<p>") +
+            tr("Z-ZIP is an independent project. The name is a visual reference to 7-Zip with a similar spelling; it is not an official 7-Zip release.").toHtmlEscaped() +
+            QStringLiteral("</p>");
+    html += QStringLiteral("<p>GitHub: <a href=\"%1\">%1</a></p>").arg(url);
+    html += QStringLiteral("<p><b>%1</b></p><ul>").arg(tr("Authors and products:"));
+    const QStringList credits = {
+        tr("7-Zip 26.06 — Igor Pavlov (engine, SFX, classic File Manager reference)"),
+        tr("7-Zip unRAR restriction — Alexander Roshal"),
+        tr("Qt 5.15.18 — The Qt Company and Qt contributors"),
+        tr("Zstandard 1.6.0 — Meta, Yann Collet and contributors"),
+        tr("Brotli 1.2.0 — Google"),
+        tr("LZ4 1.10.0 — Yann Collet"),
+        tr("Lzip 1.25 — Antonio Diaz Diaz"),
+        tr("AppImage type2-runtime — AppImage project (AppImage only)"),
+        tr("DejaVu Fonts — DejaVu project; Google Noto (Noto Sans CJK, Noto Color Emoji) — Google"),
+        tr("Microsoft Visual C++ 2015–2022 Runtime / UCRT — Microsoft (Windows)"),
+        tr("NSIS 3.10 — NSIS project (Windows installer)"),
+        tr("File-manager integrations: Caja (MATE), Nemo (Linux Mint), Nautilus (GNOME), Thunar (Xfce), Dolphin/KIO (KDE)")};
+    for (const QString &item : credits)
+        html += QStringLiteral("<li>") + item.toHtmlEscaped() + QStringLiteral("</li>");
+    html += QStringLiteral("</ul>");
+    html += QStringLiteral("<p><b>%1</b></p><ul>").arg(tr("AI agents and models:"));
+    const QStringList agents = {
+        tr("Hermes Agent — Nous Research (development, build, tests and publication under FASTCHIP supervision)"),
+        tr("DeepSeek V4.1 Flash — Alibaba Token Plan API (main sessions of 1.0–1.2 and subagents)"),
+        tr("DeepSeek Flash — DeepSeek API (Z-ZIP 1.2.0 Windows integration, Explorer menu, fixes and publication)"),
+        tr("Qwen 4 35B-A3B abliterated UD-Q4_K_XL — local BIGDOM/custom run (initial prototype and part of 1.1.0)"),
+        tr("Hermes Agent subagents — parallel research and checks")};
+    for (const QString &item : agents)
+        html += QStringLiteral("<li>") + item.toHtmlEscaped() + QStringLiteral("</li>");
+    html += QStringLiteral("</ul>");
+    html += QStringLiteral("<p>") +
+            tr("FASTCHIP is responsible for the project and its decisions. Full licenses and notices are available in Licenses and THIRD_PARTY_NOTICES.md.").toHtmlEscaped() +
+            QStringLiteral("</p>");
+    info->setText(html);
+    auto *scroll = new QScrollArea(&about);
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setWidget(info);
+    layout->addWidget(scroll, 1);
     auto *licenses = new QPushButton(tr("Licenses"), &about);
     layout->addWidget(licenses);
     connect(licenses,&QPushButton::clicked,&about,[&]{
